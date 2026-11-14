@@ -22,6 +22,9 @@ final class RequestReader {
     }
 
     IncomingRequest read(String remoteAddress) throws IOException {
+        if (!reader.esperar()) {
+            return null;
+        }
         int max = options.maxRequestLineBytes();
         boolean leida = reader.leerLinea(max);
         while (leida && reader.largo() == 0) {

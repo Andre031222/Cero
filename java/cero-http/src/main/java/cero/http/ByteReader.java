@@ -22,12 +22,36 @@ final class ByteReader {
     }
 
     void soltarSiVacio() {
-        if (position == limit && buffer != null) {
-            reserva.devolver(buffer);
+        if (position == limit) {
+            byte[] suelto = buffer;
             buffer = null;
-            position = 0;
-            limit = 0;
+            if (suelto != null) {
+                position = 0;
+                limit = 0;
+                reserva.devolver(suelto);
+            }
         }
+    }
+
+    boolean esperar() throws IOException {
+        if (position < limit) {
+            return true;
+        }
+        soltarSiVacio();
+        int primero = source.read();
+        if (primero < 0) {
+            return false;
+        }
+        byte[] destino = reserva.tomar();
+        destino[0] = (byte) primero;
+        buffer = destino;
+        position = 0;
+        limit = 1;
+        int listos = Math.min(source.available(), destino.length - 1);
+        if (listos > 0) {
+            limit += Math.max(0, source.read(destino, 1, listos));
+        }
+        return true;
     }
 
     InputStream asInputStream() {
@@ -35,7 +59,7 @@ final class ByteReader {
 
             @Override
             public int read() throws IOException {
-                return ByteReader.this.read();
+                return position == limit && !esperar() ? -1 : ByteReader.this.read();
             }
 
             @Override
@@ -135,8 +159,9 @@ final class ByteReader {
     }
 
     private int indexOfNewline() {
+        byte[] leidos = buffer;
         for (int i = position; i < limit; i++) {
-            if (buffer[i] == '\n') {
+            if (leidos[i] == '\n') {
                 return i;
             }
         }
@@ -144,18 +169,15 @@ final class ByteReader {
     }
 
     private boolean fill() throws IOException {
-        soltarSiVacio();
-        int primero = source.read();
-        if (primero < 0) {
-            return false;
+        byte[] destino = buffer;
+        if (destino == null) {
+            destino = reserva.tomar();
+            buffer = destino;
         }
-        buffer = reserva.tomar();
-        buffer[0] = (byte) primero;
-        limit = 1;
-        int listos = Math.min(source.available(), buffer.length - 1);
-        if (listos > 0) {
-            limit += Math.max(0, source.read(buffer, 1, listos));
-        }
-        return true;
+        position = 0;
+        limit = 0;
+        int leidos = source.read(destino, 0, destino.length);
+        limit = Math.max(0, leidos);
+        return leidos > 0;
     }
 }
