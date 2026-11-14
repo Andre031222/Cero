@@ -4,16 +4,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 final class ByteReader {
 
-    private static final AtomicReferenceFieldUpdater<ByteReader, byte[]> SUELTO =
-            AtomicReferenceFieldUpdater.newUpdater(ByteReader.class, byte[].class, "buffer");
-
     private final InputStream source;
     private final Reserva reserva;
-    private volatile byte[] buffer;
+    private byte[] buffer;
     private int position;
     private int limit;
     private byte[] linea;
@@ -25,21 +21,25 @@ final class ByteReader {
         this.reserva = reserva;
     }
 
-    void soltarSiVacio() {
-        if (position == limit) {
-            byte[] suelto = SUELTO.getAndSet(this, null);
-            if (suelto != null) {
-                position = 0;
-                limit = 0;
-                reserva.devolver(suelto);
-            }
+    synchronized void soltarSiVacio() {
+        if (position == limit && buffer != null && linea != buffer) {
+            reserva.devolver(buffer);
+            buffer = null;
+            position = 0;
+            limit = 0;
         }
     }
 
-    boolean esperar() throws IOException {
+    synchronized void soltarTrasCabeceras() {
+        linea = null;
+        soltarSiVacio();
+    }
+
+    synchronized boolean esperar() throws IOException {
         if (position < limit) {
             return true;
         }
+        linea = null;
         soltarSiVacio();
         int primero = source.read();
         if (primero < 0) {
@@ -62,7 +62,7 @@ final class ByteReader {
 
             @Override
             public int read() throws IOException {
-                return position == limit && !esperar() ? -1 : ByteReader.this.read();
+                return leerEsperando();
             }
 
             @Override
@@ -72,14 +72,18 @@ final class ByteReader {
         };
     }
 
-    int read() throws IOException {
+    private synchronized int leerEsperando() throws IOException {
+        return esperar() ? buffer[position++] & 0xFF : -1;
+    }
+
+    synchronized int read() throws IOException {
         if (position == limit && !fill()) {
             return -1;
         }
         return buffer[position++] & 0xFF;
     }
 
-    int read(byte[] target, int offset, int length) throws IOException {
+    synchronized int read(byte[] target, int offset, int length) throws IOException {
         if (length == 0) {
             return 0;
         }
@@ -98,23 +102,28 @@ final class ByteReader {
         return available;
     }
 
-    String readLine(int maxBytes) throws IOException {
-        return leerLinea(maxBytes) ? new String(linea, inicio, largo, StandardCharsets.ISO_8859_1) : null;
+    synchronized String readLine(int maxBytes) throws IOException {
+        if (!leerLinea(maxBytes)) {
+            return null;
+        }
+        String leida = new String(linea, inicio, largo, StandardCharsets.ISO_8859_1);
+        linea = null;
+        return leida;
     }
 
-    byte[] linea() {
+    synchronized byte[] linea() {
         return linea;
     }
 
-    int inicio() {
+    synchronized int inicio() {
         return inicio;
     }
 
-    int largo() {
+    synchronized int largo() {
         return largo;
     }
 
-    boolean leerLinea(int maxBytes) throws IOException {
+    synchronized boolean leerLinea(int maxBytes) throws IOException {
         byte[] overflow = null;
         int overflowLength = 0;
 
@@ -162,9 +171,8 @@ final class ByteReader {
     }
 
     private int indexOfNewline() {
-        byte[] leidos = buffer;
         for (int i = position; i < limit; i++) {
-            if (leidos[i] == '\n') {
+            if (buffer[i] == '\n') {
                 return i;
             }
         }
@@ -172,14 +180,12 @@ final class ByteReader {
     }
 
     private boolean fill() throws IOException {
-        byte[] destino = buffer;
-        if (destino == null) {
-            destino = reserva.tomar();
-            buffer = destino;
+        if (buffer == null) {
+            buffer = reserva.tomar();
         }
         position = 0;
         limit = 0;
-        int leidos = source.read(destino, 0, destino.length);
+        int leidos = source.read(buffer, 0, buffer.length);
         limit = Math.max(0, leidos);
         return leidos > 0;
     }

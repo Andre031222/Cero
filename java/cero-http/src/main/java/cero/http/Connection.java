@@ -99,7 +99,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
                 return;
             }
             ociosa = false;
-            reader.soltarSiVacio();
+            reader.soltarTrasCabeceras();
 
             if (served == 0 && options.http2() && Http2.pidenUpgrade(request)) {
                 Http2.aceptarUpgrade(socket, entrada, out, context, remote, request);
