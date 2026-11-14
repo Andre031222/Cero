@@ -67,15 +67,26 @@ public final class Router {
 
     public Match resolve(HttpMethod verb, String path) {
         ensureSorted();
-        String[] parts = RoutePattern.parts(path);
+        String normalizada = RoutePattern.normalize(path);
+        String[] parts = null;
         boolean pathExists = false;
         for (RouteEntry route : routes) {
-            if (!route.pattern().matches(parts)) {
-                continue;
+            RoutePattern pattern = route.pattern();
+            if (pattern.literal()) {
+                if (!pattern.raw().equals(normalizada)) {
+                    continue;
+                }
+            } else {
+                if (parts == null) {
+                    parts = RoutePattern.split(normalizada);
+                }
+                if (!pattern.matches(parts)) {
+                    continue;
+                }
             }
             pathExists = true;
             if (route.verb() == verb || (verb == HttpMethod.HEAD && route.verb() == HttpMethod.GET)) {
-                return new Match(route, route.pattern().variables(parts));
+                return new Match(route, parts == null ? Map.of() : pattern.variables(parts));
             }
         }
         return pathExists ? SIN_METODO : null;

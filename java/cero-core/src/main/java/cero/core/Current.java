@@ -26,6 +26,6 @@ public final class Current {
     }
 
     static void exit() {
-        ACTUAL.remove();
+        ACTUAL.set(null);
     }
 }

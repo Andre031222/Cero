@@ -57,6 +57,10 @@ final class RoutePattern implements Comparable<RoutePattern> {
         return split(normalize(path));
     }
 
+    boolean literal() {
+        return !hasVariables && !trailingWildcard;
+    }
+
     boolean matches(String[] parts) {
         if (trailingWildcard ? parts.length < segments.length : parts.length != segments.length) {
             return false;
@@ -128,14 +132,14 @@ final class RoutePattern implements Comparable<RoutePattern> {
 
     private static final String[] SIN_SEGMENTOS = new String[0];
 
-    private static String[] split(String path) {
+    static String[] split(String path) {
         if (path.equals("/")) {
             return SIN_SEGMENTOS;
         }
         return path.substring(1).split("/", -1);
     }
 
-    private static String normalize(String path) {
+    static String normalize(String path) {
         String value = path == null || path.isBlank() ? "/" : path.trim();
         if (!value.startsWith("/")) {
             value = "/" + value;

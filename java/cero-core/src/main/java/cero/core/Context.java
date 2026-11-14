@@ -17,7 +17,7 @@ public final class Context {
     private final Map<String, String> pathVariables;
     private final RouteEntry route;
     private final boolean methodNotAllowed;
-    private final Map<String, Object> attributes = new HashMap<>(4);
+    private Map<String, Object> attributes;
 
     private Principal principal;
     private Messages messages;
@@ -175,10 +175,13 @@ public final class Context {
     }
 
     public Object attribute(String name) {
-        return attributes.get(name);
+        return attributes == null ? null : attributes.get(name);
     }
 
     public Context attribute(String name, Object value) {
+        if (attributes == null) {
+            attributes = new HashMap<>(4);
+        }
         attributes.put(name, value);
         return this;
     }
