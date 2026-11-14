@@ -24,6 +24,7 @@ final class LimitsTests {
         handlerTimeoutNoCortaLoRapido();
         gracefulShutdown();
         keepAliveCeiling();
+        ociosasSinBuferes();
     }
 
     private static void handlerTimeoutNoCortaLoRapido() throws Exception {
@@ -198,5 +199,67 @@ final class LimitsTests {
                 Check.equal("y la conexión se cierra", in.read(), -1);
             }
         }
+    }
+
+    private static void ociosasSinBuferes() throws Exception {
+        ServerOptions options = ServerOptions.builder().host("127.0.0.1").port(0).build();
+        byte[] peticion = "GET / HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+
+        try (Server server = Server.start(options, (req, res) -> res.text("ok"), ErrorReporter.silent())) {
+            List<Socket> abiertas = new ArrayList<>();
+            try {
+                int atendidas = 0;
+                for (int i = 0; i < 200; i++) {
+                    Socket socket = Fixture.connect(server.port());
+                    abiertas.add(socket);
+                    socket.getOutputStream().write(peticion);
+                    socket.getOutputStream().flush();
+                    String head = Fixture.readHead(socket.getInputStream());
+                    if (head.startsWith("HTTP/1.1 200") && head.toLowerCase().contains("connection: keep-alive")
+                            && Fixture.readExactly(socket.getInputStream(), Fixture.contentLength(head)).equals("ok")) {
+                        atendidas++;
+                    }
+                }
+                Check.equal("200 conexiones keep-alive atendidas una vez cada una", atendidas, 200);
+                Check.equal("ociosas, no retienen búferes de lectura ni de escritura", prestadosAlQuedarse(server), 0);
+
+                Socket encadenada = abiertas.get(0);
+                encadenada.getOutputStream().write((new String(peticion, StandardCharsets.ISO_8859_1).repeat(3))
+                        .getBytes(StandardCharsets.ISO_8859_1));
+                encadenada.getOutputStream().flush();
+                int respuestas = 0;
+                for (int i = 0; i < 3; i++) {
+                    String head = Fixture.readHead(encadenada.getInputStream());
+                    if (head.startsWith("HTTP/1.1 200")) {
+                        Fixture.readExactly(encadenada.getInputStream(), Fixture.contentLength(head));
+                        respuestas++;
+                    }
+                }
+                Check.equal("tres peticiones encadenadas tras quedar ociosa, ninguna perdida", respuestas, 3);
+
+                Socket goteo = abiertas.get(1);
+                for (byte octeto : peticion) {
+                    goteo.getOutputStream().write(octeto);
+                    goteo.getOutputStream().flush();
+                    Thread.sleep(2);
+                }
+                Check.that("una petición que llega octeto a octeto se atiende",
+                        Fixture.readHead(goteo.getInputStream()).startsWith("HTTP/1.1 200"));
+                Fixture.readExactly(goteo.getInputStream(), 2);
+                Check.equal("y tampoco quedan búferes prestados después", prestadosAlQuedarse(server), 0);
+            } finally {
+                for (Socket socket : abiertas) {
+                    socket.close();
+                }
+            }
+        }
+    }
+
+    private static int prestadosAlQuedarse(Server server) throws InterruptedException {
+        long hasta = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (server.buferesPrestados() > 0 && System.nanoTime() < hasta) {
+            Thread.sleep(10);
+        }
+        return server.buferesPrestados();
     }
 }
