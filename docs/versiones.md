@@ -118,6 +118,36 @@ banco de Docker; las tablas del README siguen siendo las de esa corrida. `-XX:Ma
 la JVM calcule el montón inicial como dentro del contenedor de 1 GB (16 MB); sin él, en una
 máquina de 32 GB, el montón empieza en 256 MB y el RSS mide eso y nada más.
 
+### Una conexión ociosa ya no guarda 32 KB
+
+Cada conexión HTTP/1.1 tenía, toda su vida, un búfer de lectura de 16 KB y otro de escritura de
+16 KB, también mientras esperaba la siguiente petición. Ahora los dos se piden a una reserva por
+servidor cuando llegan datos o hay algo que escribir, y vuelven a ella cuando quedan vacíos: el de
+lectura antes de llamar al manejador y al esperar más datos, el de escritura en cada `flush()`. La
+reserva guarda como mucho 64 de cada tamaño; si no hay ninguno libre se crea uno nuevo. Lo que ya
+llegó y no se ha leído, como peticiones encadenadas, nunca se suelta. WebSocket, SSE y HTTP/2
+escriben por la misma salida, así que tampoco guardan el búfer de escritura entre mensajes.
+
+    benchmarks/memoria-ociosas.sh 5000     macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor
+                                           JDK 25.0.5, -Xmx512m -XX:MaxRAM=1g -XX:ActiveProcessorCount=2
+
+                         montón tras GC, 5000 ociosas    por conexión    RSS con 5000 ociosas
+    antes                       185.3-185.6 MB            38.4 KB          282.7-285.7 MB
+    ahora                        26.6 MB                   5.1 KB          104.1-104.2 MB
+
+    benchmarks/memoria-local.sh 25 64      misma máquina, -Xmx256m
+
+                 asignado por petición      rps
+    antes /json          758 B          32.9 mil
+    ahora /json          774 B          32.4 mil
+    antes /plaintext     740 B          32.4 mil
+    ahora /plaintext     749 B          33.0 mil
+
+Dos corridas de las ociosas y una de la carga. Sin conexiones el montón queda en 2.4 MB antes y
+después. Bajo carga, leer el primer octeto aparte y preguntar cuánto queda (`available()`) son dos
+llamadas más al sistema por lectura, y la asignación sube 9-16 B por petición; las rps quedan
+dentro del ruido de una sola corrida.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
