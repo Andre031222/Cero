@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 final class RequestReader {
 
     private static final InputStream EMPTY = new ByteArrayInputStream(new byte[0]);
+    private static final HttpMethod[] METODOS = HttpMethod.values();
+    private static final String[] PROTOCOLOS = { "HTTP/1.1", "HTTP/1.0" };
 
     private final ByteReader reader;
     private final ServerContext context;
@@ -141,8 +143,6 @@ final class RequestReader {
         }
     }
 
-    private static final HttpMethod[] METODOS = HttpMethod.values();
-
     private static HttpMethod metodo(byte[] linea, int desde, int hasta) {
         for (HttpMethod candidato : METODOS) {
             String nombre = candidato.name();
@@ -163,8 +163,6 @@ final class RequestReader {
         throw new HttpException(505, "versión no soportada: "
                 + new String(linea, desde, hasta - desde, StandardCharsets.ISO_8859_1));
     }
-
-    private static final String[] PROTOCOLOS = { "HTTP/1.1", "HTTP/1.0" };
 
     private static int posicion(byte[] linea, int desde, int hasta, char buscado) {
         for (int i = desde; i < hasta; i++) {
