@@ -6,17 +6,15 @@ import java.util.List;
 
 public final class Headers {
 
-    private String[] names;
-    private String[] values;
+    private String[] campos;
     private int size;
 
     public Headers() {
-        this(12);
+        this(8);
     }
 
     public Headers(int capacity) {
-        names = new String[capacity];
-        values = new String[capacity];
+        campos = new String[2 * Math.max(1, capacity)];
     }
 
     public int size() {
@@ -28,21 +26,19 @@ public final class Headers {
     }
 
     public String name(int index) {
-        return names[index];
+        return campos[2 * index];
     }
 
     public String value(int index) {
-        return values[index];
+        return campos[2 * index + 1];
     }
 
     public Headers add(String name, String value) {
-        if (size == names.length) {
-            int grown = size * 2;
-            names = Arrays.copyOf(names, grown);
-            values = Arrays.copyOf(values, grown);
+        if (2 * size == campos.length) {
+            campos = Arrays.copyOf(campos, 2 * campos.length);
         }
-        names[size] = name;
-        values[size] = value;
+        campos[2 * size] = name;
+        campos[2 * size + 1] = value;
         size++;
         return this;
     }
@@ -55,22 +51,21 @@ public final class Headers {
     public Headers remove(String name) {
         int kept = 0;
         for (int i = 0; i < size; i++) {
-            if (!names[i].equalsIgnoreCase(name)) {
-                names[kept] = names[i];
-                values[kept] = values[i];
+            if (!campos[2 * i].equalsIgnoreCase(name)) {
+                campos[2 * kept] = campos[2 * i];
+                campos[2 * kept + 1] = campos[2 * i + 1];
                 kept++;
             }
         }
-        Arrays.fill(names, kept, size, null);
-        Arrays.fill(values, kept, size, null);
+        Arrays.fill(campos, 2 * kept, 2 * size, null);
         size = kept;
         return this;
     }
 
     public String get(String name) {
         for (int i = 0; i < size; i++) {
-            if (names[i].equalsIgnoreCase(name)) {
-                return values[i];
+            if (campos[2 * i].equalsIgnoreCase(name)) {
+                return campos[2 * i + 1];
             }
         }
         return null;
@@ -84,11 +79,21 @@ public final class Headers {
     public List<String> all(String name) {
         List<String> found = new ArrayList<>(2);
         for (int i = 0; i < size; i++) {
-            if (names[i].equalsIgnoreCase(name)) {
-                found.add(values[i]);
+            if (campos[2 * i].equalsIgnoreCase(name)) {
+                found.add(campos[2 * i + 1]);
             }
         }
         return found;
+    }
+
+    int count(String name) {
+        int veces = 0;
+        for (int i = 0; i < size; i++) {
+            if (campos[2 * i].equalsIgnoreCase(name)) {
+                veces++;
+            }
+        }
+        return veces;
     }
 
     public boolean has(String name) {
@@ -97,7 +102,7 @@ public final class Headers {
 
     public boolean contains(String name, String token) {
         for (int i = 0; i < size; i++) {
-            if (names[i].equalsIgnoreCase(name) && containsToken(values[i], token)) {
+            if (campos[2 * i].equalsIgnoreCase(name) && containsToken(campos[2 * i + 1], token)) {
                 return true;
             }
         }
@@ -105,8 +110,7 @@ public final class Headers {
     }
 
     public void clear() {
-        Arrays.fill(names, 0, size, null);
-        Arrays.fill(values, 0, size, null);
+        Arrays.fill(campos, 0, 2 * size, null);
         size = 0;
     }
 
@@ -115,7 +119,14 @@ public final class Headers {
         while (from < value.length()) {
             int comma = value.indexOf(',', from);
             int end = comma < 0 ? value.length() : comma;
-            if (value.substring(from, end).trim().equalsIgnoreCase(token)) {
+            int inicio = from;
+            while (inicio < end && value.charAt(inicio) <= ' ') {
+                inicio++;
+            }
+            while (end > inicio && value.charAt(end - 1) <= ' ') {
+                end--;
+            }
+            if (end - inicio == token.length() && value.regionMatches(true, inicio, token, 0, end - inicio)) {
                 return true;
             }
             if (comma < 0) {

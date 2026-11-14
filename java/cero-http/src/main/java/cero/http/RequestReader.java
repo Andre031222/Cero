@@ -3,6 +3,7 @@ package cero.http;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 final class RequestReader {
 
@@ -19,27 +20,28 @@ final class RequestReader {
     }
 
     IncomingRequest read(String remoteAddress) throws IOException {
-        String line = reader.readLine(options.maxRequestLineBytes());
-        while (line != null && line.isEmpty()) {
-            line = reader.readLine(options.maxRequestLineBytes());
+        int max = options.maxRequestLineBytes();
+        boolean leida = reader.leerLinea(max);
+        while (leida && reader.largo() == 0) {
+            leida = reader.leerLinea(max);
         }
-        if (line == null) {
+        if (!leida) {
             return null;
         }
 
-        int firstSpace = line.indexOf(' ');
-        int secondSpace = firstSpace < 0 ? -1 : line.indexOf(' ', firstSpace + 1);
-        if (firstSpace <= 0 || secondSpace <= firstSpace) {
+        byte[] linea = reader.linea();
+        int inicio = reader.inicio();
+        int fin = inicio + reader.largo();
+        int firstSpace = posicion(linea, inicio, fin, ' ');
+        int secondSpace = firstSpace < 0 ? -1 : posicion(linea, firstSpace + 1, fin, ' ');
+        if (firstSpace <= inicio || secondSpace < 0) {
             throw new HttpException(400, "línea de petición inválida");
         }
 
-        HttpMethod method = HttpMethod.of(line.substring(0, firstSpace));
-        String target = line.substring(firstSpace + 1, secondSpace);
-        String protocol = line.substring(secondSpace + 1);
+        HttpMethod method = metodo(linea, inicio, firstSpace);
+        String target = new String(linea, firstSpace + 1, secondSpace - firstSpace - 1, StandardCharsets.ISO_8859_1);
+        String protocol = protocolo(linea, secondSpace + 1, fin);
 
-        if (!protocol.equals("HTTP/1.1") && !protocol.equals("HTTP/1.0")) {
-            throw new HttpException(505, "versión no soportada: " + protocol);
-        }
         Headers headers;
         String origen;
 
@@ -79,7 +81,7 @@ final class RequestReader {
         if (!options.requireHost()) {
             return;
         }
-        int count = headers.all("Host").size();
+        int count = headers.count("Host");
         if (protocol.equals("HTTP/1.1") && count != 1) {
             throw new HttpException(400, count == 0 ? "falta la cabecera Host" : "cabecera Host duplicada");
         }
@@ -93,41 +95,99 @@ final class RequestReader {
         int budget = options.maxHeaderBytes();
 
         while (true) {
-            String line = reader.readLine(Math.min(budget, options.maxHeaderBytes()));
-            if (line == null) {
+            if (!reader.leerLinea(Math.min(budget, options.maxHeaderBytes()))) {
                 throw new HttpException(400, "cabeceras incompletas");
             }
-            if (line.isEmpty()) {
+            byte[] linea = reader.linea();
+            int inicio = reader.inicio();
+            int largo = reader.largo();
+            if (largo == 0) {
                 return headers;
             }
-            budget -= line.length() + 2;
+            budget -= largo + 2;
             if (budget <= 0) {
                 throw new HttpException(431, "cabeceras demasiado grandes");
             }
             if (headers.size() >= options.maxHeaderCount()) {
                 throw new HttpException(431, "demasiadas cabeceras");
             }
-            if (line.charAt(0) == ' ' || line.charAt(0) == '\t') {
+            if (linea[inicio] == ' ' || linea[inicio] == '\t') {
                 throw new HttpException(400, "cabecera plegada no permitida");
             }
 
-            int colon = line.indexOf(':');
+            int fin = inicio + largo;
+            int colon = posicion(linea, inicio, fin, ':') - inicio;
             if (colon <= 0) {
                 throw new HttpException(400, "cabecera inválida");
             }
-            String name = canonico(line, colon);
+            String name = canonico(linea, inicio, colon);
             if (name == null) {
-                name = line.substring(0, colon);
+                name = new String(linea, inicio, colon, StandardCharsets.ISO_8859_1);
                 if (!isToken(name)) {
                     throw new HttpException(400, "nombre de cabecera inválido: " + name);
                 }
             }
-            String value = recorta(line, colon + 1);
-            if (tieneControl(value)) {
+            int desde = inicio + colon + 1;
+            while (desde < fin && (linea[desde] == ' ' || linea[desde] == '\t')) {
+                desde++;
+            }
+            while (fin > desde && (linea[fin - 1] == ' ' || linea[fin - 1] == '\t')) {
+                fin--;
+            }
+            if (tieneControl(linea, desde, fin)) {
                 throw new HttpException(400, "valor de cabecera con caracteres de control: " + name);
             }
-            headers.add(name, value);
+            headers.add(name, new String(linea, desde, fin - desde, StandardCharsets.ISO_8859_1));
         }
+    }
+
+    private static final HttpMethod[] METODOS = HttpMethod.values();
+
+    private static HttpMethod metodo(byte[] linea, int desde, int hasta) {
+        for (HttpMethod candidato : METODOS) {
+            String nombre = candidato.name();
+            if (nombre.length() == hasta - desde && iguales(linea, desde, nombre, false)) {
+                return candidato;
+            }
+        }
+        throw new HttpException(501, "método no soportado: "
+                + new String(linea, desde, hasta - desde, StandardCharsets.ISO_8859_1));
+    }
+
+    private static String protocolo(byte[] linea, int desde, int hasta) {
+        for (String conocido : PROTOCOLOS) {
+            if (conocido.length() == hasta - desde && iguales(linea, desde, conocido, false)) {
+                return conocido;
+            }
+        }
+        throw new HttpException(505, "versión no soportada: "
+                + new String(linea, desde, hasta - desde, StandardCharsets.ISO_8859_1));
+    }
+
+    private static final String[] PROTOCOLOS = { "HTTP/1.1", "HTTP/1.0" };
+
+    private static int posicion(byte[] linea, int desde, int hasta, char buscado) {
+        for (int i = desde; i < hasta; i++) {
+            if (linea[i] == buscado) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean iguales(byte[] linea, int desde, String texto, boolean sinMayusculas) {
+        for (int i = 0; i < texto.length(); i++) {
+            int byteLeido = linea[desde + i] & 0xFF;
+            int esperado = texto.charAt(i);
+            if (sinMayusculas ? minuscula(byteLeido) != minuscula(esperado) : byteLeido != esperado) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int minuscula(int c) {
+        return c >= 'A' && c <= 'Z' ? c + 32 : c;
     }
 
     private static boolean esAbsoluta(String target) {
@@ -136,6 +196,9 @@ final class RequestReader {
     }
 
     private static boolean chunkedAlFinal(Headers headers) {
+        if (!headers.has("Transfer-Encoding")) {
+            return false;
+        }
         String declarado = null;
         for (String valor : headers.all("Transfer-Encoding")) {
             declarado = declarado == null ? valor : declarado + "," + valor;
@@ -169,7 +232,7 @@ final class RequestReader {
         if (!sized) {
             return EMPTY;
         }
-        if (headers.all("Content-Length").size() > 1) {
+        if (headers.count("Content-Length") > 1) {
             throw new HttpException(400, "Content-Length duplicado");
         }
 
@@ -191,9 +254,9 @@ final class RequestReader {
         return length == 0 ? EMPTY : new FixedBody(reader, length);
     }
 
-    private static boolean tieneControl(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
+    private static boolean tieneControl(byte[] linea, int desde, int hasta) {
+        for (int i = desde; i < hasta; i++) {
+            int c = linea[i] & 0xFF;
             if ((c < 0x20 && c != '\t') || c == 0x7F) {
                 return true;
             }
@@ -225,24 +288,12 @@ final class RequestReader {
         "Range", "TE", "Transfer-Encoding", "Expect", "Upgrade",
     };
 
-    private static String canonico(String line, int colon) {
+    private static String canonico(byte[] linea, int desde, int colon) {
         for (String candidata : CONOCIDAS) {
-            if (candidata.length() == colon && line.regionMatches(true, 0, candidata, 0, colon)) {
+            if (candidata.length() == colon && iguales(linea, desde, candidata, true)) {
                 return candidata;
             }
         }
         return null;
     }
-
-    private static String recorta(String line, int desde) {
-        int fin = line.length();
-        while (desde < fin && (line.charAt(desde) == ' ' || line.charAt(desde) == '\t')) {
-            desde++;
-        }
-        while (fin > desde && (line.charAt(fin - 1) == ' ' || line.charAt(fin - 1) == '\t')) {
-            fin--;
-        }
-        return line.substring(desde, fin);
-    }
-
 }

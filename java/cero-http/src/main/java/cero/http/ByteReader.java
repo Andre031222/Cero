@@ -11,6 +11,9 @@ final class ByteReader {
     private final byte[] buffer;
     private int position;
     private int limit;
+    private byte[] linea;
+    private int inicio;
+    private int largo;
 
     ByteReader(InputStream source, int capacity) {
         this.source = source;
@@ -62,13 +65,29 @@ final class ByteReader {
     }
 
     String readLine(int maxBytes) throws IOException {
+        return leerLinea(maxBytes) ? new String(linea, inicio, largo, StandardCharsets.ISO_8859_1) : null;
+    }
+
+    byte[] linea() {
+        return linea;
+    }
+
+    int inicio() {
+        return inicio;
+    }
+
+    int largo() {
+        return largo;
+    }
+
+    boolean leerLinea(int maxBytes) throws IOException {
         byte[] overflow = null;
         int overflowLength = 0;
 
         while (true) {
             if (position == limit && !fill()) {
                 if (overflowLength == 0) {
-                    return null;
+                    return false;
                 }
                 throw new HttpException(400, "línea incompleta");
             }
@@ -82,13 +101,7 @@ final class ByteReader {
             }
 
             if (newline >= 0 && overflow == null) {
-                int length = chunk;
-                if (length > 0 && buffer[end - 1] == '\r') {
-                    length--;
-                }
-                var line = new String(buffer, position, length, StandardCharsets.ISO_8859_1);
-                position = newline + 1;
-                return line;
+                return entregar(buffer, position, chunk, newline + 1);
             }
 
             if (overflow == null) {
@@ -101,14 +114,17 @@ final class ByteReader {
             position = end;
 
             if (newline >= 0) {
-                position = newline + 1;
-                int length = overflowLength;
-                if (length > 0 && overflow[length - 1] == '\r') {
-                    length--;
-                }
-                return new String(overflow, 0, length, StandardCharsets.ISO_8859_1);
+                return entregar(overflow, 0, overflowLength, newline + 1);
             }
         }
+    }
+
+    private boolean entregar(byte[] origen, int desde, int cuantos, int siguiente) {
+        linea = origen;
+        inicio = desde;
+        largo = cuantos > 0 && origen[desde + cuantos - 1] == '\r' ? cuantos - 1 : cuantos;
+        position = siguiente;
+        return true;
     }
 
     private int indexOfNewline() {

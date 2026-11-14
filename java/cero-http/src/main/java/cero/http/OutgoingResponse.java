@@ -12,7 +12,7 @@ final class OutgoingResponse implements Response {
     private final OutputStream target;
     private final IncomingRequest request;
     private final ServerOptions options;
-    private final Headers headers = new Headers();
+    private final Headers headers = new Headers(4);
     private final AsciiBuffer head;
     private final boolean headOnly;
 
