@@ -128,8 +128,10 @@ lee un solo octeto sin búfer y después pide uno y toma lo que ya haya llegado.
 petición, por ejemplo al leer un cuerpo, cada lectura sigue siendo una sola llamada sobre el mismo
 búfer. El de escritura se suelta en cada `flush()`, también en WebSocket, SSE y HTTP/2. La reserva
 guarda como mucho 64 de cada tamaño; si no hay ninguno libre se crea uno nuevo. Lo que ya llegó y
-no se ha leído, como peticiones encadenadas, nunca se suelta, y un búfer se devuelve una sola vez
-aunque dos hilos lean el mismo cuerpo.
+no se ha leído, como peticiones encadenadas, nunca se suelta. Leer y soltar pasan por el monitor
+del lector, así que si el manejador le pasa el cuerpo a otro hilo y vuelve, ese hilo y la conexión
+pueden estropear los datos de esa misma conexión, pero no escribir ni leer en un búfer que ya tiene
+otra.
 
     macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor, JDK 25.0.5
     antes = e850977, ahora = esta versión; la carga y la subida, en corridas alternadas
@@ -138,28 +140,29 @@ aunque dos hilos lean el mismo cuerpo.
 
                  montón tras GC, 5000 ociosas    por conexión    RSS con 5000 ociosas
     antes               185.3-185.6 MB             38.4 KB         282.7-285.7 MB
-    ahora                25.7-25.8 MB               4.9 KB         103.0-104.2 MB
+    ahora                26.0-26.1 MB             4.9-5.0 KB       101.2-102.9 MB
 
     benchmarks/memoria-local.sh 25 64      -Xmx256m -XX:MaxRAM=1g -XX:ActiveProcessorCount=2
 
                  asignado por petición         rps
-    antes /json        773-774 B          32.6-33.6 mil
-    ahora /json        763-766 B          31.8-32.7 mil
-    antes /plaintext   733-759 B          32.2-33.6 mil
-    ahora /plaintext   747-762 B          31.9-32.5 mil
+    antes /json          748 B            31.8-31.9 mil
+    ahora /json          763 B            31.8-31.9 mil
+    antes /plaintext   758-766 B          31.8-32.3 mil
+    ahora /plaintext   756-760 B          31.4-31.6 mil
 
     java -cp java/cero-http/target/classes benchmarks/load/Subida.java 2048
     (2 GB por un socket plano, el manejador lee de 8 KB en 8 KB; cinco rondas tras una de calentamiento)
 
-    antes          5550-6023 MB/s
-    ahora          5490-6187 MB/s
+    antes          5361-6320 MB/s
+    ahora          5347-6131 MB/s
 
-Dos corridas de cada cosa. Sin conexiones el montón queda en 2.4-2.5 MB antes y después. La
-asignación por petición no cambia. Las rps bajan un 1-3 %, cerca del ruido entre corridas:
-esperar sin búfer cuesta, entre peticiones, una lectura de un octeto y una consulta de
-`available()` además de la lectura de siempre. Un primer intento hacía eso en cada lectura, y
-subir un cuerpo grande iba un 27 % más lento de media (3690-4571 MB/s con `Subida`); por eso ahora solo se
-hace entre peticiones.
+Dos corridas de cada cosa. Sin conexiones el montón queda en 2.4 MB antes y después. La
+asignación sube 0-15 B por petición. Las rps de `/json` quedan igual y las de `/plaintext` bajan
+un 1-3 %, cerca del ruido entre corridas: esperar sin búfer cuesta, entre peticiones, una lectura
+de un octeto y una consulta de `available()` además de la lectura de siempre. Un primer intento
+hacía eso en cada lectura, y subir un cuerpo grande iba entonces un 27 % más lento de media
+(3690-4571 MB/s con `Subida`, frente a 5550-6023 MB/s de e850977 en la misma sesión); por eso
+ahora solo se hace entre peticiones.
 
 ---
 
