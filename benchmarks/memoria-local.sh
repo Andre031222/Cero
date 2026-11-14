@@ -25,7 +25,7 @@ CLASES=$(mktemp -d)
 REGISTRO="$CLASES/gc.log"
 cp="$(ls "$REPO"/java/cero-http/target/cero-http-*.jar "$REPO"/java/cero-core/target/cero-core-*.jar | grep -v sources | tr '\n' ':')$H2"
 javac -cp "$cp" -d "$CLASES" "$APP"/src/main/java/*.java
-PORT="$PUERTO" java -Xmx"$MONTON" $JVM -Xlog:gc:file="$REGISTRO" -cp "$cp:$CLASES" App &
+HOST=127.0.0.1 PORT="$PUERTO" java -Xmx"$MONTON" $JVM -Xlog:gc:file="$REGISTRO" -cp "$cp:$CLASES" App &
 SERVIDOR=$!
 trap 'kill $SERVIDOR 2>/dev/null || true; rm -rf "$CLASES"' EXIT
 

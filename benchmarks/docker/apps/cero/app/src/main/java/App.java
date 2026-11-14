@@ -5,6 +5,7 @@ public class App {
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
         Cero.app()
+           .host(System.getenv().getOrDefault("HOST", "0.0.0.0"))
            .port(port)
            .quiet()
            .routes(r -> r
