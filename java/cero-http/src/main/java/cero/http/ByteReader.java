@@ -8,20 +8,26 @@ import java.util.Arrays;
 final class ByteReader {
 
     private final InputStream source;
-    private final byte[] buffer;
+    private final Reserva reserva;
+    private byte[] buffer;
     private int position;
     private int limit;
     private byte[] linea;
     private int inicio;
     private int largo;
 
-    ByteReader(InputStream source, int capacity) {
+    ByteReader(InputStream source, Reserva reserva) {
         this.source = source;
-        this.buffer = new byte[capacity];
+        this.reserva = reserva;
     }
 
-    boolean hasBuffered() {
-        return position < limit;
+    void soltarSiVacio() {
+        if (position == limit && buffer != null) {
+            reserva.devolver(buffer);
+            buffer = null;
+            position = 0;
+            limit = 0;
+        }
     }
 
     InputStream asInputStream() {
@@ -51,7 +57,8 @@ final class ByteReader {
             return 0;
         }
         if (position == limit) {
-            if (length >= buffer.length) {
+            if (length >= reserva.tamano()) {
+                soltarSiVacio();
                 return source.read(target, offset, length);
             }
             if (!fill()) {
@@ -137,11 +144,17 @@ final class ByteReader {
     }
 
     private boolean fill() throws IOException {
-        position = 0;
-        limit = source.read(buffer, 0, buffer.length);
-        if (limit <= 0) {
-            limit = 0;
+        soltarSiVacio();
+        int primero = source.read();
+        if (primero < 0) {
             return false;
+        }
+        buffer = reserva.tomar();
+        buffer[0] = (byte) primero;
+        limit = 1;
+        int listos = Math.min(source.available(), buffer.length - 1);
+        if (listos > 0) {
+            limit += Math.max(0, source.read(buffer, 1, listos));
         }
         return true;
     }

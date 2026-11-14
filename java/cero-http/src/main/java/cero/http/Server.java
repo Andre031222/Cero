@@ -18,6 +18,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class Server implements AutoCloseable {
 
+    private static final int BUFER_ESCRITURA = 16_384;
+    private static final int BUFERES_LIBRES = 64;
+
     private final ServerOptions options;
     private final ServerSocket socket;
     private final ExecutorService connections;
@@ -51,7 +54,9 @@ public final class Server implements AutoCloseable {
         this.connections = Executors.newVirtualThreadPerTaskExecutor();
         this.sessions = new Sessions(options.sessionTimeoutMillis(), options.sessionStore(),
                 options.sessionMaxLifetimeMillis());
-        this.context = new ServerContext(options, handler, reporter, watchdog, sessions, () -> running);
+        this.context = new ServerContext(options, handler, reporter, watchdog, sessions, () -> running,
+                new Reserva(options.readBufferBytes(), BUFERES_LIBRES),
+                new Reserva(BUFER_ESCRITURA, BUFERES_LIBRES));
         this.acceptor = Thread.ofPlatform().name("cero-accept").daemon(false).start(this::acceptLoop);
     }
 
@@ -69,6 +74,10 @@ public final class Server implements AutoCloseable {
 
     public int activeConnections() {
         return active.get();
+    }
+
+    int buferesPrestados() {
+        return context.lectura().prestados() + context.escritura().prestados();
     }
 
     public boolean running() {

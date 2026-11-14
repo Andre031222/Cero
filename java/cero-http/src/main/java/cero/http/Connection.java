@@ -1,6 +1,5 @@
 package cero.http;
 
-import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PushbackInputStream;
@@ -48,7 +47,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             open.setTcpNoDelay(true);
             open.setSoTimeout(options.idleTimeoutMillis());
 
-            OutputStream out = new BufferedOutputStream(open.getOutputStream(), 16_384);
+            OutputStream out = new Salida(open.getOutputStream(), context.escritura());
 
             if (options.http2() && open instanceof SSLSocket cifrado
                     && "h2".equals(cifrado.getApplicationProtocol())) {
@@ -65,7 +64,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             }
 
             this.entrada = entrada;
-            var reader = new ByteReader(entrada, options.readBufferBytes());
+            var reader = new ByteReader(entrada, context.lectura());
             var requests = new RequestReader(reader, context);
             head = new AsciiBuffer(512);
 
@@ -100,6 +99,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
                 return;
             }
             ociosa = false;
+            reader.soltarSiVacio();
 
             if (served == 0 && options.http2() && Http2.pidenUpgrade(request)) {
                 Http2.aceptarUpgrade(socket, entrada, out, context, remote, request);

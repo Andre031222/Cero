@@ -8,5 +8,7 @@ record ServerContext(
         ErrorReporter reporter,
         Watchdog watchdog,
         Sessions sessions,
-        BooleanSupplier accepting) {
+        BooleanSupplier accepting,
+        Reserva lectura,
+        Reserva escritura) {
 }
