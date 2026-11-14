@@ -10,6 +10,7 @@ final class TestSuite {
         ProtocolTests.run();
         ProtocolTests.trasProxy();
         LimitsTests.run();
+        ReservaTests.run();
         TlsTests.run();
         CookieTests.run();
         SessionTests.run();

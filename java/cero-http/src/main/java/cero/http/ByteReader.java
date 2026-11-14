@@ -4,12 +4,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 final class ByteReader {
 
+    private static final AtomicReferenceFieldUpdater<ByteReader, byte[]> SUELTO =
+            AtomicReferenceFieldUpdater.newUpdater(ByteReader.class, byte[].class, "buffer");
+
     private final InputStream source;
     private final Reserva reserva;
-    private byte[] buffer;
+    private volatile byte[] buffer;
     private int position;
     private int limit;
     private byte[] linea;
@@ -23,8 +27,7 @@ final class ByteReader {
 
     void soltarSiVacio() {
         if (position == limit) {
-            byte[] suelto = buffer;
-            buffer = null;
+            byte[] suelto = SUELTO.getAndSet(this, null);
             if (suelto != null) {
                 position = 0;
                 limit = 0;
