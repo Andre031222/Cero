@@ -1,13 +1,13 @@
 package cero.http;
 
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
 
 final class Reserva {
 
     private final int tamano;
     private final ArrayBlockingQueue<byte[]> libres;
-    private final AtomicInteger prestados = new AtomicInteger();
+    private final LongAdder prestados = new LongAdder();
 
     Reserva(int tamano, int cupo) {
         this.tamano = tamano;
@@ -18,18 +18,18 @@ final class Reserva {
         return tamano;
     }
 
-    int prestados() {
-        return prestados.get();
+    long prestados() {
+        return prestados.sum();
     }
 
     byte[] tomar() {
-        prestados.incrementAndGet();
+        prestados.increment();
         byte[] libre = libres.poll();
         return libre != null ? libre : new byte[tamano];
     }
 
     void devolver(byte[] bufer) {
-        prestados.decrementAndGet();
+        prestados.decrement();
         libres.offer(bufer);
     }
 }

@@ -76,7 +76,7 @@ public final class Server implements AutoCloseable {
         return active.get();
     }
 
-    int buferesPrestados() {
+    long buferesPrestados() {
         return context.lectura().prestados() + context.escritura().prestados();
     }
 

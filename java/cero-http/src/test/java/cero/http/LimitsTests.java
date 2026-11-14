@@ -221,7 +221,7 @@ final class LimitsTests {
                     }
                 }
                 Check.equal("200 conexiones keep-alive atendidas una vez cada una", atendidas, 200);
-                Check.equal("ociosas, no retienen búferes de lectura ni de escritura", prestadosAlQuedarse(server), 0);
+                Check.equal("ociosas, no retienen búferes de lectura ni de escritura", prestadosAlQuedarse(server), 0L);
 
                 Socket encadenada = abiertas.get(0);
                 encadenada.getOutputStream().write((new String(peticion, StandardCharsets.ISO_8859_1).repeat(3))
@@ -246,7 +246,7 @@ final class LimitsTests {
                 Check.that("una petición que llega octeto a octeto se atiende",
                         Fixture.readHead(goteo.getInputStream()).startsWith("HTTP/1.1 200"));
                 Fixture.readExactly(goteo.getInputStream(), 2);
-                Check.equal("y tampoco quedan búferes prestados después", prestadosAlQuedarse(server), 0);
+                Check.equal("y tampoco quedan búferes prestados después", prestadosAlQuedarse(server), 0L);
             } finally {
                 for (Socket socket : abiertas) {
                     socket.close();
@@ -255,7 +255,7 @@ final class LimitsTests {
         }
     }
 
-    private static int prestadosAlQuedarse(Server server) throws InterruptedException {
+    private static long prestadosAlQuedarse(Server server) throws InterruptedException {
         long hasta = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         while (server.buferesPrestados() > 0 && System.nanoTime() < hasta) {
             Thread.sleep(10);
