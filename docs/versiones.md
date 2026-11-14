@@ -91,6 +91,33 @@ Dos cosas que la traducción sacó a la luz y que ya estaban mal:
   instalado'` sin argumentos **se come el hueco**, y el resumen final decía «Cero  instalado» sin
   número de versión.
 
+### Java asigna la mitad por petición
+
+En el banco de Docker, con `-Xmx256m` para todos, Cero ocupó 307.9 MB de RSS y el siguiente,
+176.5 MB. No era una fuga: el montón vivo tras cada pausa era de unos 5 MB, pero cada petición
+asignaba unos 1.4 KB y G1 agrandaba el montón hasta el tope. Ahora las cabeceras se leen desde los
+bytes del búfer (antes cada línea se copiaba a un `String` y el valor se volvía a copiar con
+`substring`), `Headers` guarda nombres y valores en un solo arreglo más corto, comprobar `Host` y
+`Content-Length` ya no crea listas, una ruta sin variables se compara sin partir el camino y
+`Context` crea su mapa de atributos solo si alguien lo usa.
+
+    benchmarks/memoria-local.sh 25 64      macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor
+                                           JDK 25.0.5, -Xmx256m -XX:MaxRAM=1g -XX:ActiveProcessorCount=2
+
+                 asignado por petición    pausas en ~20 s    RSS mediana       rps
+    antes /json        1441-1452 B           95-204           88-95 MB      33.3-33.5 mil
+    ahora /json          766-767 B           62-64            90-93 MB      33.4-33.5 mil
+    antes /plaintext   1414-1443 B           80-112           94-100 MB     33.2-33.5 mil
+    ahora /plaintext     728-753 B           40-53            99-103 MB     33.0-33.6 mil
+
+Dos corridas de cada una. En este portátil el RSS no cambia: el cliente no pasa de 33 mil rps y G1
+deja el montón en 18-32 MB antes y después, así que lo que queda es memoria fuera del montón. Lo
+que baja es lo que hacía crecer el montón en Docker, a 94 mil rps con dos núcleos: la asignación
+por petición y el número de pausas. Si eso basta para bajar de los 307.9 MB se sabrá al repetir el
+banco de Docker; las tablas del README siguen siendo las de esa corrida. `-XX:MaxRAM=1g` hace que
+la JVM calcule el montón inicial como dentro del contenedor de 1 GB (16 MB); sin él, en una
+máquina de 32 GB, el montón empieza en 256 MB y el RSS mide eso y nada más.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
