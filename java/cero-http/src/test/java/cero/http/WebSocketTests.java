@@ -266,6 +266,8 @@ final class WebSocketTests {
 
             enviarTexto(socket, "hola");
             Check.equal("devuelve el mensaje", recibirTexto(socket), "eco:hola");
+            Check.equal("entre mensajes la conexión no retiene búferes",
+                    LimitsTests.prestadosAlQuedarse(server), 0L);
 
             Thread.sleep(600);
             enviarTexto(socket, "otra vez");

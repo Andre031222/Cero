@@ -255,7 +255,7 @@ final class LimitsTests {
         }
     }
 
-    private static long prestadosAlQuedarse(Server server) throws InterruptedException {
+    static long prestadosAlQuedarse(Server server) throws InterruptedException {
         long hasta = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         while (server.buferesPrestados() > 0 && System.nanoTime() < hasta) {
             Thread.sleep(10);
