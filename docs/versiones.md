@@ -122,31 +122,44 @@ máquina de 32 GB, el montón empieza en 256 MB y el RSS mide eso y nada más.
 
 Cada conexión HTTP/1.1 tenía, toda su vida, un búfer de lectura de 16 KB y otro de escritura de
 16 KB, también mientras esperaba la siguiente petición. Ahora los dos se piden a una reserva por
-servidor cuando llegan datos o hay algo que escribir, y vuelven a ella cuando quedan vacíos: el de
-lectura antes de llamar al manejador y al esperar más datos, el de escritura en cada `flush()`. La
-reserva guarda como mucho 64 de cada tamaño; si no hay ninguno libre se crea uno nuevo. Lo que ya
-llegó y no se ha leído, como peticiones encadenadas, nunca se suelta. WebSocket, SSE y HTTP/2
-escriben por la misma salida, así que tampoco guardan el búfer de escritura entre mensajes.
+servidor y vuelven a ella cuando quedan vacíos. El de lectura se suelta antes de llamar al
+manejador y mientras se espera la siguiente petición o el siguiente marco de WebSocket: esa espera
+lee un solo octeto sin búfer y después pide uno y toma lo que ya haya llegado. Dentro de una
+petición, por ejemplo al leer un cuerpo, cada lectura sigue siendo una sola llamada sobre el mismo
+búfer. El de escritura se suelta en cada `flush()`, también en WebSocket, SSE y HTTP/2. La reserva
+guarda como mucho 64 de cada tamaño; si no hay ninguno libre se crea uno nuevo. Lo que ya llegó y
+no se ha leído, como peticiones encadenadas, nunca se suelta, y un búfer se devuelve una sola vez
+aunque dos hilos lean el mismo cuerpo.
 
-    benchmarks/memoria-ociosas.sh 5000     macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor
-                                           JDK 25.0.5, -Xmx512m -XX:MaxRAM=1g -XX:ActiveProcessorCount=2
+    macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor, JDK 25.0.5
+    antes = e850977, ahora = esta versión; la carga y la subida, en corridas alternadas
 
-                         montón tras GC, 5000 ociosas    por conexión    RSS con 5000 ociosas
-    antes                       185.3-185.6 MB            38.4 KB          282.7-285.7 MB
-    ahora                        26.6 MB                   5.1 KB          104.1-104.2 MB
+    benchmarks/memoria-ociosas.sh 5000     -Xmx512m -XX:MaxRAM=1g -XX:ActiveProcessorCount=2
 
-    benchmarks/memoria-local.sh 25 64      misma máquina, -Xmx256m
+                 montón tras GC, 5000 ociosas    por conexión    RSS con 5000 ociosas
+    antes               185.3-185.6 MB             38.4 KB         282.7-285.7 MB
+    ahora                25.7-25.8 MB               4.9 KB         103.0-104.2 MB
 
-                 asignado por petición      rps
-    antes /json          758 B          32.9 mil
-    ahora /json          774 B          32.4 mil
-    antes /plaintext     740 B          32.4 mil
-    ahora /plaintext     749 B          33.0 mil
+    benchmarks/memoria-local.sh 25 64      -Xmx256m -XX:MaxRAM=1g -XX:ActiveProcessorCount=2
 
-Dos corridas de las ociosas y una de la carga. Sin conexiones el montón queda en 2.4 MB antes y
-después. Bajo carga, leer el primer octeto aparte y preguntar cuánto queda (`available()`) son dos
-llamadas más al sistema por lectura, y la asignación sube 9-16 B por petición; las rps quedan
-dentro del ruido de una sola corrida.
+                 asignado por petición         rps
+    antes /json        773-774 B          32.6-33.6 mil
+    ahora /json        763-766 B          31.8-32.7 mil
+    antes /plaintext   733-759 B          32.2-33.6 mil
+    ahora /plaintext   747-762 B          31.9-32.5 mil
+
+    java -cp java/cero-http/target/classes benchmarks/load/Subida.java 2048
+    (2 GB por un socket plano, el manejador lee de 8 KB en 8 KB; cinco rondas tras una de calentamiento)
+
+    antes          5550-6023 MB/s
+    ahora          5490-6187 MB/s
+
+Dos corridas de cada cosa. Sin conexiones el montón queda en 2.4-2.5 MB antes y después. La
+asignación por petición no cambia. Las rps bajan un 1-3 %, cerca del ruido entre corridas:
+esperar sin búfer cuesta, entre peticiones, una lectura de un octeto y una consulta de
+`available()` además de la lectura de siempre. Un primer intento hacía eso en cada lectura, y
+subir un cuerpo grande iba un 27 % más lento de media (3690-4571 MB/s con `Subida`); por eso ahora solo se
+hace entre peticiones.
 
 ---
 
