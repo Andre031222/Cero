@@ -150,8 +150,9 @@ Corre lo esencial de la integración continua sin parar en el primer fallo:
 - la cuenta de requisitos;
 - y cada ejemplo, que arranca y debe responder `{"hola":"mundo"}`.
 
-Termina con una línea por comprobación y un ✓ o un ✗. Si falta una herramienta, su línea sale con ✗
-y la razón: nada se omite en silencio. Los detalles están en [docs/guiones.md](docs/guiones.md).
+Termina con una línea por comprobación y un ✓ o un ✗; `–` si se omitió a pedido, como los motores
+con `--sin-motores`, y n/a si no aplica. Si falta una herramienta, su línea sale con ✗ y la razón:
+nada se omite en silencio. Los detalles están en [docs/guiones.md](docs/guiones.md).
 
 ## Java
 
@@ -224,7 +225,9 @@ Ocho frameworks en contenedores idénticos, 120 mediciones sin errores, sobre Ce
 - **Arranque:** Cero es el más rápido, 2,9 veces por debajo del segundo.
 - **Peticiones por segundo:** Vert.x lo supera de forma medible; con Jooby y Helidon hay empate.
 - **Memoria bajo carga:** Cero es el peor. No es una fuga: llena el montón que se le da, y con
-  `-Xmx96m` sirve lo mismo en 176 MB. Es lo siguiente que hay que arreglar.
+  `-Xmx96m` sirve lo mismo en 176 MB. En la 0.9.0, sin publicar, cada petición asigna unos 767 B
+  en vez de unos 1 450; si eso baja el RSS se sabrá al repetir esta tabla
+  ([versiones.md](docs/versiones.md#090--sin-publicar)).
 
 Valen las comparaciones dentro de la misma corrida, no los absolutos: el generador de carga comparte
 máquina con el servidor. La tabla completa, sus parámetros y cómo rehacerla están en
