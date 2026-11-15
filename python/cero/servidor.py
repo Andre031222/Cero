@@ -61,11 +61,15 @@ class Servidor:
         self.puerto = None
         self.cupo = threading.BoundedSemaphore(maximo_conexiones)
         self.capas = []
+        self.cadena = self._despachar
         self.manejadores = {}
         self.defecto = None
 
     def usar(self, capa):
         self.capas.append(capa)
+        self.cadena = self._despachar
+        for externa in reversed(self.capas):
+            self.cadena = _envolver(externa, self.cadena)
         return capa
 
     def manejar(self, tipo, manejador):
@@ -105,11 +109,11 @@ class Servidor:
 
     def _con_sesion(self, peticion):
         peticion.almacen = self.sesiones
-        siguiente = self._despachar
-        for capa in reversed(self.capas):
-            siguiente = _envolver(capa, siguiente)
         try:
-            respuesta = siguiente(peticion)
+            try:
+                respuesta = self.cadena(peticion)
+            except Exception as fallo:
+                respuesta = self._recuperar(peticion, fallo)
         except Exception as fallo:
             self.registro.escribir("ERROR", "cero", "{} {} falló", peticion.verbo, peticion.camino,
                                    excepcion=fallo)
@@ -147,13 +151,16 @@ class Servidor:
         try:
             return como_respuesta(accion(peticion))
         except Exception as fallo:
-            manejador = next((self.manejadores[t] for t in type(fallo).__mro__
-                              if t in self.manejadores), None)
-            if manejador is not None:
-                return como_respuesta(manejador(peticion, fallo))
-            if isinstance(fallo, Rechazo):
-                return texto(fallo.estado, fallo.motivo)
-            raise
+            return self._recuperar(peticion, fallo)
+
+    def _recuperar(self, peticion, fallo):
+        manejador = next((self.manejadores[t] for t in type(fallo).__mro__
+                          if t in self.manejadores), None)
+        if manejador is not None:
+            return como_respuesta(manejador(peticion, fallo))
+        if isinstance(fallo, Rechazo):
+            return texto(fallo.estado, fallo.motivo)
+        raise fallo
 
     def escuchar(self, puerto, anfitrion="127.0.0.1"):
         try:

@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -17,6 +18,29 @@ DIGITOS = re.compile(r"[0-9]{1,15}")
 HEXADECIMAL = re.compile(r"[0-9A-Fa-f]{1,8}")
 CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 DESTINO = re.compile(r"[\x21-\x7e]+")
+
+
+def _sin_repetidas(pares):
+    objeto = dict(pares)
+    if len(objeto) != len(pares):
+        raise ValueError("clave repetida")
+    return objeto
+
+
+def _rechazar_constante(nombre):
+    raise ValueError(f"{nombre} no es JSON")
+
+
+def _decimal_finito(texto):
+    valor = float(texto)
+    if not math.isfinite(valor):
+        raise ValueError(f"{texto} no cabe en un decimal")
+    return valor
+
+
+def leer_json(datos):
+    return json.loads(bytes(datos).decode("utf-8"), object_pairs_hook=_sin_repetidas,
+                      parse_constant=_rechazar_constante, parse_float=_decimal_finito)
 
 
 class Rechazo(Exception):
@@ -56,8 +80,8 @@ class Peticion:
 
     def json(self):
         try:
-            return json.loads(self.cuerpo)
-        except ValueError as fallo:
+            return leer_json(self.cuerpo)
+        except (ValueError, RecursionError) as fallo:
             raise Rechazo(400, "el cuerpo no es JSON válido") from fallo
 
     def sesion(self):

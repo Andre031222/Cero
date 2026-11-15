@@ -18,12 +18,15 @@ def texto(estado, contenido, cabeceras=()):
 
 
 def en_json(valor, estado=200):
-    cuerpo = json.dumps(valor, ensure_ascii=False, separators=(",", ":")).encode()
+    cuerpo = json.dumps(valor, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     return Respuesta(estado, [("Content-Type", "application/json")], cuerpo)
 
 
+VISIBLES = "".join(map(chr, range(0x21, 0x7f)))
+
+
 def redirigir(destino, estado=302):
-    return Respuesta(estado, [("Location", destino)])
+    return Respuesta(estado, [("Location", quote(destino, safe=VISIBLES))])
 
 
 def _nombres(nombre):

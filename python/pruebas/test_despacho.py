@@ -3,7 +3,7 @@ import io
 import json
 import threading
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from cero.dependencias import Ciclo, Dependencias
 from cero.peticion import Peticion, Rechazo
@@ -35,6 +35,18 @@ class Alta:
     nombre: str
     edad: int
     direccion: Direccion = None
+
+
+@dataclass
+class Nodo:
+    n: int
+    hijos: list["Nodo"]
+
+
+def campos_de(tipo):
+    def accion(datos: tipo):
+        return datos
+    return accion
 
 
 def uno(id: int):
@@ -98,7 +110,7 @@ class Vinculo(unittest.TestCase):
     def test_rut_015_un_decimal_raro_tampoco_convierte(self):
         def flotante(x: float):
             return x
-        for raro in ("nan", "inf", "1e9999x", ""):
+        for raro in ("nan", "inf", "1e999", "-1e999", "1e9999x", ""):
             with self.assertRaises(Rechazo) as fallo:
                 vincular(flotante)(peticion("GET", f"/?x={raro}"))
             self.assertEqual(fallo.exception.estado, 400)
@@ -126,6 +138,82 @@ class Vinculo(unittest.TestCase):
                        b'{"nombre":"ana","edad":1,"direccion":{"ciudad":3}}',
                        b'{"nombre":"ana","edad":true}'):
             self.assertEqual(self.pedir("POST", "/alta", cuerpo).estado, 400, cuerpo)
+
+    def rechaza(self, accion, cuerpo):
+        with self.assertRaises(Rechazo, msg=cuerpo) as fallo:
+            accion(peticion("POST", "/", cuerpo))
+        self.assertEqual(fallo.exception.estado, 400, cuerpo[:40])
+        return fallo.exception.motivo
+
+    def test_rut_017_el_json_del_cuerpo_es_estricto(self):
+        @dataclass
+        class Medida:
+            x: float
+        accion = vincular(campos_de(Medida))
+        for cuerpo in (b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}', b'{"x":1e999}',
+                       b'{"x":1,"x":2}', b"[" * 100000 + b"]" * 100000, b'{"x":1}\xff'):
+            self.rechaza(accion, cuerpo)
+        self.assertEqual(accion(peticion("POST", "/", b'{"x":2.5}')).x, 2.5)
+
+    def test_rut_017_los_tipos_de_los_campos_se_cumplen(self):
+        @dataclass
+        class Sub:
+            n: int
+
+        @dataclass
+        class Todo:
+            nombre: str
+            etiquetas: list[str] = None
+            puntos: dict[str, int] = None
+            sub: Sub | None = None
+            subs: list[Sub] = None
+            nota: str | None = None
+        accion = vincular(campos_de(Todo))
+        for cuerpo in ('{"nombre":null}', '{"nombre":"a","etiquetas":[1,{"a":2}]}',
+                       '{"nombre":"a","etiquetas":"zz"}', '{"nombre":"a","puntos":{"a":"b"}}',
+                       '{"nombre":"a","puntos":[1]}', '{"nombre":"a","subs":[{"n":"x"}]}',
+                       '{"nombre":"a","sub":{}}', '{"nombre":"a","etiquetas":null}'):
+            self.rechaza(accion, cuerpo.encode())
+        bueno = ('{"nombre":"a","etiquetas":["x"],"puntos":{"a":1},"sub":null,'
+                 '"subs":[{"n":2}],"nota":null}')
+        todo = accion(peticion("POST", "/", bueno.encode()))
+        self.assertEqual((todo.etiquetas, todo.puntos, todo.sub, todo.subs[0].n),
+                         (["x"], {"a": 1}, None, 2))
+        self.assertEqual(accion(peticion("POST", "/", b'{"nombre":"a","sub":{"n":1}}')).sub.n, 1)
+
+    def test_rut_017_los_mensajes_dicen_que_campo_falla(self):
+        @dataclass
+        class Interno:
+            nombre: str
+            rol: str = field(default="lector", init=False)
+
+            def __post_init__(self):
+                if self.nombre == "raro":
+                    raise TypeError("algo interno")
+        accion = vincular(campos_de(Interno))
+        casos = {b'{}': "falta nombre", b'{"nombre":"a","rol":"admin"}': "rol no se puede fijar",
+                 b'{"nombre":"raro"}': "el cuerpo no es válido",
+                 b'[]': "el cuerpo debe ser un objeto",
+                 b'{"nombre":1}': "nombre debe ser texto"}
+        for cuerpo, motivo in casos.items():
+            self.assertEqual(self.rechaza(accion, cuerpo), motivo)
+        self.assertEqual(self.rechaza(vincular(alta), b'{"nombre":"a","edad":1,"direccion":{}}'),
+                         "falta direccion.ciudad")
+        self.assertEqual(accion(peticion("POST", "/", b'{"nombre":"a"}')).rol, "lector")
+
+    def test_rut_017_lo_que_no_se_sabe_comprobar_falla_al_registrar(self):
+        for tipo in (list[set], dict[int, str], set, object, tuple[int], int | str):
+            @dataclass
+            class Raro:
+                x: tipo
+            with self.assertRaises(TypeError, msg=repr(tipo)):
+                vincular(campos_de(Raro))
+
+    def test_rut_017_un_tipo_que_se_contiene_a_si_mismo(self):
+        accion = vincular(campos_de(Nodo))
+        nodo = accion(peticion("POST", "/", b'{"n":1,"hijos":[{"n":2,"hijos":[]}]}'))
+        self.assertEqual(nodo.hijos[0].n, 2)
+        self.rechaza(accion, b'{"n":1,"hijos":[{"n":2,"hijos":[{"n":"x","hijos":[]}]}]}')
 
     def test_rut_018_una_cabecera_ausente_queda_sin_valor(self):
         self.assertEqual(json_de(self.pedir("GET", "/quien")), {"token": None, "limite": None})
@@ -177,6 +265,21 @@ class Forma(unittest.TestCase):
         respuesta = redirigir("/destino?x=1")
         self.assertEqual((respuesta.estado, cabecera(respuesta, "location")), (302, "/destino?x=1"))
         self.assertEqual(redirigir("/otro", 301).estado, 301)
+
+    def test_rut_021_el_destino_se_codifica(self):
+        self.assertEqual(cabecera(redirigir("/☃ ñ?a=%20"), "location"), "/%E2%98%83%20%C3%B1?a=%20")
+        self.assertEqual(cabecera(redirigir("/a\r\nSet-Cookie: x\x00\x7f\xe9"), "location"),
+                         "/a%0D%0ASet-Cookie:%20x%00%7F%C3%A9")
+        router = Router()
+        router.get("/", lambda p: redirigir("/☃"))
+        self.assertEqual(Servidor(router).responder(peticion("GET", "/")).estado, 302)
+
+    def test_rut_019_el_json_nunca_sale_con_nan(self):
+        router = Router()
+        router.get("/", lambda p: {"x": float("nan")})
+        with contextlib.redirect_stderr(io.StringIO()):
+            respuesta = Servidor(router).responder(peticion("GET", "/"))
+        self.assertEqual(respuesta.estado, 500)
 
     def test_rut_022_el_nombre_de_la_descarga_se_sanea(self):
         hostil = 'a"; filename=x.exe\r\nSet-Cookie: robo=1'
@@ -268,6 +371,25 @@ class Errores(unittest.TestCase):
         self.servidor.manejar(ArithmeticError, lambda p, fallo: {"error": type(fallo).__name__})
         respuesta, _ = self.pedir("/falla/1")
         self.assertEqual((respuesta.estado, json_de(respuesta)), (200, {"error": "ZeroDivisionError"}))
+
+    def test_rut_026_un_rechazo_en_el_middleware_conserva_su_estado(self):
+        def portero(p, siguiente):
+            raise Rechazo(401, "sin credenciales")
+        self.servidor.usar(portero)
+        for destino in ("/secreto", "/no-existe"):
+            respuesta, registro = self.pedir(destino)
+            self.assertEqual((respuesta.estado, respuesta.cuerpo), (401, b"sin credenciales"))
+            self.assertEqual(cabecera(respuesta, "x-content-type-options"), "nosniff")
+            self.assertEqual(registro, "")
+
+    def test_rut_027_los_manejadores_ven_lo_que_falla_en_el_middleware(self):
+        def portero(p, siguiente):
+            raise PermissionError("capa")
+        self.servidor.usar(portero)
+        self.servidor.manejar(PermissionError, lambda p, fallo: texto(451, str(fallo)))
+        respuesta, _ = self.pedir("/no-existe")
+        self.assertEqual((respuesta.estado, respuesta.cuerpo), (451, b"capa"))
+        self.assertEqual(cabecera(respuesta, "x-content-type-options"), "nosniff")
 
     def test_rut_027_un_manejador_que_falla_es_500(self):
         self.servidor.manejar(RuntimeError, lambda p, fallo: 1 / 0)

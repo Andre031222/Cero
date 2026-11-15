@@ -2,6 +2,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from cero.peticion import leer_json
 from cero.respuesta import Respuesta, texto
 
 NOMBRES = {str: "texto", int: "un entero", float: "un número", bool: "verdadero o falso",
@@ -40,24 +41,12 @@ def _es(valor, tipo):
     return isinstance(valor, tipo)
 
 
-def _sin_repetidas(pares):
-    objeto = dict(pares)
-    if len(objeto) != len(pares):
-        raise ValueError("clave repetida")
-    return objeto
-
-
-def _rechazar_constante(nombre):
-    raise ValueError(f"{nombre} no es JSON")
-
-
 def _leer(peticion):
     tipo = (peticion.cabecera("content-type") or "").split(";")[0].strip().lower()
     if tipo != "application/json":
         return texto(415, "el cuerpo debe ser application/json")
     try:
-        return json.loads(peticion.cuerpo.decode("utf-8"), object_pairs_hook=_sin_repetidas,
-                          parse_constant=_rechazar_constante)
+        return leer_json(peticion.cuerpo)
     except (ValueError, RecursionError):
         return texto(400, "el cuerpo no es JSON válido")
 

@@ -1,5 +1,6 @@
 import dataclasses
 import inspect
+import math
 import re
 import types
 import typing
@@ -26,9 +27,9 @@ def _entero(texto):
 
 
 def _decimal(texto):
-    if not DECIMAL.fullmatch(texto):
+    if not DECIMAL.fullmatch(texto) or not math.isfinite(valor := float(texto)):
         raise ValueError(texto)
-    return float(texto)
+    return valor
 
 
 CONVERSORES = {str: str, int: _entero, float: _decimal, bool: lambda t: VERDADES[t.lower()]}
@@ -49,24 +50,81 @@ def _convertir(nombre, tipo, texto):
         raise Rechazo(400, f"{nombre} debe ser {NOMBRES[tipo]}") from fallo
 
 
-def _estructura(tipo, datos, ruta="el cuerpo"):
-    if not isinstance(datos, dict):
-        raise Rechazo(400, f"{ruta} debe ser un objeto")
+def _sitio(ruta, nombre):
+    return nombre if ruta == "el cuerpo" else f"{ruta}.{nombre}"
+
+
+def _comprobador(tipo, vistos):
+    opcional = typing.get_origin(tipo) in (typing.Union, types.UnionType)
+    if opcional:
+        resto = [t for t in typing.get_args(tipo) if t is not type(None)]
+        if len(resto) != 1 or len(resto) == len(typing.get_args(tipo)):
+            raise TypeError(f"no se sabe comprobar {tipo!r}")
+        tipo = resto[0]
+    base = _base(tipo, vistos)
+
+    def comprobar(valor, ruta):
+        if valor is not None:
+            return base(valor, ruta)
+        if opcional:
+            return None
+        raise Rechazo(400, f"{ruta} no puede ser null")
+    return comprobar
+
+
+def _de_tipo(tipo):
+    def comprobar(valor, ruta):
+        if not _es(valor, tipo):
+            raise Rechazo(400, f"{ruta} debe ser {NOMBRES[tipo]}")
+        return valor
+    return comprobar
+
+
+def _base(tipo, vistos):
+    if tipo in NOMBRES:
+        return _de_tipo(tipo)
+    origen, argumentos = typing.get_origin(tipo), typing.get_args(tipo)
+    if origen is list and len(argumentos) == 1:
+        lista, elemento = _de_tipo(list), _comprobador(argumentos[0], vistos)
+        return lambda valor, ruta: [elemento(v, f"{ruta}[{i}]")
+                                    for i, v in enumerate(lista(valor, ruta))]
+    if origen is dict and len(argumentos) == 2 and argumentos[0] is str:
+        objeto, elemento = _de_tipo(dict), _comprobador(argumentos[1], vistos)
+        return lambda valor, ruta: {k: elemento(v, _sitio(ruta, k))
+                                    for k, v in objeto(valor, ruta).items()}
+    if dataclasses.is_dataclass(tipo) and isinstance(tipo, type):
+        return _clase(tipo, vistos)
+    raise TypeError(f"no se sabe comprobar {tipo!r}")
+
+
+def _clase(tipo, vistos):
+    if tipo in vistos:
+        return lambda valor, ruta: vistos[tipo](valor, ruta)
+    vistos[tipo] = None
     pistas = typing.get_type_hints(tipo)
-    valores = {}
-    for campo in dataclasses.fields(tipo):
-        if campo.name not in datos:
-            continue
-        valor, esperado = datos[campo.name], _sin_none(pistas.get(campo.name))
-        if dataclasses.is_dataclass(esperado):
-            valor = _estructura(esperado, valor, campo.name)
-        elif esperado in NOMBRES and valor is not None and not _es(valor, esperado):
-            raise Rechazo(400, f"{campo.name} debe ser {NOMBRES[esperado]}")
-        valores[campo.name] = valor
-    try:
-        return tipo(**valores)
-    except TypeError as fallo:
-        raise Rechazo(400, f"a {ruta} le faltan campos obligatorios") from fallo
+    campos = [(c.name, c.init, _comprobador(pistas[c.name], vistos) if c.init else None,
+               c.default is dataclasses.MISSING and c.default_factory is dataclasses.MISSING)
+              for c in dataclasses.fields(tipo)]
+
+    def comprobar(valor, ruta):
+        if not isinstance(valor, dict):
+            raise Rechazo(400, f"{ruta} debe ser un objeto")
+        valores = {}
+        for nombre, init, campo, requerido in campos:
+            sitio = _sitio(ruta, nombre)
+            if nombre not in valor:
+                if init and requerido:
+                    raise Rechazo(400, f"falta {sitio}")
+                continue
+            if not init:
+                raise Rechazo(400, f"{sitio} no se puede fijar")
+            valores[nombre] = campo(valor[nombre], sitio)
+        try:
+            return tipo(**valores)
+        except (TypeError, ValueError) as fallo:
+            raise Rechazo(400, f"{ruta} no es válido") from fallo
+    vistos[tipo] = comprobar
+    return comprobar
 
 
 def _paso(parametro):
@@ -86,7 +144,8 @@ def _paso(parametro):
             return None if valor is None else _convertir(nombre, tipo, valor)
         return cabecera
     if dataclasses.is_dataclass(tipo):
-        return lambda peticion, consulta: _estructura(tipo, peticion.json())
+        cuerpo = _comprobador(parametro.annotation, {})
+        return lambda peticion, consulta: cuerpo(peticion.json(), "el cuerpo")
     if tipo not in CONVERSORES:
         raise TypeError(f"no se puede vincular {nombre}: {tipo!r}")
     ausente = None if defecto is inspect.Parameter.empty else defecto
