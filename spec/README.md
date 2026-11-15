@@ -79,6 +79,7 @@ python/               cuarta implementación · en marcha, sin HTTP/2
 php/                  quinta implementación · 178 de 178 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 csharp/               séptima implementación · en marcha, hito 1, sin HTTP/2
+typescript/           séptima implementación · en marcha, hito 1, sin HTTP/2
 benchmarks/           mide, no especifica
 ```
 
@@ -98,6 +99,7 @@ igual de ciego.
 | `php/` | 23 de 23 | 16 de 16 | 145 de 146 | los 178 aplicables |
 | `go/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
 | `csharp/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
+| `typescript/` | 23 de 23 | 3 de 3, los de HTTP/1.1 | no aplica: sin HTTP/2 | 46 citados en pruebas |
 
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.

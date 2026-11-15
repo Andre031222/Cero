@@ -116,6 +116,7 @@ Tres principios:
 | [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
+| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 46 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -135,6 +136,10 @@ Tres principios:
 - **C#** tiene HTTP/1.1 con su propio servidor sobre `System.Net.Sockets`, sin Kestrel ni
   NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 44,8 MiB, medida como
   dice [su ejemplo](ejemplos/csharp/).
+- **TypeScript** tiene HTTP/1.1 sobre `node:net`, con su propio parser, y ruteo; corre en Node 26
+  sin compilar y sin paquetes de npm. El ejemplo ocupa unos 83 MiB en reposo, casi todos de Node
+  ([medido aquí](ejemplos/typescript/LEEME.md#memoria-en-reposo)). No se instala con
+  `npm install github:…`: el porqué y lo que sí funciona están en [typescript/](typescript/).
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es
@@ -261,6 +266,7 @@ python/       Implementación en Python, en marcha
 php/          Implementación en PHP
 go/           Implementación en Go, en marcha
 csharp/       Implementación en C#, en marcha
+typescript/   Implementación en TypeScript, en marcha
 ejemplos/     La misma API de tres rutas en cada lenguaje
 herramientas/ Comprobaciones del repositorio
 benchmarks/   Comparativa entre frameworks y prueba de carga sostenida
