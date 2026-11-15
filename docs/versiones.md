@@ -232,6 +232,25 @@ como en C++, y la que pasa de 100 recibe 431.
     antes          200        1.1-3.1 s    139-145 MB
     ahora          431        0.00 s       1.9 MB
 
+El cuerpo de HTTP/1.1 se reservaba entero con lo que anunciaba `Content-Length`, y cada trozo de
+`chunked` con lo que anunciaba su tamaño, antes de que llegara un solo octeto. Ahora crece con lo
+que llega; el tope de 10 MiB y el 413 siguen igual (`HTTP-026`). En macOS la reserva era sobre
+todo memoria virtual: las páginas a cero no cuentan en la RSS hasta que se escriben, así que la
+RSS casi no cambia y lo que baja es la virtual.
+
+    python3 rust/mediciones/cuerpos-anunciados.py <puerto> rust/target/release/conforme 100 longitud
+    (100 conexiones que anuncian 10 MiB y mandan 1 octeto; con `trozos` en vez de `longitud`, un
+    trozo de 10 MiB; las dos formas dan lo mismo, dos corridas)
+
+                 RSS tras las 100     virtual, cuánto sube
+    antes            7 MB                 1220 MB
+    ahora            4 MB                  218 MB
+
+Lo que sigue sin tope en Rust, igual que en C++: no hay plazo para la petición entera. Cada
+lectura tiene `inactividad`, 120 s por omisión, así que un cliente que manda un octeto cada 119 s
+retiene su conexión y su hilo sin fin, y tampoco hay tope de conexiones por cliente. Arreglarlo
+pide un requisito nuevo y un campo nuevo en `Plazos`, que es público.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
