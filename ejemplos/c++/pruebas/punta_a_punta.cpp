@@ -13,6 +13,8 @@
 #include <string_view>
 #include <thread>
 
+#include "cero/socket.hpp"
+
 using namespace std;
 
 namespace {
@@ -28,7 +30,7 @@ sockaddr_in local(unsigned short puerto) {
 unsigned short puerto_libre() {
     const int s = socket(AF_INET, SOCK_STREAM, 0);
     auto d = local(0);
-    ::bind(s, reinterpret_cast<sockaddr*>(&d), sizeof d);
+    cero::enlazar(s, reinterpret_cast<sockaddr*>(&d), sizeof d);
     socklen_t largo = sizeof d;
     getsockname(s, reinterpret_cast<sockaddr*>(&d), &largo);
     close(s);

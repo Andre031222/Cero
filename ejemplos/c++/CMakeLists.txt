@@ -14,6 +14,6 @@ target_link_libraries(hola PRIVATE cero::http)
 
 enable_testing()
 add_executable(punta-a-punta pruebas/punta_a_punta.cpp)
-target_compile_features(punta-a-punta PRIVATE cxx_std_23)
+target_link_libraries(punta-a-punta PRIVATE cero::http)
 add_test(NAME punta_a_punta COMMAND punta-a-punta $<TARGET_FILE:hola>)
 set_tests_properties(punta_a_punta PROPERTIES TIMEOUT 60)
