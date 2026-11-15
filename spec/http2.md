@@ -206,8 +206,9 @@ arrancado con plazos cortos.
 | `H2-042` | Los ajustes que manda el cliente valen para lo que él recibe; NO DEBEN mover los topes del servidor. | 9113 §6.5.2 |
 | `H2-046` | El tope de flujos concurrentes DEBE contar todo flujo vivo, incluido el que espera respuesta. | 9113 §5.1.2 |
 | `H2-048` | Un error de conexión DEBE poder leerse: el cierre no puede borrar el GOAWAY que lo explica. | 9113 §9.1 |
+| `H2-056` | Tras un `Upgrade: h2c`, el cuerpo de la petición del cambio DEBE llegar entero al flujo 1, y lo que el cliente mande detrás —preámbulo y tramas— DEBE leerse como HTTP/2, aunque llegue en la misma escritura que la petición. | 7540 §3.2 |
 
-Los tres últimos son un mismo descuido con tres caras, y salieron al portar el módulo a Rust: hay
+`H2-040` a `H2-042` son un mismo descuido con tres caras, y salieron al portar el módulo a Rust: hay
 **dos juegos de ajustes por conexión** y es fácil escribir uno. Los nuestros dicen lo que
 admitimos recibir; los del cliente, lo que él admite recibir.
 
@@ -232,6 +233,13 @@ se la desborda, o las dos puntas dejan de contar lo mismo.
   búfer de recepción no manda un FIN, manda un RST, y un RST borra en la otra punta lo que todavía
   no había leído. El cliente veía «connection reset by peer» en vez del motivo. La cura es media
   conexión primero y vaciar lo que quede después (§9.1).
+
+`H2-056` es un fallo de lector, no de protocolo. Para leer la petición del cambio el servidor ya
+tomó del socket todo lo que había llegado, y con ello el preámbulo que el cliente puede mandar sin
+esperar al 101. Si HTTP/2 empieza a leer del socket en vez de empezar por lo que el lector ya
+tiene, ese preámbulo se pierde y la conexión se queda esperando uno que no va a llegar. El cuerpo
+se lee antes del 101: el RFC lo pide entero antes de la primera trama, así que no hay nada que
+esperar al leerlo y nadie más lee del socket mientras tanto.
 
 ## Lo que no va a estar, y por qué
 
