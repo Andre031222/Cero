@@ -274,16 +274,13 @@ impl Servidor {
         while lector.fill_buf().is_ok_and(|hay| !hay.is_empty()) {
             match peticion::leer(&mut lector, limites.cuerpo) {
                 Ok(p) => {
-                    let cerrar = p.version == "HTTP/1.0"
-                        || p.cabecera("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
-                    let solo_cabeceras = p.metodo == "HEAD";
                     let r = yo.responder(&p, &cliente);
-                    if escribir(&mut flujo, &r, solo_cabeceras, cerrar, &plazos).is_err() || cerrar {
+                    if escribir(&mut flujo, &r, Some(&p), &plazos).is_err() || cierra(&p) {
                         return;
                     }
                 }
                 Err(motivo) => {
-                    let _ = escribir(&mut flujo, &Respuesta::estado(motivo.estado(), ""), false, true, &plazos);
+                    let _ = escribir(&mut flujo, &Respuesta::estado(motivo.estado(), ""), None, &plazos);
                     return;
                 }
             }
@@ -293,48 +290,52 @@ impl Servidor {
     pub fn responder(&self, p: &Peticion, cliente: &str) -> Respuesta {
         let empezo = Instant::now();
         let camino = p.camino();
+        let patron = self.router.patron_de(&p.metodo, camino).unwrap_or_else(|| camino.to_string());
+        let (r, sesion) = match self.filtros(p, cliente) {
+            Ok(de_cors) => self.enrutar(p, &patron, de_cors),
+            Err(cortada) => (cortada, None),
+        };
+        self.rematar(r, p, &patron, empezo, sesion)
+    }
 
+    fn filtros(&self, p: &Peticion, cliente: &str) -> Result<Vec<(String, String)>, Respuesta> {
         if let Some(motivo) = self.patrones_mal_escritos() {
-            return self.rematar(Respuesta::estado(500, &motivo), p, camino, empezo, None);
+            return Err(Respuesta::estado(500, &motivo));
         }
-
         if let Some(s) = &self.salud {
-            let informe = match camino {
+            let informe = match p.camino() {
                 "/cero/vivo" => Some(s.vivo()),
                 "/cero/listo" => Some(s.listo()),
                 _ => None,
             };
             if let Some(i) = informe {
-                return self.rematar(Respuesta { estado: i.estado, ..Respuesta::json_crudo(&i.cuerpo) },
-                                    p, camino, empezo, None);
+                return Err(Respuesta { estado: i.estado, ..Respuesta::json_crudo(&i.cuerpo) });
             }
         }
-
-        if let Some(l) = &self.limitador {
-            let v = l.pedir(cliente);
-            let cabeceras = seguridad::cabeceras_limite(&v);
-            if !v.permitida {
-                let mut r = Respuesta::estado(429, "demasiadas peticiones");
-                r.extra.extend(cabeceras);
-                return self.rematar(r, p, camino, empezo, None);
-            }
+        if let Some(v) = self.limitador.as_ref().map(|l| l.pedir(cliente)).filter(|v| !v.permitida) {
+            let mut r = Respuesta::estado(429, "demasiadas peticiones");
+            r.extra.extend(seguridad::cabeceras_limite(&v));
+            return Err(r);
         }
-
-        let mut de_cors = Vec::new();
-        if let Some(c) = &self.cors {
-            match c.decidir(&p.metodo, p.cabecera("origin")) {
-                Decision::Corta(estado, h) => {
-                    let mut r = Respuesta::estado(estado, "");
-                    r.extra.extend(h);
-                    return self.rematar(r, p, camino, empezo, None);
-                }
-                Decision::Sigue(h) => de_cors = h,
+        match self.cors.as_ref().map(|c| c.decidir(&p.metodo, p.cabecera("origin"))) {
+            Some(Decision::Corta(estado, h)) => {
+                let mut r = Respuesta::estado(estado, "");
+                r.extra.extend(h);
+                Err(r)
             }
+            Some(Decision::Sigue(h)) => Ok(h),
+            None => Ok(Vec::new()),
         }
+    }
 
+    fn enrutar(
+        &self,
+        p: &Peticion,
+        patron: &str,
+        de_cors: Vec<(String, String)>,
+    ) -> (Respuesta, Option<Arc<Mutex<Sesion>>>) {
         let sesion = self.sesiones.recuperar(sesion::id_de_cookie(p.cabecera("cookie")));
-
-        let resolucion = self.router.resolver(&p.metodo, camino);
+        let resolucion = self.router.resolver(&p.metodo, p.camino());
         let variables = match &resolucion {
             Resolucion::Encontrada(_, v) => v.clone(),
             _ => Captura::new(),
@@ -342,26 +343,27 @@ impl Servidor {
         let abrir = Box::new(|| self.sesiones.crear().ok());
         let ctx = Contexto::nuevo(p, variables, sesion, abrir, &self.registro);
 
-        let mut r = self.cadena(0, &ctx, camino, &resolucion);
+        let destino = Destino { resolucion, patron };
+        let mut r = self.cadena(0, &ctx, &destino);
         r.extra.extend(de_cors);
-        self.rematar(r, p, camino, empezo, ctx.sesion_final())
+        (r, ctx.sesion_final())
     }
 
-    fn cadena(&self, i: usize, ctx: &Contexto, camino: &str, r: &Resolucion) -> Respuesta {
+    fn cadena(&self, i: usize, ctx: &Contexto, destino: &Destino) -> Respuesta {
         match self.medios.get(i) {
-            Some(medio) => medio(ctx, &|c| self.cadena(i + 1, c, camino, r)),
-            None => self.atender_ruta(ctx, camino, r),
+            Some(medio) => medio(ctx, &|c| self.cadena(i + 1, c, destino)),
+            None => self.atender_ruta(ctx, destino),
         }
     }
 
-    fn atender_ruta(&self, ctx: &Contexto, camino: &str, resolucion: &Resolucion) -> Respuesta {
+    fn atender_ruta(&self, ctx: &Contexto, destino: &Destino) -> Respuesta {
         let p = ctx.peticion;
         if p.destino == "*" {
             let estado = if p.metodo == "OPTIONS" { 200 } else { 400 };
             return Respuesta::estado(estado, "");
         }
 
-        let nombre = match resolucion {
+        let nombre = match &destino.resolucion {
             Resolucion::Encontrada(nombre, _) => nombre,
             Resolucion::VerboNoPermitido(verbos) => {
                 return Respuesta::estado(405, "").cabecera("Allow", &verbos.join(", "))
@@ -374,13 +376,13 @@ impl Servidor {
             }
         };
 
-        if let Some(r) = self.corta_el_csrf(ctx, camino) {
+        if let Some(r) = self.corta_el_csrf(ctx) {
             return r;
         }
-        self.actuar(ctx, nombre)
+        self.actuar(ctx, nombre, destino.patron)
     }
 
-    fn corta_el_csrf(&self, ctx: &Contexto, camino: &str) -> Option<Respuesta> {
+    fn corta_el_csrf(&self, ctx: &Contexto) -> Option<Respuesta> {
         if !self.csrf_activo {
             return None;
         }
@@ -393,23 +395,19 @@ impl Servidor {
             .map(str::to_string)
             .or_else(|| ctx.campo(seguridad::CAMPO_CSRF))
             .or_else(|| ctx.consulta(seguridad::CAMPO_CSRF));
-        let valido = seguridad::csrf_valido(&ctx.peticion.metodo, camino, &self.csrf_exento,
+        let valido = seguridad::csrf_valido(&ctx.peticion.metodo, ctx.peticion.camino(), &self.csrf_exento,
                                             token_sesion.as_deref(), token_peticion.as_deref());
         (!valido).then(|| Respuesta::estado(403, "token CSRF ausente o inválido"))
     }
 
-    fn actuar(&self, ctx: &Contexto, nombre: &str) -> Respuesta {
-        let ruta = self
-            .router
-            .patron_de(&ctx.peticion.metodo, ctx.peticion.camino())
-            .unwrap_or_else(|| nombre.to_string());
+    fn actuar(&self, ctx: &Contexto, nombre: &str, ruta: &str) -> Respuesta {
         let Some(f) = self.acciones.get(nombre) else {
             let fallo = Fallo::interno(&format!("la ruta {nombre} no tiene acción registrada"));
-            return self.del_fallo(ctx, &ruta, &fallo);
+            return self.del_fallo(ctx, ruta, &fallo);
         };
         match f(ctx) {
             Ok(r) => r,
-            Err(fallo) => self.del_fallo(ctx, &ruta, &fallo),
+            Err(fallo) => self.del_fallo(ctx, ruta, &fallo),
         }
     }
 
@@ -435,7 +433,7 @@ impl Servidor {
         &self,
         mut r: Respuesta,
         p: &Peticion,
-        camino: &str,
+        patron: &str,
         empezo: Instant,
         sesion: Option<Arc<Mutex<Sesion>>>,
     ) -> Respuesta {
@@ -450,9 +448,8 @@ impl Servidor {
             self.sesiones.guardar(s);
         }
 
-        let patron = self.router.patron_de(&p.metodo, camino).unwrap_or_else(|| camino.to_string());
-        self.metricas.anotar(&patron, r.estado, empezo.elapsed());
-        if !self.sin_registrar.iter().any(|c| c == camino) {
+        self.metricas.anotar(patron, r.estado, empezo.elapsed());
+        if !self.sin_registrar.iter().any(|c| c == p.camino()) {
             self.log.escribir(
                 Nivel::Info,
                 "{}",
@@ -463,13 +460,17 @@ impl Servidor {
     }
 }
 
-fn escribir(
-    flujo: &mut TcpStream,
-    r: &Respuesta,
-    solo_cabeceras: bool,
-    cerrar: bool,
-    plazos: &Plazos,
-) -> io::Result<()> {
+struct Destino<'p> {
+    resolucion: Resolucion,
+    patron: &'p str,
+}
+
+fn cierra(p: &Peticion) -> bool {
+    p.version == "HTTP/1.0" || p.cabecera("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"))
+}
+
+fn escribir(flujo: &mut TcpStream, r: &Respuesta, p: Option<&Peticion>, plazos: &Plazos) -> io::Result<()> {
+    let cerrar = p.is_none_or(cierra);
     let mut salida = format!(
         "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nContent-Type: {}\r\n",
         r.estado,
@@ -482,7 +483,7 @@ fn escribir(
     }
     salida.push_str(if cerrar { "Connection: close\r\n\r\n" } else { "\r\n" });
     let mut octetos = salida.into_bytes();
-    if !solo_cabeceras {
+    if p.is_none_or(|p| p.metodo != "HEAD") {
         octetos.extend_from_slice(&r.cuerpo);
     }
     mandar_todo(flujo, &octetos, plazos)
