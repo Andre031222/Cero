@@ -254,9 +254,11 @@ class Emision(unittest.TestCase):
         self.servidor.manejar(LookupError, lambda p, fallo: "manejado")
         self.servidor.por_defecto(entrar)
         self.servidor.usar(lambda p, siguiente: siguiente(p))
-        for camino in ("/entrar", "/no-enrutado", "/abre-y-falla"):
-            id = id_emitido(pedir(self.servidor, camino))
-            self.assertEqual(pedir(self.servidor, "/quien", id).cuerpo, b"ana", camino)
+        for version in ("HTTP/1.0", "HTTP/1.1"):
+            for camino in ("/entrar", "/no-enrutado", "/abre-y-falla"):
+                id = id_emitido(pedir(self.servidor, camino, version=version))
+                cuerpo = pedir(self.servidor, "/quien", id, version=version).cuerpo
+                self.assertEqual(cuerpo, b"ana", f"{version} {camino}")
 
     def test_ses_008_una_peticion_que_no_abre_sesion_no_lleva_cookie(self):
         self.assertEqual(galletas(pedir(self.servidor, "/libre")), [])
