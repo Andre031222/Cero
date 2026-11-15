@@ -7,7 +7,7 @@ import sys
 import tokenize
 
 MARCA = "\x00"
-IGNORADOS = {"target", "build", "node_modules", ".git"}
+IGNORADOS = {"target", "build", "node_modules", ".git", "obj"}
 LENGUAJES = {
     ".java": "java",
     ".rs": "rust",
@@ -17,6 +17,7 @@ LENGUAJES = {
     ".py": "python",
     ".php": "php",
     ".go": "go",
+    ".cs": "csharp",
 }
 IDENTIFICADOR = re.compile(r"\w+")
 CRUDA_RUST = re.compile(r'(#*)"')
@@ -126,6 +127,16 @@ def quitar_familia_c(s, lenguaje):
             ultimo = (palabra, j)
             i = j
             continue
+        if lenguaje == "csharp" and (s.startswith('@"', i) or s.startswith('@$"', i)):
+            j = s.find('"', i) + 1
+            while j < n and not (s[j] == '"' and not s.startswith('""', j)):
+                j += 2 if s.startswith('""', j) else 1
+            fin = min(n, j + 1)
+            trozo = s[i:fin]
+            salida.append(trozo)
+            linea += trozo.count("\n")
+            i = fin
+            continue
         if lenguaje == "php" and c == "<" and (m := HEREDOC_PHP.match(s, i)):
             cierre = re.compile(r"^[ \t]*" + m.group(2) + r"\b", re.M).search(s, m.end())
             fin = n if cierre is None else cierre.end()
@@ -160,7 +171,11 @@ def quitar_familia_c(s, lenguaje):
             i = fin
             continue
         if c == '"':
-            if lenguaje == "java" and s.startswith('"""', i):
+            if lenguaje == "csharp" and s.startswith('"""', i):
+                comillas = len(s[i:]) - len(s[i:].lstrip('"'))
+                pos = s.find('"' * comillas, i + comillas)
+                fin = n if pos == -1 else pos + comillas
+            elif lenguaje == "java" and s.startswith('"""', i):
                 j = i + 3
                 while j < n and not s.startswith('"""', j):
                     j += 2 if s[j] == "\\" else 1
