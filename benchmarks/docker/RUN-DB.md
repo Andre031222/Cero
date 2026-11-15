@@ -7,8 +7,8 @@ in-memory** sembrada con 1000 filas, y serializa el resultado a JSON.
 
 ## Por qué es justo y reproducible
 
-La clase `Db.java` es **idéntica en los cinco frameworks** salvo la declaración de paquete
-(Cero, Spring Boot, Quarkus, Micronaut, Javalin): mismo motor (H2), mismo
+La clase `Db.java` es **idéntica en los ocho frameworks** salvo la declaración de paquete
+(Cero, Spring Boot, Quarkus, Micronaut, Javalin, Helidon, Vert.x y Jooby): mismo motor (H2), mismo
 pool (`org.h2.jdbcx.JdbcConnectionPool`), misma query, mismo seed de 1000
 filas, acceso por JDBC plano. Así, la diferencia medida sigue siendo el
 **overhead de request-handling de cada framework**, ahora con un round-trip
@@ -62,10 +62,10 @@ que señaló la revisión.
 
 ## Notas
 
-- La referencia **GraalVM native** (`bench-native.sh`) **no** incluye `/db`:
+- La referencia **GraalVM native** (`BENCH_NATIVE=1 ./bench.sh`, que añade `quarkus-native`) **no** incluye `/db`:
   H2 requiere configuración de reflexión para native-image, y la
   comparación de interés (`/db`) es en **modo JVM**, que es donde están los
-  cinco frameworks. Se puede añadir después si se desea.
+  ocho frameworks. Se puede añadir después si se desea.
 - Spring Boot desactiva su auto-configuración de datasource
   (`exclude = DataSourceAutoConfiguration.class`) para que H2 sea sólo una
   librería JDBC y no un datasource gestionado por Spring — así la

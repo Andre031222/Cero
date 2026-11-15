@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Corre los vectores de conformidad contra cualquier servidor, en cualquier lenguaje.
-
-Los vectores son bytes sobre un socket: no saben quién responde. Eso es lo que permite que el
-mismo juez valga para la implementación en Java, la de Rust y las que vengan.
-
-    python3 spec/banco/correr.py 127.0.0.1 8777
-"""
 
 from __future__ import annotations
 
@@ -18,7 +11,6 @@ AQUI = pathlib.Path(__file__).resolve().parent
 
 
 def estado(host: str, puerto: int, crudo: str, espera_cuerpo: bool) -> int | str:
-    """Manda los octetos tal cual y devuelve el código de la línea de estado."""
     peticion = crudo.encode("latin-1", "strict").decode("unicode_escape").encode("latin-1")
     try:
         with socket.create_connection((host, puerto), timeout=5) as s:
@@ -32,7 +24,6 @@ def estado(host: str, puerto: int, crudo: str, espera_cuerpo: bool) -> int | str
     except OSError as fallo:
         return f"sin respuesta ({fallo.__class__.__name__})"
     if not datos:
-        # Cerrar sin responder es una respuesta: el servidor decidió no hablar.
         return "conexión cerrada sin línea de estado"
     linea = datos.split(b"\r\n", 1)[0].decode("latin-1", "replace")
     partes = linea.split(" ")

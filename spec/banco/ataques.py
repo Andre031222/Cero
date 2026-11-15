@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""Los ataques de HTTP/2 Bomb y los plazos, en bytes crudos, contra cualquier implementación.
-
-A diferencia de correr.py, este arranca el servidor él mismo, porque necesita plazos cortos y
-porque uno de los requisitos es justo que el servidor se niegue a arrancar:
-
-    python3 spec/banco/ataques.py ./c++/build/conforme
-    python3 spec/banco/ataques.py ./rust/target/release/conforme
-    python3 spec/banco/ataques.py java -cp <clases> cero.http.Conforme
-    python3 spec/banco/ataques.py --solo-http1 python3 -m cero.conforme
-
-Con `--solo-http1` los vectores de HTTP/2 salen como «n/a» y no cuentan: es para una
-implementación que todavía no habla h2.
-
-A la orden se le añaden dos argumentos, `<puerto> <plazo en ms>`, y el servidor de conformidad
-tiene que usar ese plazo para esperar crédito y para escribir, y el doble para la inactividad.
-"""
 
 from __future__ import annotations
 
@@ -58,7 +42,6 @@ def cadena(texto: str) -> bytes:
 
 
 def a_la_tabla(nombre: str, valor: str) -> bytes:
-    """Literal con indexación: queda en la tabla dinámica con el índice 62."""
     return b"\x40" + cadena(nombre) + cadena(valor)
 
 
@@ -125,7 +108,6 @@ class H2:
         return t
 
     def vigilar(self, segundos: float, cumple, cada: float = 0, latido: bytes = b""):
-        """Lee tramas hasta que una cumple; si se pide, manda el latido cada tanto mientras espera."""
         hasta = time.monotonic() + segundos
         proximo = time.monotonic() + cada if cada else hasta
         while time.monotonic() < hasta and not self.cerrada:
@@ -157,7 +139,6 @@ ESTATICOS = {8: "200", 9: "204", 10: "206", 11: "304", 12: "400", 13: "404", 14:
 
 
 def estado_h2(bloque: bytes) -> str:
-    """El :status de una respuesta, que va primero: indexado o literal, en claro o en Huffman."""
     if bloque[0] & 0x80:
         return ESTATICOS.get(bloque[0] & 0x7F, "?")
     largo = bloque[1] & 0x7F
@@ -265,7 +246,6 @@ def post(camino: str, largo: int | None = None) -> bytes:
 
 
 def subir(c: H2, flujo: int, total: int, hasta_que) -> tuple[int, Trama | None]:
-    """Manda `total` octetos respetando el control de flujo, hasta que llegue una trama que cumpla."""
     ventana = {0: 65535, flujo: c.ajustes.get(VENTANA_INICIAL, 65535)}
     mandados = 0
     limite = time.monotonic() + 30
@@ -318,7 +298,6 @@ def h2_055(puerto: int):
 
 
 def descargar(c: H2, flujo: int) -> tuple[bool, int]:
-    """Lee la respuesta de `flujo` dando crédito por cada trama; la conexión recupera también lo de otros flujos."""
     recibidos = 0
     limite = time.monotonic() + 60
     while time.monotonic() < limite and not c.cerrada:
@@ -463,7 +442,7 @@ def main() -> int:
     if solo_http1:
         orden = orden[1:]
     if not orden:
-        print(__doc__)
+        print("uso: ataques.py [--solo-http1] <orden que arranca el servidor de conformidad>; ver spec/banco/LEEME.md")
         return 2
     puerto = libre()
     servidor = subprocess.Popen(orden + [str(puerto), str(int(PLAZO * 1000))],

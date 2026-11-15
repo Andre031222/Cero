@@ -317,7 +317,7 @@ cifra_vectores() {
 
 carpetas_codigo() {
   printf '%s' "$IMPLEMENTACIONES" | awk -F'|' 'NF > 1 { printf "%s ", $2 }'
-  printf 'herramientas ejemplos'
+  printf 'herramientas ejemplos benchmarks spec'
 }
 
 arrancar_servidor() {
