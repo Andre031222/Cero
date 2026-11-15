@@ -57,17 +57,22 @@ java LoadClient <url> <conexiones> <segundos> [warmupSegs]
 java LoadClient http://localhost:8080/plaintext 64 30 5
 ```
 
-Imprime una línea CSV: `url,conns,durSecs,requests,errors,non2xx,rps,meanMs,p50,p90,p95,p99`.
+Imprime una línea CSV: `url,conns,durSecs,requests,errors,non2xx,rps,meanMs,p50,p90,p95,p99`. Antes
+de medir calienta `warmupSegs` segundos para que el JIT llegue a estado estacionario.
+
+En la misma carpeta, `CargaReal` manda las 11 cabeceras de un navegador en vez de 3, que es lo que
+ejercita el parseo de cabeceras (`java CargaReal.java <conexiones> <segundos>`, contra el puerto
+8777); `Ociosas` lo usa `memoria-ociosas.sh` y `Subida` mide la subida de cuerpos grandes.
 
 ## 5. Apps de referencia
 
 Las apps mínimas equivalentes, con sus versiones fijadas y sus Dockerfile, están en
-[`docker/apps/`](docker/apps/) y listadas en [`docker/README.md`](docker/README.md). Las cinco
+[`docker/apps/`](docker/apps/) y listadas en [`docker/README.md`](docker/README.md). Las ocho
 exponen `/plaintext`, `/json` y `/db` para que la comparación sea uno a uno.
 
 ## 6. Protocolo de ejecución
 
-Un solo comando: construye las cinco imágenes, las mide una por una y escribe la tabla.
+Un solo comando: construye las ocho imágenes, las mide una por una y escribe la tabla.
 
 ```bash
 cd benchmarks/docker
