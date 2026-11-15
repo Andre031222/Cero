@@ -6,12 +6,12 @@ que es la parte donde una implementación descuidada se convierte en un agujero.
 **Origen:** cada requisito de aquí sale de un vector que ya corre en
 `java/cero-http/src/test/java/cero/http/ConformidadTests.java`. Ninguno está inventado: el orden y
 la redacción se han pasado a forma normativa, pero lo que exigen es exactamente lo que la
-implementación en Java hace hoy y verifica en cada compilación. Los tres de plazos y topes (`HTTP-024` a
-`HTTP-026`) son posteriores y nacieron de un vector del banco, como los de HTTP/2 Bomb.
+implementación en Java hace hoy y verifica en cada compilación. Los cuatro de plazos y topes (`HTTP-024` a
+`HTTP-027`) son posteriores y nacieron de un vector del banco, como los de HTTP/2 Bomb.
 
 **Cómo leerlo.** `DEBE` y `NO DEBE` en el sentido del RFC 2119. La columna «RFC» cita el apartado
-que lo obliga. Una implementación conforme cumple los 26: veintitrés se comprueban con
-los vectores de `banco/conformidad-http1.json` y los tres de plazos y topes con `banco/ataques.py`.
+que lo obliga. Una implementación conforme cumple los 27: veintitrés se comprueban con
+los vectores de `banco/conformidad-http1.json` y los cuatro de plazos y topes con `banco/ataques.py`.
 
 ## Forma de la petición
 
@@ -76,16 +76,26 @@ con abrir conexiones y no hablar.
 | `HTTP-024` | Una conexión que espera la siguiente petición más del plazo de inactividad configurado DEBE cerrarse. | 9112 §9.5 |
 | `HTTP-025` | Un plazo, el presupuesto de respuestas en vuelo o el tope del cuerpo configurados a 0 o negativos DEBEN rechazarse al arrancar: el servidor no llega a escuchar. | — |
 | `HTTP-026` | Una petición que declara un `Content-Length` mayor que el tope configurado, 10 MiB por defecto, DEBE recibir 413 antes de que corra la acción. Un cuerpo por trozos que pasa del tope DEBE dejar de leerse, y DEBE recibir 413 si la respuesta no ha empezado o cerrar la conexión si ya empezó. | 9110 §15.5.14 |
+| `HTTP-027` | La memoria que ocupa el cuerpo de una petición DEBE crecer con los octetos de datos que de verdad llegan, nunca con la longitud anunciada: un `Content-Length` o un tamaño de trozo dentro del tope NO DEBE hacer que se reserve ese tamaño antes de que lleguen los octetos. Un cuerpo en trozos diminutos NO DEBE ocupar por cada trozo más que sus datos, o DEBE recibir 413 al pasar un tope de octetos en el cable. | — |
 
 `HTTP-025` existe porque los dos errores son silenciosos. En un socket, un plazo de 0 suele querer
 decir «sin plazo», y en una cuenta atrás quiere decir «ya pasó». Cualquiera de las dos lecturas
 convierte una errata de configuración en una conexión eterna o en un servidor que corta todo, y
 ninguna avisa. Rechazarlo al arrancar es la única que se ve.
 
-Los tres se comprueban desde fuera en [`banco/ataques.py`](banco/ataques.py), que arranca el
+Los cuatro se comprueban desde fuera en [`banco/ataques.py`](banco/ataques.py), que arranca el
 servidor él mismo: con un plazo de 0 y con uno negativo tiene que negarse a escuchar. `HTTP-026`
 nació después que los otros dos, de la revisión: dos de las tres implementaciones reservaban
 memoria para el `Content-Length` que dijera el cliente, sin tope.
+
+`HTTP-027` es la otra mitad de `HTTP-026`, y también salió de una revisión. Con el tope puesto,
+reservar lo anunciado seguía saliendo barato para el atacante: 100 conexiones que anuncian
+`Content-Length: 10485760` y mandan un octeto cada menos de 30 s llevaron un servidor de 44 MiB a
+954 MiB con unos 6 KB de tráfico. La variante por trozos es la misma con otro disfraz: un trozo de
+`a00000` sin datos detrás. Y la tercera va al revés: trozos de un octeto (`1\r\na\r\n`, millones de
+veces) llevaron una conexión de 80 MB a 1,6 GB sin pasar del tope de datos, porque cada trozo era un
+búfer propio. El banco lo mide desde fuera, con la memoria residente del proceso que arranca; una
+reserva que el sistema todavía no respalda con páginas no se ve ahí, y no por eso deja de estar mal.
 
 ## Lo que falta en este bloque
 
@@ -94,6 +104,11 @@ Se escribe aquí para que no se confunda «no está en la lista» con «está cu
 - **`Transfer-Encoding` desconocido.** Qué hacer con una codificación que no se implementa.
 - **Peticiones canalizadas.** El orden de las respuestas está probado, pero no especificado.
 - **`Expect: 100-continue`.** Implementado y probado; sin numerar todavía.
+- **Plazo para la petición entera.** `HTTP-024` cuenta la inactividad entre lecturas, y un octeto
+  cada poco menos que ella mantiene una conexión abierta para siempre.
+- **Tope de las cabeceras.** Ni cuántas líneas, contando las que repiten nombre, ni cuántos octetos
+  en total.
+- **Conexiones simultáneas.** Ningún máximo, ni qué se hace al llegar a él.
 - **Límites de tamaño.** `HTTP-023` fija que hay un límite, no cuál. Un contrato entre
   implementaciones necesita un mínimo obligatorio.
 - **Códigos concretos.** Los vectores comprueban que se rechaza; el contrato no fija todavía si

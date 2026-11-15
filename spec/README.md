@@ -1,8 +1,8 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 182 requisitos numerados, y dos implementaciones los
-pasan todos. En las áreas que este directorio todavía no describe —forma de la petición y la
-respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
+**Estado: 0.2. Manda en lo que cubre.** 183 requisitos numerados. Java y Rust pasan los 182
+primeros; el último, `HTTP-027`, lo pasan C++ y Python y todavía no ellas dos. En las áreas que
+este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
 contra estos requisitos y no contra el código Java, y diez de ellos —`H2-040` a `H2-049`— nacieron
@@ -43,7 +43,7 @@ parte es detalle de la implementación en Java.
 
 | Área | Grupos de prueba | Estado del contrato |
 |---|---|---|
-| Protocolo HTTP/1.1 | 6 | [conformidad.md](conformidad.md) · **26 requisitos** |
+| Protocolo HTTP/1.1 | 6 | [conformidad.md](conformidad.md) · **27 requisitos** |
 | Protocolo HTTP/2 | 3 | [http2.md](http2.md) · **55 requisitos + h2spec** |
 | Ruteo y despacho | 5 | [ruteo.md](ruteo.md) · **37 requisitos** |
 | Petición y respuesta | 9 | por escribir |
@@ -73,35 +73,40 @@ que sí:
 spec/                 el contrato — manda en lo que cubre
 spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
-rust/                 segunda implementación · 182 de 182
-c++/                  tercera implementación · 175 de 175 aplicables
-python/               cuarta implementación · en marcha, hito 4, sin HTTP/2
-php/                  quinta implementación · en marcha, hito 1, sin HTTP/2
+rust/                 segunda implementación · 182 de 183, falta HTTP-027
+c++/                  tercera implementación · 176 de 176 aplicables
+python/               cuarta implementación · en marcha, sin HTTP/2
+php/                  quinta implementación · 177 de 178 aplicables, falta citar HTTP-027
 benchmarks/           mide, no especifica
 ```
 
 ## El banco ya no es una idea
 
 [`spec/banco/`](banco/) corre los 23 vectores de HTTP/1.1 contra cualquier servidor que escuche,
-en el lenguaje que sea, y los once ataques de plazos, topes y HTTP/2 Bomb (dos de ellos legítimos, contra el exceso de defensa) contra el binario que se le
+en el lenguaje que sea, y los quince ataques de plazos, topes, memoria y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
 dé, que arranca él mismo con plazos cortos. Y h2spec, que lo escribió otra gente, juzga HTTP/2
 igual de ciego.
 
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
-| `java/` | 23 de 23 | 11 de 11 | 145 de 146 | los 182 |
-| `rust/` | 23 de 23 | 11 de 11 | 145 de 146 | los 182 |
-| `c++/` | 23 de 23 | 11 de 11 | 145 de 146 | los 175 aplicables |
-| `python/` | 23 de 23 | 3 de 3, los de HTTP/1.1 | no aplica: sin HTTP/2 | 83 citados en pruebas |
-| `php/` | 23 de 23 | 3 de 3, los de HTTP/1.1 | no aplica: sin HTTP/2 | 46 citados en pruebas |
+| `java/` | 23 de 23 | 14 de 15 | 145 de 146 | 182 de 183, falta `HTTP-027` |
+| `rust/` | 23 de 23 | 14 de 15 | 145 de 146 | 182 de 183, falta `HTTP-027` |
+| `c++/` | 23 de 23 | 15 de 15 | 145 de 146 | los 176 aplicables |
+| `python/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
+| `php/` | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
 
-El fallo que les queda a las tres que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
+El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
 
-Los 175 de C++ son los 182 menos siete que se retiran por no poderse observar desde fuera:
+Los 176 de C++ son los 183 menos siete que se retiran por no poderse observar desde fuera:
 `RUT-032` a `RUT-034`, `RUT-036` y `RUT-037` (la forma del API del contenedor de dependencias),
 `SES-011` y `SES-013`. `RUT-035`, el ciclo de dependencias, se queda. Java y Rust los cumplen
-también, y por eso su columna sigue diciendo 182.
+también, y por eso su columna cuenta sobre 183.
+
+`HTTP-027` llegó de una revisión y los dos lo fallan hoy. Java reserva el `Content-Length`
+anunciado (64 conexiones de 10 MiB sin cuerpo: +365 MiB) y crece de 30 a 145 MiB con 2 MiB en
+trozos de un octeto, según lo caliente que esté la JVM; Rust reserva el tamaño del trozo anunciado
+(+620 MiB).
 
 Rust pasó 22 de los 23 vectores a la primera. El que falló —`Content-Length` y `Transfer-Encoding`
 juntos, RFC 9112 §6.3— es una precondición de contrabando de peticiones, y lo encontró el contrato

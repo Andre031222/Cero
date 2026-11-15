@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import struct
 import subprocess
@@ -132,6 +133,11 @@ class H2:
 
 INACTIVIDAD = 2 * PLAZO
 CUERPO_DE_MAS = 11 << 20
+CUERPO_TOPE = 10 << 20
+CONEXIONES = 64
+HOLGURA = 64 << 20
+OCTETOS_SUELTOS = 2 << 20
+PID = 0
 
 DIGITOS = {"00000": "0", "00001": "1", "00010": "2", "011001": "3", "011010": "4",
            "011011": "5", "011100": "6", "011101": "7", "011110": "8", "011111": "9"}
@@ -390,6 +396,121 @@ def http_026(puerto: int):
         return cabeza.startswith(b"HTTP/1.1 413"), f"anuncia 11 MiB: {linea!r}"
 
 
+def memoria() -> int | None:
+    if os.name == "nt":
+        return None
+    try:
+        filas = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True,
+                               timeout=5).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    procesos = [tuple(map(int, filas[i:i + 3])) for i in range(0, len(filas) - 2, 3)]
+    arbol, crecio = {PID}, True
+    while crecio:
+        crecio = False
+        for pid, padre, _ in procesos:
+            if padre in arbol and pid not in arbol:
+                arbol.add(pid)
+                crecio = True
+    total = sum(rss for pid, _, rss in procesos if pid in arbol)
+    return total << 10 if total else None
+
+
+def mib(octetos: int) -> str:
+    return f"{max(octetos, 0) / (1 << 20):.0f} MiB"
+
+
+def colgar_cuerpos(puerto: int, cabeza: bytes, nombre: str):
+    base = memoria()
+    if base is None:
+        return None, "este sistema no da la memoria del proceso"
+    abiertas, maximo, rechazos = [], base, 0
+    try:
+        for _ in range(CONEXIONES):
+            s = socket.create_connection(("127.0.0.1", puerto), timeout=5)
+            s.sendall(cabeza + b"x")
+            abiertas.append(s)
+        hasta = time.monotonic() + 1.5
+        while time.monotonic() < hasta:
+            for s in abiertas:
+                try:
+                    s.send(b"x")
+                except OSError:
+                    pass
+            maximo = max(maximo, memoria() or 0)
+            time.sleep(0.1)
+        for s in abiertas:
+            s.setblocking(False)
+            try:
+                rechazos += s.recv(12).startswith(b"HTTP/1.1 413")
+            except OSError:
+                pass
+    finally:
+        for s in abiertas:
+            s.close()
+    crece = maximo - base
+    detalle = (f"{CONEXIONES} conexiones declaran {nombre} de {mib(CUERPO_TOPE)} y gotean unos octetos: "
+               f"la memoria crece {mib(crece)} (tope {mib(HOLGURA)})")
+    if rechazos:
+        detalle += f"; {rechazos} recibieron 413"
+    return crece <= HOLGURA, detalle
+
+
+def http_027_declarado(puerto: int):
+    cabeza = f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {CUERPO_TOPE}\r\n\r\n".encode()
+    return colgar_cuerpos(puerto, cabeza, "un Content-Length")
+
+
+def http_027_trozo(puerto: int):
+    cabeza = f"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n{CUERPO_TOPE:x}\r\n".encode()
+    return colgar_cuerpos(puerto, cabeza, "un trozo")
+
+
+def subir_por_trozos(puerto: int, total: int, trozo: int) -> tuple[bytes, bool, int]:
+    pieza = f"{trozo:x}\r\n".encode() + b"a" * trozo + b"\r\n"
+    tanda = pieza * max(1, (64 << 10) // len(pieza))
+    por_tanda = len(tanda) // len(pieza) * trozo
+    maximo = enviados = 0
+    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
+        s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
+        while enviados + por_tanda <= total:
+            s.sendall(tanda)
+            enviados += por_tanda
+            if enviados % (por_tanda * 16) == 0:
+                maximo = max(maximo, memoria() or 0)
+        s.sendall(pieza * ((total - enviados) // trozo) + b"0\r\n\r\n")
+        cabeza, cuerpo = leer_respuesta(s)
+        maximo = max(maximo, memoria() or 0)
+    return cabeza, cuerpo == b"a" * total, maximo
+
+
+def http_027_menudos(puerto: int):
+    base = memoria()
+    if base is None:
+        return None, "este sistema no da la memoria del proceso"
+    try:
+        cabeza, entero, maximo = subir_por_trozos(puerto, OCTETOS_SUELTOS, 1)
+    except socket.timeout:
+        return False, f"{mib(OCTETOS_SUELTOS)} en trozos de un octeto: el servidor no responde"
+    crece = maximo - base
+    linea = cabeza.split(b"\r\n")[0].decode(errors="replace")
+    ok = crece <= HOLGURA and (linea.startswith("HTTP/1.1 413") or entero)
+    return ok, (f"{mib(OCTETOS_SUELTOS)} en trozos de un octeto, {mib(6 * OCTETOS_SUELTOS)} en el cable: "
+                f"{linea or 'sin respuesta'}, la memoria crece {mib(crece)} (tope {mib(HOLGURA)})")
+
+
+def subida_legitima(puerto: int):
+    total = 4 << 20
+    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
+        s.sendall(f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {total}\r\n\r\n".encode() + b"a" * total)
+        cabeza, cuerpo = leer_respuesta(s)
+    declarado = cabeza.startswith(b"HTTP/1.1 200") and cuerpo == b"a" * total
+    cabeza, entero, _ = subir_por_trozos(puerto, total, 64 << 10)
+    por_trozos = cabeza.startswith(b"HTTP/1.1 200") and entero
+    return declarado and por_trozos, (f"4 MiB a /eco con Content-Length: {'vuelven' if declarado else 'no vuelven'}; "
+                                      f"en trozos de 64 KiB: {'vuelven' if por_trozos else 'no vuelven'}")
+
+
 def escucha(puerto: int) -> bool:
     try:
         socket.create_connection(("127.0.0.1", puerto), timeout=0.5).close()
@@ -433,10 +554,15 @@ VECTORES = [
     ("H2-054", "legítimo: anular una descarga y pedir otra por la misma conexión", anular_y_volver),
     ("HTTP-024", "keep-alive ocioso: la conexión se cierra", http_024),
     ("HTTP-026", "un cuerpo de más de 10 MiB recibe 413", http_026),
+    ("HTTP-027", "64 Content-Length de 10 MiB sin cuerpo no reservan memoria", http_027_declarado),
+    ("HTTP-027", "64 trozos de 10 MiB sin datos no reservan memoria", http_027_trozo),
+    ("HTTP-027", "2 MiB en trozos de un octeto no multiplican la memoria", http_027_menudos),
+    ("HTTP-027", "legítimo: 4 MiB con Content-Length y en trozos de 64 KiB vuelven enteros", subida_legitima),
 ]
 
 
 def main() -> int:
+    global PID
     orden = sys.argv[1:]
     solo_http1 = orden[:1] == ["--solo-http1"]
     if solo_http1:
@@ -447,7 +573,8 @@ def main() -> int:
     puerto = libre()
     servidor = subprocess.Popen(orden + [str(puerto), str(int(PLAZO * 1000))],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    fallos = omitidos = 0
+    PID = servidor.pid
+    fallos = omitidos = sin_medir = 0
     try:
         hasta = time.monotonic() + 60
         while not escucha(puerto):
@@ -465,6 +592,11 @@ def main() -> int:
                 ok, detalle = vector(puerto)
             except (OSError, ConnectionError, StopIteration) as fallo:
                 ok, detalle = False, f"{fallo.__class__.__name__}: {fallo}"
+            if ok is None:
+                print(f"  n/a  {req:<9} {desc}")
+                print(f"        {detalle}")
+                sin_medir += 1
+                continue
             print(f'  {"ok  " if ok else "FALLA"} {req:<9} {desc}')
             print(f"        {detalle}")
             fallos += not ok
@@ -477,10 +609,12 @@ def main() -> int:
     print(f"        {detalle}")
     fallos += not ok
 
-    total = len(VECTORES) + 1 - omitidos
+    total = len(VECTORES) + 1 - omitidos - sin_medir
     print(f"\n{total} vectores · {total - fallos} pasan · {fallos} fallan")
     if omitidos:
         print(f"{omitidos} de HTTP/2 no aplican: la implementación todavía no habla h2")
+    if sin_medir:
+        print(f"{sin_medir} sin medir: este sistema no da la memoria del proceso")
     return 1 if fallos else 0
 
 

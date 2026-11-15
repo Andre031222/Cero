@@ -70,6 +70,15 @@ Lo de arriba no es lo único que rompe. Quien actualice desde la 0.8.0 tiene que
   propio. Quien suba más dentro de Tomcat recibe el error del contenedor; para subir el tope,
   `setMultipartConfig` sobre el registro del servlet.
 
+### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
+
+Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un
+`Content-Length` o un tamaño de trozo dentro del tope no puede reservar memoria antes de que lleguen
+los octetos, y un cuerpo en trozos de un octeto no puede ocupar más por cada trozo. `ataques.py`
+suma cuatro vectores que miden la memoria residente del servidor. Hoy los falla Java, que reserva
+el `Content-Length` anunciado y crece de más con trozos de un octeto, y Rust, que reserva el tamaño
+del trozo.
+
 ### La orden y los dos instaladores hablan inglés
 
 Cero se escribió entero en castellano —el código, los mensajes, la documentación— y eso se
