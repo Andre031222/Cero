@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 
 public class Subida {
 
-    public static void main(String[] args) throws Exception {
+    void main(String[] args) throws Exception {
         int megas = args.length > 0 ? Integer.parseInt(args[0]) : 2048;
         int rondas = args.length > 1 ? Integer.parseInt(args[1]) : 6;
         long total = (long) megas << 20;

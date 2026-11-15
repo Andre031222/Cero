@@ -1,10 +1,10 @@
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicLong;
 
-/** Carga con cabeceras de navegador real: 11, no 3. Es lo que ejercita el parseo de cabeceras. */
 public class CargaReal {
-    public static void main(String[] a) throws Exception {
+    void main(String[] a) throws Exception {
         int conns = Integer.parseInt(a[0]), segs = Integer.parseInt(a[1]);
         byte[] pet = ("GET / HTTP/1.1\r\nHost: 127.0.0.1:8777\r\n"
             + "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36\r\n"
@@ -14,7 +14,7 @@ public class CargaReal {
             + "Sec-Fetch-Site: none\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n"
             + "Cache-Control: max-age=0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
         long fin = System.nanoTime() + segs * 1_000_000_000L;
-        java.util.concurrent.atomic.AtomicLong total = new java.util.concurrent.atomic.AtomicLong();
+        var total = new AtomicLong();
         Thread[] hs = new Thread[conns];
         for (int i = 0; i < conns; i++) {
             hs[i] = new Thread(() -> {

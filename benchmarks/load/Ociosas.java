@@ -7,7 +7,7 @@ import java.util.ArrayList;
 
 public class Ociosas {
 
-    public static void main(String[] args) throws Exception {
+    void main(String[] args) throws Exception {
         if (args.length < 2) {
             System.err.println("uso: java Ociosas <puerto> <conexiones>");
             System.exit(2);
