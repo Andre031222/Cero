@@ -5,10 +5,13 @@ funcionalidad y bastante en confianza.
 
 ## Lo que sí está resuelto
 
-- **1 635 aserciones de Java en verde sin motores** (`./cero verificar --sin-motores`), más 208
-  pruebas de Rust y las 13 suites de C++, con cero dependencias en el núcleo verificadas en cada
-  corrida de CI. CI levanta además PostgreSQL y MySQL, y `MotorTests` suma ahí sus aserciones; sin
-  ellos se omite —y lo dice—, así que si mides en local sin motores salen esas 1 635.
+- **1 747 aserciones de Java en verde** con PostgreSQL 16 y MySQL 8 de verdad, como en CI
+  (`cd java && mvn -q install`): 483 en `cero-http`, 785 en `cero-core`, 344 en `cero-data`, 29 en
+  `cero-test`, 35 en `cero-adapter-servlet`, 59 en `ejemplo` y 12 en `cero-launcher`. Sin motores
+  `MotorTests` se omite —y lo dice— y `cero-data` se queda en 250, así que en local salen 1 653.
+  Además, 220 pruebas de Rust (`cargo test --all`), las 19 suites de C++ (`ctest`) y 253 pruebas
+  de Python (`python3 -m unittest discover -s pruebas -t .`), con cero dependencias en el núcleo
+  verificadas en cada corrida de CI. Medido en un Mac con arm64.
 - Arranca en ~100 ms dentro de un contenedor y pesa 378 796 bytes (≈ 370 KiB, los tres jars del núcleo). El resto de contendientes, medidos
   a la vez y en las mismas condiciones, tardan entre 4 y 13 veces más.
 - El endurecimiento HTTP es explícito y está probado: rechaza cabeceras plegadas,
