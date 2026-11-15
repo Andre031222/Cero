@@ -207,9 +207,11 @@ arrancado con plazos cortos.
 | `H2-046` | El tope de flujos concurrentes DEBE contar todo flujo vivo, incluido el que espera respuesta. | 9113 §5.1.2 |
 | `H2-048` | Un error de conexión DEBE poder leerse: el cierre no puede borrar el GOAWAY que lo explica. | 9113 §9.1 |
 | `H2-056` | Tras un `Upgrade: h2c`, el cuerpo de la petición del cambio DEBE llegar entero al flujo 1, y lo que el cliente mande detrás —preámbulo y tramas— DEBE leerse como HTTP/2, aunque llegue en la misma escritura que la petición. | 7540 §3.2 |
-| `H2-057` | Solo una petición HTTP/1.1 DEBE poder cambiar a h2c. Una HTTP/1.0 con `Upgrade: h2c` DEBE atenderse como si no lo llevara. | 9110 §7.8 |
-| `H2-058` | Un `HTTP2-Settings` que no sea base64url válido, o cuya carga no mida un múltiplo de seis octetos, NO DEBE dar paso al cambio: la petición DEBE atenderse por HTTP/1.1. | 7540 §3.2.1 |
+| `H2-057` | Solo una petición HTTP/1.1 cuyo `Upgrade`, con todas sus líneas juntas como una sola lista, sea exactamente `h2c` DEBE poder cambiar a h2c. Las demás DEBEN atenderse como si no lo llevaran. | 9110 §7.8 |
+| `H2-058` | Un `HTTP2-Settings` que no sea base64url válido y sin relleno, cuya carga no mida un múltiplo de seis octetos, o que venga más de una vez, NO DEBE dar paso al cambio: la petición DEBE atenderse por HTTP/1.1. | 7540 §3.2.1 |
 | `H2-059` | Sobre una conexión con TLS, `Upgrade: h2c` DEBE ignorarse y la petición atenderse por HTTP/1.1: ahí h2 se acuerda por ALPN. | 7540 §3.3 |
+| `H2-060` | Una petición de cambio cuyo cuerpo pase de 65 535 octetos, la ventana inicial de un flujo, NO DEBE cambiar a h2c, lo declare `Content-Length` o se vea al leerlo troceado: DEBE atenderse por HTTP/1.1 con su cuerpo entero. | 9110 §7.8 |
+| `H2-061` | Un `HTTP2-Settings` bien formado con un valor que una trama SETTINGS no admitiría DEBE tratarse como esa trama: tras el 101 y los SETTINGS del servidor, GOAWAY PROTOCOL_ERROR y cierre. | 7540 §3.2.1 |
 
 `H2-040` a `H2-042` son un mismo descuido con tres caras, y salieron al portar el módulo a Rust: hay
 **dos juegos de ajustes por conexión** y es fácil escribir uno. Los nuestros dicen lo que
@@ -244,11 +246,22 @@ tiene, ese preámbulo se pierde y la conexión se queda esperando uno que no va 
 se lee antes del 101: el RFC lo pide entero antes de la primera trama, así que no hay nada que
 esperar al leerlo y nadie más lee del socket mientras tanto.
 
-`H2-057` a `H2-059` dicen cuándo **no** hay cambio, y en los tres la respuesta es la misma: se
+`H2-057` a `H2-060` dicen cuándo **no** hay cambio, y en los cuatro la respuesta es la misma: se
 atiende por HTTP/1.1 como si `Upgrade` no estuviera, que es lo que el RFC 9110 §7.8 permite
-siempre. Un base64url inválido es el que tiene caracteres fuera de su alfabeto o un último grupo
-de un solo carácter, que no completa ningún octeto. `H2-059` solo aplica a una implementación que
-termina TLS ella misma; detrás de un proxy, el TLS es del proxy.
+siempre. Un base64url inválido es el que tiene caracteres fuera de su alfabeto, un `=` de relleno
+—el RFC lo quita— o un último grupo de un solo carácter, que no completa ningún octeto. `H2-059`
+solo aplica a una implementación que termina TLS ella misma; detrás de un proxy, el TLS es del
+proxy.
+
+`H2-060` es un tope de memoria. El cuerpo del cambio se guarda entero antes del 101 y sigue vivo
+mientras el servidor espera un preámbulo que el cliente puede no mandar nunca: sin tope, cuarenta
+conexiones con 10 MiB cada una y sin preámbulo retienen 400 MiB durante todo el plazo de
+inactividad. Con el tope, lo más que retiene una es una ventana de flujo, que es lo que HTTP/2
+aceptaría en vuelo de todos modos.
+
+`H2-061` cierra con PROTOCOL_ERROR sea cual sea el ajuste, también la ventana de 2^31 que en una
+trama sería FLOW_CONTROL_ERROR: el RFC trata la cabecera como SETTINGS, pero el fallo es de la
+petición del cambio, y un solo código hace la respuesta igual en todas las implementaciones.
 
 ## Lo que no va a estar, y por qué
 
