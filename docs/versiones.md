@@ -15,6 +15,10 @@ auditoría del portal FINESI, y de ahí sale esta regla.
 El repositorio está en `0.9.0-SNAPSHOT` hasta que salga. Así, compilar e instalar desde el código
 deja en `~/.m2` un número distinto del de la `0.8.0` publicada, y no la tapa.
 
+Rust (`rust/Cargo.toml`), Python (`python/pyproject.toml`) y C++ (`project(... VERSION 0.9.0)` en
+`c++/CMakeLists.txt`) llevan el mismo número, `0.9.0`. Antes Rust y Python decían `0.1.0` y C++ no
+tenía versión.
+
 ### Cambio incompatible: fuera las vistas
 
 Sin `cero-view` ni `Live`; Cero es solo backend.
