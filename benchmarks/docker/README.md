@@ -57,7 +57,14 @@ Las imágenes comparten base `eclipse-temurin:21-jre`, con una excepción: Cero 
 conviene tenerla presente al leer arranque y RSS.
 
 La app de Cero toma la versión del framework de `java/pom.xml` en tiempo de build, no de un
-número escrito a mano: fijarla fue justo lo que dejó a Cero fuera de la tabla durante días.
+número escrito a mano: fijarla fue justo lo que dejó a Cero fuera de la tabla durante días. Por eso
+su imagen se construye con la raíz del repositorio como contexto, como hace `bench.sh`
+(`docker build -f benchmarks/docker/apps/cero/Dockerfile .`): compila e instala `cero-http` y
+`cero-core` desde `java/` y después la app, con `-Dcero.version` igual al del `pom.xml` raíz.
+
+Quarkus nativo (`Dockerfile.native`) se compila con Mandrel y `-Dquarkus.native.enabled=true`,
+porque su `pom.xml` no define el perfil `native` y el atajo `-Dnative` se ignoraría. Va con `-B` y
+sin `-q` para que se vean los errores de `native-image`.
 
 `bench.sh` es **resiliente**: si una imagen no construye o no arranca, lo registra (con sus logs)
 y continúa con las demás.
