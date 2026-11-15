@@ -113,7 +113,7 @@ Tres principios:
 | [Java](java/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 182 de 182 |
 | [Rust](rust/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 182 de 182 |
 | [C++](c++/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 175 de 175 aplicables |
-| [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 83 citados en pruebas |
+| [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
 | PHP | planeada | | | | |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
@@ -122,8 +122,9 @@ Tres principios:
 - **h2spec:** el único fallo es el mismo en las tres, porque la prueba asume un puerto dedicado a h2c.
 - **C++** no cita siete requisitos que se retiran por no poderse observar desde fuera (`RUT-032` a
   `RUT-034`, `RUT-036`, `RUT-037`, `SES-011` y `SES-013`), de ahí 175.
-- **Python** tiene HTTP/1.1, ruteo, sesiones, seguridad y observabilidad. Le faltan HTTP/2,
-  `RUT-014` a `RUT-037` y `SES-010`.
+- **Python** tiene HTTP/1.1, ruteo y despacho, sesiones, seguridad y observabilidad. Le falta
+  HTTP/2: los 55 `H2-` y la mitad de `SES-010` que solo se prueba sobre h2. De los siete que se
+  retiran cita `SES-011` y `SES-013`, que ya probaba, y no los cinco de `RUT-`; de ahí 122.
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es

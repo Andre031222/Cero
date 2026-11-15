@@ -5,17 +5,21 @@ traducción del código de otro lenguaje: la referencia son los requisitos numer
 los mismos vectores de conformidad, que son bytes sobre un socket y no saben en qué lenguaje está
 escrito quien responde.
 
-**Estado: hito 4.** HTTP/1.1, ruteo, sesiones, seguridad transversal y observabilidad. **23 de 23
-vectores del banco**, 3 de 3 ataques de HTTP/1.1 y 253 pruebas propias.
+**Estado: hito 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y observabilidad.
+**23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 315 pruebas propias y 122 requisitos
+citados: todos los del contrato salvo los 55 de HTTP/2 y cinco que se retiran. Medido con
+`./cero verificar --sin-motores` en un Apple M1 Pro con Python 3.14.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1 y ruteo | 23 de 23 vectores · `HTTP-001`–`HTTP-023`, `RUT-001`–`RUT-013` |
 | 1 bis | Un solo archivo | `python3 -m cero.empaquetar` · 3 pruebas |
-| 2 | Sesiones | 12 de 13, más `SES-010` a medias hasta que haya HTTP/2 · 50 pruebas |
+| 2 | Sesiones | 13 de 13, `SES-010` sin la mitad de HTTP/2 · 51 pruebas |
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 83 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
 | 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 3 de 3 ataques de HTTP/1.1 · 10 pruebas |
+| 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 37 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
+| — | HTTP/2 | pendiente · `H2-001`–`H2-055` |
 
 ## Empezar en Python
 
@@ -236,6 +240,87 @@ Aunque se pase, el bucle de `accept` ya no muere: ante `EMFILE`, `ENFILE`, `ENOB
 espera una décima y sigue, y si un hilo no arranca se devuelve el cupo y se cierra esa conexión.
 Hay una prueba que arranca el servidor con 40 descriptores y le abre 60 conexiones.
 
+## Despacho: vincular, responder, fallar y envolver
+
+`RUT-014` a `RUT-031` y `RUT-035`. Todo es opcional y nada cambia lo que ya funcionaba: una acción
+sigue siendo una función que recibe la petición.
+
+**Vincular.** `vincular(funcion)` lee la firma una vez, al registrar, y devuelve la acción:
+
+```python
+from dataclasses import dataclass
+
+from cero.vinculo import Cabecera, vincular
+
+
+@dataclass
+class Alta:
+    nombre: str
+    edad: int
+
+
+def uno(id: int):
+    return {"id": id}
+
+
+def busca(q: str = "", pagina: int = 1, orden=None, token=Cabecera("X-Token")):
+    return {"q": q, "pagina": pagina, "orden": orden, "token": token}
+
+
+def alta(datos: Alta):
+    return datos
+
+
+router.get("/usuarios/{id}", vincular(uno))
+router.get("/busca", vincular(busca))
+router.post("/alta", vincular(alta))
+```
+
+- Un parámetro con el nombre de una variable del patrón la recibe convertida al tipo anotado:
+  `str`, `int`, `float` o `bool` (`RUT-014`). Si no convierte, 400 con el nombre del parámetro y lo
+  que se esperaba, nunca 500 (`RUT-015`). `int` no acepta `1_000` ni espacios, que `int()` sí
+  admite, y `float` no acepta `nan` ni `inf`.
+- El resto sale de la consulta. Ausente, recibe su defecto; sin defecto, `None`; y `?orden=`
+  llega como `""`, no como ausente (`RUT-016`). Más de 100 campos en la consulta es 400.
+- Un parámetro anotado con una `dataclass` recibe el cuerpo JSON (`RUT-017`), con los campos
+  anidados y los tipos simples comprobados: falta un campo obligatorio o uno tiene otro tipo, 400.
+- `Cabecera("X-Token")` como defecto vincula una cabecera; ausente queda en `None` (`RUT-018`).
+- Un parámetro llamado `peticion`, o anotado `Peticion`, recibe la petición.
+- Lo que no se puede vincular (`list`, `*args`, solo posicional) falla con `TypeError` al
+  registrar, no al atender.
+
+**Responder.** Una cadena es texto plano y un `dict`, una lista o una `dataclass` es JSON
+(`RUT-019`); `None` es 204 (`RUT-020`); `redirigir("/destino")` es 302 con `Location` (`RUT-021`), y
+`descarga(datos, nombre)` pone `Content-Disposition` con el nombre saneado (`RUT-022`): se queda con
+lo que va tras la última barra, cambia por `_` todo lo que no sea letra o cifra ASCII, punto, guion o
+espacio, y si el nombre traía tildes añade `filename*` codificado. Ni comillas, ni `;`, ni saltos de
+línea llegan a la cabecera. Los bytes van y vuelven sin tocar un octeto (`RUT-023`, probado por el
+socket con los 256 valores).
+
+**Fallar.** Una excepción sin manejar es 500 con `error interno en GET /camino` y el detalle solo
+en el registro (`RUT-024`, `RUT-025`). Un `Rechazo(403, "motivo")` conserva estado y mensaje
+(`RUT-026`). `servidor.manejar(PermissionError, lambda peticion, fallo: texto(451, ...))` atiende
+esa excepción y sus subclases, y lo que devuelva se convierte como el valor de una acción
+(`RUT-027`). Si el manejador también falla, 500.
+
+**Envolver.** `servidor.usar(capa)` añade una capa `capa(peticion, siguiente)`; la primera que se
+declara es la de fuera (`RUT-028`). Envuelven también el 404 y el 405 (`RUT-029`), y una capa puede
+cortar sin llamar a `siguiente`. `servidor.por_defecto(accion)` atiende lo que no tiene ruta, y su
+respuesta pasa por las mismas capas (`RUT-030`), pero un verbo no admitido sigue siendo 405
+(`RUT-031`). El CSRF vale también para el manejador por defecto: un `POST` sin token a una ruta que
+no existe no se cuela por ahí.
+
+Una excepción que escapa de la acción sube por las capas sin convertirse en respuesta, y el 500 se
+hace fuera de ellas, para que lo que la acción escribió en la sesión no se guarde. Por eso el 500
+no lleva las cabeceras que pongan las capas; las de seguridad, sí.
+
+**Dependencias.** `Dependencias` es un contenedor pequeño: `registrar(clave, fabrica)` y
+`obtener(clave)`, con una instancia por clave. Un ciclo lanza `Ciclo` con la cadena entera
+(`ciclo de dependencias: Gallina -> Huevo -> Gallina`), sin colgarse ni agotar la pila, y el
+contenedor sigue sirviendo después (`RUT-035`). En una petición, eso es un 500. `RUT-032` a
+`RUT-034`, `RUT-036` y `RUT-037` se retiran del contrato por no poderse observar desde fuera, y
+aquí no se citan, como en C++.
+
 ## Sesiones
 
 Una acción pide la sesión a la petición. `sesion()` la recupera por la cookie o da `None`;
@@ -319,14 +404,17 @@ La cookie se guarda y se emite en `Servidor.responder`, que es la función por l
 petición sea cual sea el protocolo: lo que viene detrás solo serializa. La respuesta que lleva la
 cookie es una copia, para no ensuciar una `Respuesta` que la acción tenga guardada y reutilice.
 
-**No hay prueba que cite `SES-010`, y no cuenta.** La primera versión tenía una que llamaba a
-`responder` con `HTTP/1.0`, `HTTP/1.1`, `HTTP/2` y `HTTP/3`, pero `responder` no lee la versión: la
-prueba no podía fallar, y se quitó. Lo único que de verdad cambia con h2 y se puede probar ya es que
-la cookie llegue partida en varias cabeceras (RFC 9113 §8.2.3), y esa prueba existe sin citar el
-requisito. `spec/sesiones.md` dice que la prueba de verdad **tiene que hablar h2**, y esta
-implementación no lo habla: la biblioteca estándar no lo trae y el hito de HTTP/2 no ha llegado.
-Así que `SES-010` queda **a medias**: el diseño lo cumple, nada lo verifica, y no es irrepresentable.
-Cuando exista la segunda salida, la prueba tiene que entrar por ella.
+La primera versión tenía una prueba que llamaba a `responder` con `HTTP/1.0`, `HTTP/1.1`,
+`HTTP/2` y `HTTP/3`, pero `responder` no lee la versión: no podía fallar, y se quitó. Con el
+despacho nuevo sí hay algo que puede fallar, que es justo lo que `spec/sesiones.md` avisa: más de un
+camino de salida. La prueba que cita `SES-010` abre la sesión en una acción, en el manejador por
+defecto y en una acción que lanza y recoge un manejador de error, todo detrás de una capa, y en los
+tres casos la cookie sale y la petición siguiente la reconoce. Si la emisión se moviera a uno solo
+de esos caminos, la prueba falla.
+
+La otra mitad, que la cookie salga sobre h2, **sigue sin probarse**: la biblioteca estándar no habla
+HTTP/2 y el hito de HTTP/2 no ha llegado. Cuando exista esa segunda salida, la prueba tiene que
+entrar también por ella.
 
 ### `SES-011` en Python es disciplina, como en Java
 
@@ -753,24 +841,26 @@ trajo de Rust. El 404, el 405 con `Allow` y el 500 se prueban así, sin abrir un
 
 ## Cómo se cuentan los requisitos
 
-Los 23 de HTTP/1.1, por los vectores del banco. El resto, por una prueba que los cite en su nombre,
-y solo en `pruebas/`:
+Por una prueba que los cite en su nombre, y solo en `pruebas/`; así cuenta `./cero verificar`:
 
 ```bash
 grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u
 ```
 
-Hoy son 83: `RUT-001`–`RUT-013`, `SES-001`–`SES-013` salvo `SES-010`, `SEG-001`–`SEG-028`,
-`OBS-001`–`OBS-023`, `HTTP-024`–`HTTP-026`, y
-`HTTP-017`, `HTTP-019`, `HTTP-021` y `HTTP-022`, que el banco ya cubre y aquí se prueban además por
-otro lado. Con los 19 de HTTP/1.1 que solo cubre el banco son 102 de los 182 del contrato. Faltan 80:
-los 55 de HTTP/2, `RUT-014`–`RUT-037` (vinculación de tipos, forma de la respuesta, errores,
-pipeline e inyección de dependencias) y `SES-010`. Los de sesiones y los de seguridad se cuentan solos:
+Hoy son 122: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
+`SEG-001`–`SEG-028` y `OBS-001`–`OBS-023`. Los 23 de HTTP/1.1 los cubre además el banco, y
+`pruebas/test_conformidad.py` los prueba contra el analizador, sin socket. De los 182 del contrato
+faltan los 55 de HTTP/2 y cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
+`RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde el hito 2 porque aquí sí se
+probaron, por dentro; C++ no los cita, y por eso allí son 175 y aquí 122 más los 55 de h2 darían 177.
+Por bloque:
 
 ```bash
-grep -rhoiE --include='*.py' 'SES[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 12
+grep -rhoiE --include='*.py' 'RUT[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 32
+grep -rhoiE --include='*.py' 'SES[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 13
 grep -rhoiE --include='*.py' 'SEG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 28
 grep -rhoiE --include='*.py' 'OBS[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 23
+grep -rhoiE --include='*.py' 'HTTP[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l  # 26
 ```
 
-`SES-010` no sale porque ninguna prueba lo cita: sin h2 no hay prueba que pueda fallar.
+`SES-010` cuenta por la mitad que se puede probar sin h2: los tres caminos de salida.
