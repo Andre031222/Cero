@@ -243,13 +243,6 @@ def quitar_familia_c(s, lenguaje):
             linea += trozo.count("\n")
             i = fin
             continue
-        if c == "`" and lenguaje == "ts":
-            fin = fin_de_cadena(s, i, "`", True)
-            trozo = s[i:fin]
-            salida.append(trozo)
-            linea += trozo.count("\n")
-            i = fin
-            continue
         if c == "'":
             if lenguaje == "rust" and es_lifetime_rust(s, i):
                 salida.append(c)
@@ -281,6 +274,117 @@ def quitar_familia_c(s, lenguaje):
             continue
         salida.append(c)
         i += 1
+    return "".join(salida), encontrados
+
+
+PALABRA_TS = re.compile(r"[\w$]+")
+ANTES_DE_REGEX = set("([{,;:=!&|?+-*%<>~^") | {
+    "", "return", "typeof", "case", "do", "else", "in", "of", "new", "delete",
+    "void", "throw", "yield", "await", "instanceof",
+}
+
+
+def fin_de_regex(s, i):
+    n = len(s)
+    j = i + 1
+    en_clase = False
+    while j < n:
+        c = s[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "\n":
+            return None
+        if en_clase:
+            en_clase = c != "]"
+        elif c == "[":
+            en_clase = True
+        elif c == "/":
+            m = PALABRA_TS.match(s, j + 1)
+            return m.end() if m else j + 1
+        j += 1
+    return None
+
+
+def quitar_ts(s):
+    salida = []
+    encontrados = []
+    n = len(s)
+    linea = 1
+
+    def copiar(i, fin):
+        nonlocal linea
+        trozo = s[i:fin]
+        salida.append(trozo)
+        linea += trozo.count("\n")
+        return fin
+
+    def plantilla(i):
+        inicio = i
+        j = i + 1
+        while j < n:
+            if s[j] == "\\":
+                j += 2
+            elif s[j] == "`":
+                return copiar(inicio, j + 1)
+            elif s.startswith("${", j):
+                copiar(inicio, j + 2)
+                j = inicio = codigo(j + 2, True)
+            else:
+                j += 1
+        return copiar(inicio, n)
+
+    def codigo(i, interpolacion):
+        nonlocal linea
+        profundidad = 0
+        previo = ""
+        while i < n:
+            c = s[i]
+            if c.isspace():
+                i = copiar(i, i + 1)
+                continue
+            if s.startswith("//", i) or s.startswith("/*", i):
+                if c == "/" and s[i + 1] == "/":
+                    fin = s.find("\n", i)
+                    fin = n if fin == -1 else fin
+                else:
+                    fin = s.find("*/", i + 2)
+                    fin = n if fin == -1 else fin + 2
+                encontrados.append(linea)
+                linea += s.count("\n", i, fin)
+                salida.append(MARCA)
+                i = fin
+                continue
+            if c in "'\"":
+                i = copiar(i, fin_de_cadena(s, i, c, False) or i + 1)
+                previo = "a"
+                continue
+            if c == "`":
+                i = plantilla(i)
+                previo = "a"
+                continue
+            if c == "/" and previo in ANTES_DE_REGEX:
+                fin = fin_de_regex(s, i)
+                if fin is not None:
+                    i = copiar(i, fin)
+                    previo = "a"
+                    continue
+            if c.isalnum() or c in "_$":
+                m = PALABRA_TS.match(s, i)
+                previo = m.group()
+                i = copiar(i, m.end())
+                continue
+            if interpolacion and c == "{":
+                profundidad += 1
+            if interpolacion and c == "}":
+                if profundidad == 0:
+                    return copiar(i, i + 1)
+                profundidad -= 1
+            previo = c
+            i = copiar(i, i + 1)
+        return i
+
+    codigo(0, False)
     return "".join(salida), encontrados
 
 
@@ -381,6 +485,8 @@ def procesar_sin_nulos(texto, extension):
         texto = texto.replace("\r\n", "\n")
     if lenguaje == "python":
         marcado, encontrados = quitar_python(texto)
+    elif lenguaje == "ts":
+        marcado, encontrados = quitar_ts(texto)
     else:
         marcado, encontrados = quitar_familia_c(texto, lenguaje)
     limpio = compactar(marcado) if encontrados else texto

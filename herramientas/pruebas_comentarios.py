@@ -59,6 +59,35 @@ class PruebasComentarios(unittest.TestCase):
         entrada = "const u = `http://x/${a}\n// no`; // c\n"
         self.assertEqual(quitar(entrada, ".ts"), "const u = `http://x/${a}\n// no`;\n")
 
+    def test_bloque_dentro_de_una_interpolacion_typescript(self):
+        entrada = "const a = `x${f() /* oculto */}y`;\n"
+        self.assertEqual(cargar().procesar(entrada, ".ts")[1], [1])
+        self.assertEqual(quitar(entrada, ".ts"), "const a = `x${f() }y`;\n")
+
+    def test_linea_dentro_de_una_interpolacion_typescript(self):
+        entrada = "const a = `${g() // oculto\n}`;\n"
+        self.assertEqual(cargar().procesar(entrada, ".ts")[1], [1])
+
+    def test_plantilla_anidada_typescript(self):
+        entrada = "const a = `a${`b${c}`}d`; // c\n"
+        self.assertEqual(quitar(entrada, ".ts"), "const a = `a${`b${c}`}d`;\n")
+
+    def test_llaves_dentro_de_una_interpolacion_typescript(self):
+        entrada = "const a = `${ {b: 1}.b }`; /* c */\n"
+        self.assertEqual(quitar(entrada, ".ts"), "const a = `${ {b: 1}.b }`;\n")
+
+    def test_regex_con_acento_grave_typescript(self):
+        entrada = "const r = /`/; // c\nconst s = 1; /* d */\n"
+        self.assertEqual(cargar().procesar(entrada, ".ts")[1], [1, 2])
+
+    def test_regex_con_barras_no_es_comentario_typescript(self):
+        for entrada in ["const r = /\\/\\//;\n", "f(/[/*]/, x);\n", "return /a\\/b/.test(c);\n", "x => /'/\n"]:
+            self.assertEqual(quitar(entrada, ".ts"), entrada, entrada)
+
+    def test_division_no_es_regex_typescript(self):
+        entrada = "const x = a / b / c; // c\nconst y = (d) / 2; // e\n"
+        self.assertEqual(quitar(entrada, ".ts"), "const x = a / b / c;\nconst y = (d) / 2;\n")
+
     def test_bloque_anidado_rust(self):
         self.assertEqual(quitar("/* a /* b */ c */ x", ".rs"), "x")
 
