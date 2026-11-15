@@ -18,6 +18,7 @@ LENGUAJES = {
     ".php": "php",
     ".go": "go",
     ".cs": "csharp",
+    ".ts": "ts",
 }
 IDENTIFICADOR = re.compile(r"\w+")
 CRUDA_RUST = re.compile(r'(#*)"')
@@ -237,6 +238,13 @@ def quitar_familia_c(s, lenguaje):
                 fin = fin_de_cadena(s, i, '"', lenguaje in ("rust", "php"))
                 if fin is None:
                     fin = i + 1
+            trozo = s[i:fin]
+            salida.append(trozo)
+            linea += trozo.count("\n")
+            i = fin
+            continue
+        if c == "`" and lenguaje == "ts":
+            fin = fin_de_cadena(s, i, "`", True)
             trozo = s[i:fin]
             salida.append(trozo)
             linea += trozo.count("\n")

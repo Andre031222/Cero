@@ -55,6 +55,10 @@ class PruebasComentarios(unittest.TestCase):
         esperado = "let a = '\"'; let b = '\\''; let c = b'x';\n"
         self.assertEqual(quitar(entrada, ".rs"), esperado)
 
+    def test_plantilla_typescript(self):
+        entrada = "const u = `http://x/${a}\n// no`; // c\n"
+        self.assertEqual(quitar(entrada, ".ts"), "const u = `http://x/${a}\n// no`;\n")
+
     def test_bloque_anidado_rust(self):
         self.assertEqual(quitar("/* a /* b */ c */ x", ".rs"), "x")
 
