@@ -207,6 +207,9 @@ arrancado con plazos cortos.
 | `H2-046` | El tope de flujos concurrentes DEBE contar todo flujo vivo, incluido el que espera respuesta. | 9113 §5.1.2 |
 | `H2-048` | Un error de conexión DEBE poder leerse: el cierre no puede borrar el GOAWAY que lo explica. | 9113 §9.1 |
 | `H2-056` | Tras un `Upgrade: h2c`, el cuerpo de la petición del cambio DEBE llegar entero al flujo 1, y lo que el cliente mande detrás —preámbulo y tramas— DEBE leerse como HTTP/2, aunque llegue en la misma escritura que la petición. | 7540 §3.2 |
+| `H2-057` | Solo una petición HTTP/1.1 DEBE poder cambiar a h2c. Una HTTP/1.0 con `Upgrade: h2c` DEBE atenderse como si no lo llevara. | 9110 §7.8 |
+| `H2-058` | Un `HTTP2-Settings` que no sea base64url válido, o cuya carga no mida un múltiplo de seis octetos, NO DEBE dar paso al cambio: la petición DEBE atenderse por HTTP/1.1. | 7540 §3.2.1 |
+| `H2-059` | Sobre una conexión con TLS, `Upgrade: h2c` DEBE ignorarse y la petición atenderse por HTTP/1.1: ahí h2 se acuerda por ALPN. | 7540 §3.3 |
 
 `H2-040` a `H2-042` son un mismo descuido con tres caras, y salieron al portar el módulo a Rust: hay
 **dos juegos de ajustes por conexión** y es fácil escribir uno. Los nuestros dicen lo que
@@ -240,6 +243,12 @@ esperar al 101. Si HTTP/2 empieza a leer del socket en vez de empezar por lo que
 tiene, ese preámbulo se pierde y la conexión se queda esperando uno que no va a llegar. El cuerpo
 se lee antes del 101: el RFC lo pide entero antes de la primera trama, así que no hay nada que
 esperar al leerlo y nadie más lee del socket mientras tanto.
+
+`H2-057` a `H2-059` dicen cuándo **no** hay cambio, y en los tres la respuesta es la misma: se
+atiende por HTTP/1.1 como si `Upgrade` no estuviera, que es lo que el RFC 9110 §7.8 permite
+siempre. Un base64url inválido es el que tiene caracteres fuera de su alfabeto o un último grupo
+de un solo carácter, que no completa ningún octeto. `H2-059` solo aplica a una implementación que
+termina TLS ella misma; detrás de un proxy, el TLS es del proxy.
 
 ## Lo que no va a estar, y por qué
 
