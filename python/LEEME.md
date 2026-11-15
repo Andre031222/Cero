@@ -6,7 +6,7 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y observabilidad.
-**23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 324 pruebas propias y 122 requisitos
+**23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 327 pruebas propias y 122 requisitos
 citados: todos los del contrato salvo los 55 de HTTP/2 y cinco que se retiran. Medido con
 `./cero verificar --sin-motores` en un Apple M1 Pro con Python 3.14.
 
@@ -18,7 +18,7 @@ citados: todos los del contrato salvo los 55 de HTTP/2 y cinco que se retiran. M
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 83 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
 | 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 3 de 3 ataques de HTTP/1.1 · 10 pruebas |
-| 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 46 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
+| 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
 | — | HTTP/2 | pendiente · `H2-001`–`H2-055` |
 
 ## Empezar en Python
