@@ -337,7 +337,6 @@ bool DesdeSocket::asomar(string_view prefijo) {
 }
 
 optional<string> base64url(string_view texto) {
-    while (texto.ends_with('=')) texto.remove_suffix(1);
     string salida;
     uint32_t acumulado = 0;
     int bits = 0;
@@ -361,7 +360,7 @@ optional<string> base64url(string_view texto) {
 }
 
 bool pide_h2c(const cero::Peticion& p) {
-    if (p.version != "HTTP/1.1") return false;
+    if (p.version != "HTTP/1.1" || p.cuerpo.size() > 65'535) return false;
     const auto ascenso = p.cabecera("upgrade");
     const auto ajustes = p.cabecera("http2-settings");
     const auto conexion = p.cabecera("connection");
