@@ -58,6 +58,6 @@ Lo que sí es sólido y no depende del entorno: **51 ms de arranque y 123 KB de 
 
 ```bash
 cd java && mvn -DskipTests package
-# servidor mínimo contra cero-http/target/cero-http-0.1.0.jar
+# servidor mínimo contra cero-http/target/cero-http-*.jar
 ab -k -n 100000 -c 64 http://127.0.0.1:8099/
 ```

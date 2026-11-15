@@ -1,7 +1,7 @@
 # Arquitectura de Cero
 
 Este documento describe hacia dónde va el código. **Las fases 1 y 2 están cerradas**: siete
-módulos, el sitio de referencia sobre el propio framework y 1 227 pruebas. Lo que sigue es la
+módulos y el sitio de referencia sobre el propio framework. Lo que sigue es la
 fase 3.
 
 ## El hallazgo que define el plan
@@ -47,7 +47,7 @@ benchmarks/               Harness comparativo
 
 ### 1.1 `cero-http` — el servidor · **completo**
 
-HTTP/1.1 con un hilo virtual por conexión (Java 25+). 31 clases, cero dependencias, 144 pruebas.
+HTTP/1.1 con un hilo virtual por conexión (Java 25+) y cero dependencias.
 
 Cubre: parseo de línea de petición y cabeceras, keep-alive con reutilización de conexión,
 `Content-Length` y `Transfer-Encoding: chunked` en ambos sentidos, `Expect: 100-continue`,
@@ -215,12 +215,12 @@ de fuera intentara construir encima y anotara lo que le faltaba. Ver
 cerrada. Un spec escrito antes de tener una implementación completa describe lo que uno imagina,
 no lo que el framework necesita.
 
-`SPEC/cero-kernel.md` define el contrato en lenguaje neutro: modelo de rutas, forma del
+[`spec/`](../spec/) define el contrato en lenguaje neutro: modelo de rutas, forma del
 request/response, ciclo del pipeline, contrato de middleware, inyección de dependencias,
 configuración, formato de errores. Acompañado de un banco de pruebas de conformidad —peticiones
 HTTP y respuestas esperadas— que **cualquier** implementación debe pasar.
 
-Después, `rust/` y luego `c++/`.
+Después, `rust/`, `c++/` y `python/`, en ese orden.
 
 **Rust va primero, y no es arbitrario.** Java resuelve el registro de rutas con reflexión y
 anotaciones en tiempo de ejecución. Ni Rust ni C++ tienen eso. Si el spec se escribe mirando solo
