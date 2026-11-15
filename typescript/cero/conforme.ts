@@ -21,6 +21,9 @@ servidor
   .get("/falla", () => {
     throw new Error("SECRETO-7f3")
   })
+  .get("/suelta", () => {
+    Promise.reject(new Error("suelta"))
+    return "ok"
+  })
 
-await servidor.escuchar(Number(puerto))
-console.error(`cero escucha en 127.0.0.1:${puerto}`)
+console.error(`cero escucha en 127.0.0.1:${await servidor.escuchar(Number(puerto))}`)

@@ -12,6 +12,7 @@ export type Ajustes = {
   plazoCuerpo: number
   inactividad: number
   limiteCuerpo: number
+  plazoAccion: number
 }
 
 const DEFECTO: Ajustes = {
@@ -21,6 +22,7 @@ const DEFECTO: Ajustes = {
   plazoCuerpo: 60_000,
   inactividad: 10_000,
   limiteCuerpo: LIMITE_CUERPO,
+  plazoAccion: 30_000,
 }
 const PORCION = 64 * 1024
 const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
@@ -41,11 +43,37 @@ function drenar(socket: Socket, espera: number): Promise<void> {
   })
 }
 
-async function escribir(socket: Socket, datos: Buffer, espera: number) {
-  for (let i = 0; i < datos.length; i += PORCION) {
-    if (socket.destroyed) throw new Error("la conexión se cerró")
-    if (!socket.write(datos.subarray(i, i + PORCION))) await drenar(socket, espera)
+async function escribir(socket: Socket, partes: Buffer[], espera: number) {
+  for (const datos of partes) {
+    for (let i = 0; i < datos.length; i += PORCION) {
+      if (socket.destroyed) throw new Error("la conexión se cerró")
+      if (!socket.write(datos.subarray(i, i + PORCION))) await drenar(socket, espera)
+    }
   }
+}
+
+function cortar(socket: Socket, respuesta: Respuesta) {
+  for (const parte of serializar(respuesta, false, "close")) socket.write(parte)
+}
+
+const AGOTADA = Symbol("agotada")
+
+function conPlazo<T>(promesa: Promise<T>, plazo: number): Promise<T | typeof AGOTADA> {
+  let reloj: NodeJS.Timeout | undefined
+  const vencida = new Promise<typeof AGOTADA>((listo) => {
+    reloj = setTimeout(() => listo(AGOTADA), plazo)
+  })
+  return Promise.race([promesa, vencida]).finally(() => clearTimeout(reloj))
+}
+
+let vigilado = false
+
+function vigilarPromesasSueltas(avisar: (mensaje: string) => void) {
+  if (vigilado) return
+  vigilado = true
+  process.on("unhandledRejection", (fallo) => {
+    avisar(`cero: una promesa rechazada sin esperar: ${fallo instanceof Error ? fallo.message : String(fallo)}`)
+  })
 }
 
 function despedir(socket: Socket, espera = 1000) {
@@ -60,7 +88,7 @@ export class Servidor {
   anfitrion = "127.0.0.1"
   oyente: Server | undefined
   abiertas = new Set<Socket>()
-  avisar = (mensaje: string, fallo: unknown) => console.error(mensaje, fallo)
+  avisar = (mensaje: string, fallo?: unknown) => console.error(mensaje, ...(fallo === undefined ? [] : [fallo]))
 
   constructor(router = new Router(), ajustes: Partial<Ajustes> = {}) {
     this.router = router
@@ -108,6 +136,7 @@ export class Servidor {
   }
 
   escuchar(puerto: number): Promise<number> {
+    vigilarPromesasSueltas((mensaje) => this.avisar(mensaje))
     const oyente = createServer({ noDelay: true, allowHalfOpen: true },(socket) => this.conectar(socket))
     this.oyente = oyente
     return new Promise((listo, mal) => {
@@ -132,7 +161,7 @@ export class Servidor {
     socket.on("error", () => socket.destroy())
     if (this.abiertas.size >= this.ajustes.maximoConexiones) {
       socket.resume()
-      socket.write(serializar(Respuesta.texto("demasiadas conexiones", 503), false, "close"))
+      cortar(socket, Respuesta.texto("demasiadas conexiones", 503))
       despedir(socket, 50)
       return
     }
@@ -163,24 +192,29 @@ export class Servidor {
       const expect = peticion.cabecera("expect")
       if (expect !== undefined) {
         if (expect.toLowerCase() !== "100-continue") throw new Rechazo(417, "Expect no admitido")
-        if (peticion.version === "HTTP/1.1" && forma !== 0) await escribir(socket, CONTINUAR, espera)
+        if (peticion.version === "HTTP/1.1" && forma !== 0) await escribir(socket, [CONTINUAR], espera)
       }
       peticion.cuerpo = await leerCuerpo(lector, forma, limiteCuerpo)
     } catch (fallo) {
-      if (fallo instanceof Rechazo) socket.write(serializar(Respuesta.texto(fallo.message, fallo.estado), false, "close"))
-      else if (fallo instanceof Agotado) socket.write(serializar(Respuesta.texto("la petición tardó demasiado", 408), false, "close"))
+      if (fallo instanceof Rechazo) cortar(socket, Respuesta.texto(fallo.message, fallo.estado))
+      else if (fallo instanceof Agotado) cortar(socket, Respuesta.texto("la petición tardó demasiado", 408))
       else throw fallo
       return false
     }
     const seguir = peticion.persistente()
     const modo = !seguir ? "close" : peticion.version === "HTTP/1.0" ? "keep-alive" : undefined
-    const respuesta = await this.responder(peticion)
-    let datos: Buffer
+    const respuesta = await conPlazo(this.responder(peticion), this.ajustes.plazoAccion)
+    if (respuesta === AGOTADA) {
+      this.avisar(`cero: ${peticion.verbo} no respondió en ${this.ajustes.plazoAccion} ms`)
+      socket.destroy()
+      return false
+    }
+    let datos: Buffer[]
     try {
       datos = serializar(respuesta, peticion.verbo === "HEAD", modo)
     } catch (fallo) {
       this.avisar(`cero: ${peticion.verbo}: respuesta imposible de enviar`, fallo)
-      socket.write(serializar(Respuesta.texto("error interno", 500), false, "close"))
+      cortar(socket, Respuesta.texto("error interno", 500))
       return false
     }
     await escribir(socket, datos, espera)

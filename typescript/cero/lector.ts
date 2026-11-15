@@ -12,6 +12,7 @@ export class Lector {
   tirar = false
   limite = 0
   espera = 0
+  restante = Number.POSITIVE_INFINITY
   avisar: (() => void) | undefined
 
   constructor(socket: Socket) {
@@ -63,7 +64,17 @@ export class Lector {
     })
   }
 
+  contar(maximo: number) {
+    this.restante = maximo
+  }
+
+  soltar() {
+    this.restante = Number.POSITIVE_INFINITY
+  }
+
   consumir(n: number) {
+    this.restante -= n
+    if (this.restante < 0) throw new Rechazo(413, "el cuerpo por trozos ocupa demasiado en el cable")
     this.pendiente = this.pendiente.subarray(n)
     if (this.pendiente.length < TOPE) this.socket.resume()
   }
@@ -89,6 +100,11 @@ export class Lector {
 
   async leer(n: number): Promise<Buffer> {
     const destino = Buffer.allocUnsafe(n)
+    await this.leerEn(destino, 0, n)
+    return destino
+  }
+
+  async leerEn(destino: Buffer, desde: number, n: number) {
     let hecho = 0
     while (hecho < n) {
       if (!this.pendiente.length) {
@@ -97,11 +113,10 @@ export class Lector {
         continue
       }
       const k = Math.min(n - hecho, this.pendiente.length)
-      this.pendiente.copy(destino, hecho, 0, k)
+      this.pendiente.copy(destino, desde + hecho, 0, k)
       hecho += k
       this.consumir(k)
     }
-    return destino
   }
 
   async hayMas(inactividad: number): Promise<boolean> {

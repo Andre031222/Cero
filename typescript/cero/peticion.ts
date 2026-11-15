@@ -8,8 +8,8 @@ export const LIMITE_CUERPO = 10 * 1024 * 1024
 
 const TOKEN = new Set("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 const VERSION = /^HTTP\/[0-9]\.[0-9]$/
-const DIGITOS = /^[0-9]{1,15}$/
-const HEXADECIMAL = /^[0-9A-Fa-f]{1,8}$/
+const DIGITOS = /^[0-9]+$/
+const HEXADECIMAL = /^[0-9A-Fa-f]+$/
 const DESTINO = /^[\x21-\x7e]+$/
 const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
 const BLANCOS = /^[ \t]+|[ \t]+$/g
@@ -17,7 +17,7 @@ const VACIO = Buffer.alloc(0)
 
 export type Cabeceras = [string, string][]
 
-const esToken = (texto: string) => texto.length > 0 && [...texto].every((c) => TOKEN.has(c))
+export const esToken = (texto: string) => texto.length > 0 && [...texto].every((c) => TOKEN.has(c))
 
 function partir(verbo: string, destino: string): [string, string] {
   if (destino === "*") {
@@ -130,8 +130,11 @@ function longitud(peticion: Peticion, limite: number): number {
   const elementos = new Set(valores.join(",").split(",").map((v) => v.replace(BLANCOS, "")))
   const [unico] = elementos
   if (elementos.size !== 1 || !DIGITOS.test(unico)) throw new Rechazo(400, "Content-Length inválido")
-  const n = Number(unico)
-  if (n > limite) throw new Rechazo(413, "cuerpo demasiado grande")
+  return dentroDelTope(Number(unico), limite)
+}
+
+function dentroDelTope(n: number, limite: number): number {
+  if (!(n <= limite)) throw new Rechazo(413, "cuerpo demasiado grande")
   return n
 }
 
@@ -139,7 +142,7 @@ export function encuadre(peticion: Peticion, limite = LIMITE_CUERPO): Forma {
   const codificaciones = peticion.cabecera("transfer-encoding")
   if (codificaciones === undefined) return longitud(peticion, limite)
   if (peticion.todas("content-length").length) throw new Rechazo(400, "Content-Length y Transfer-Encoding juntos")
-  const lista = codificaciones.split(",").map((c) => c.trim().toLowerCase())
+  const lista = codificaciones.split(",").map((c) => c.trim().toLowerCase()).filter((c) => c)
   if (lista.at(-1) !== "chunked" || lista.filter((c) => c === "chunked").length !== 1) {
     throw new Rechazo(400, "chunked debe ser la última codificación")
   }
@@ -149,7 +152,8 @@ export function encuadre(peticion: Peticion, limite = LIMITE_CUERPO): Forma {
 
 export async function leerCuerpo(lector: Lector, forma: Forma, limite = LIMITE_CUERPO): Promise<Buffer> {
   if (forma !== "chunked") return lector.leer(forma)
-  const trozos: Buffer[] = []
+  lector.contar(2 * limite)
+  let cuerpo = Buffer.allocUnsafe(Math.min(limite, 16 * 1024))
   let total = 0
   for (;;) {
     const linea = await lector.linea(LIMITE_LINEA, 400)
@@ -158,10 +162,14 @@ export async function leerCuerpo(lector: Lector, forma: Forma, limite = LIMITE_C
     const tamano = (puntoYComa < 0 ? linea : linea.slice(0, puntoYComa)).replace(/[ \t]+$/, "")
     const extension = puntoYComa < 0 ? "" : linea.slice(puntoYComa)
     if (!HEXADECIMAL.test(tamano) || CONTROL.test(extension)) throw new Rechazo(400, "línea de trozo mal formada")
-    const n = parseInt(tamano, 16)
-    if (total + n > limite) throw new Rechazo(413, "cuerpo demasiado grande")
+    const n = dentroDelTope(parseInt(tamano, 16), limite - total)
     if (n === 0) break
-    trozos.push(await lector.leer(n))
+    if (total + n > cuerpo.length) {
+      const mayor = Buffer.allocUnsafe(Math.min(limite, Math.max(2 * cuerpo.length, total + n)))
+      cuerpo.copy(mayor, 0, 0, total)
+      cuerpo = mayor
+    }
+    await lector.leerEn(cuerpo, total, n)
     total += n
     const fin = await lector.leer(2)
     if (fin[0] !== 13 || fin[1] !== 10) throw new Rechazo(400, "trozo sin CRLF al final")
@@ -169,7 +177,10 @@ export async function leerCuerpo(lector: Lector, forma: Forma, limite = LIMITE_C
   for (let i = 0; i <= LIMITE_CABECERAS; i++) {
     const linea = await lector.linea(LIMITE_LINEA, 400)
     if (linea === null) throw new Rechazo(400, "la conexión se cerró en los trailers")
-    if (linea === "") return Buffer.concat(trozos, total)
+    if (linea === "") {
+      lector.soltar()
+      return cuerpo.subarray(0, total)
+    }
   }
   throw new Rechazo(431, "demasiados trailers")
 }

@@ -1,4 +1,4 @@
-import type { Cabeceras } from "./peticion.ts"
+import { esToken, type Cabeceras } from "./peticion.ts"
 
 const FRASES: Record<number, string> = {
   200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 301: "Moved Permanently", 302: "Found",
@@ -10,7 +10,8 @@ const FRASES: Record<number, string> = {
   503: "Service Unavailable", 505: "HTTP Version Not Supported",
 }
 const ENCUADRE = new Set(["content-length", "transfer-encoding", "connection"])
-const PROHIBIDOS = /[\r\n\0]/
+const PROHIBIDOS = /[^\t\x20-\x7e\x80-\xff]/
+const NO_VISIBLE = /[^\x21-\x7e]/gu
 
 export class Respuesta {
   estado: number
@@ -34,7 +35,7 @@ export class Respuesta {
   }
 
   static redirigir(destino: string, estado = 302): Respuesta {
-    return new Respuesta(estado, [["Location", destino]])
+    return new Respuesta(estado, [["Location", destino.replace(NO_VISIBLE, encodeURIComponent)]])
   }
 
   con(nombre: string, valor: string): this {
@@ -54,15 +55,17 @@ export function comoRespuesta(valor: unknown): Respuesta {
   return Respuesta.json(valor)
 }
 
-export function serializar(respuesta: Respuesta, sinCuerpo = false, conexion?: string): Buffer {
-  const lineas = [`HTTP/1.1 ${respuesta.estado} ${FRASES[respuesta.estado] ?? ""}`, `Date: ${new Date().toUTCString()}`]
+export function serializar(respuesta: Respuesta, sinCuerpo = false, conexion?: string): Buffer[] {
+  const { estado, cuerpo } = respuesta
+  if (!Number.isInteger(estado) || estado < 100 || estado > 599) throw new Error(`estado imposible: ${estado}`)
+  const lineas = [`HTTP/1.1 ${estado} ${FRASES[estado] ?? ""}`, `Date: ${new Date().toUTCString()}`]
   for (const [nombre, valor] of respuesta.cabeceras) {
-    if (PROHIBIDOS.test(nombre + valor)) throw new Error(`cabecera de respuesta con un salto de línea: ${nombre}`)
+    if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Error(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)
     if (!ENCUADRE.has(nombre.toLowerCase())) lineas.push(`${nombre}: ${valor}`)
   }
-  const llevaCuerpo = respuesta.estado !== 204 && respuesta.estado !== 304
-  if (llevaCuerpo) lineas.push(`Content-Length: ${respuesta.cuerpo.length}`)
+  const llevaCuerpo = estado !== 204 && estado !== 304
+  if (llevaCuerpo) lineas.push(`Content-Length: ${cuerpo.length}`)
   if (conexion) lineas.push(`Connection: ${conexion}`)
   const cabeza = Buffer.from(lineas.join("\r\n") + "\r\n\r\n", "latin1")
-  return llevaCuerpo && !sinCuerpo ? Buffer.concat([cabeza, respuesta.cuerpo]) : cabeza
+  return llevaCuerpo && !sinCuerpo && cuerpo.length ? [cabeza, cuerpo] : [cabeza]
 }
