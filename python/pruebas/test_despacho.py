@@ -215,6 +215,19 @@ class Vinculo(unittest.TestCase):
         self.assertEqual(nodo.hijos[0].n, 2)
         self.rechaza(accion, b'{"n":1,"hijos":[{"n":2,"hijos":[{"n":"x","hijos":[]}]}]}')
 
+    def test_rut_017_un_anidamiento_hondo_es_400(self):
+        hondo = b'{"n":1,"hijos":[' * 3000 + b'{"n":1,"hijos":[]}' + b"]}" * 3000
+        self.assertEqual(self.rechaza(vincular(campos_de(Nodo)), hondo), "el cuerpo anida demasiado")
+
+    def test_rut_017_un_entero_en_un_campo_decimal_llega_como_decimal(self):
+        @dataclass
+        class Medida:
+            x: float
+            xs: list[float]
+        medida = vincular(campos_de(Medida))(peticion("POST", "/", b'{"x":2,"xs":[1,2.5]}'))
+        self.assertIs(type(medida.x), float)
+        self.assertEqual([type(v) for v in medida.xs], [float, float])
+
     def test_rut_018_una_cabecera_ausente_queda_sin_valor(self):
         self.assertEqual(json_de(self.pedir("GET", "/quien")), {"token": None, "limite": None})
         con = self.pedir("GET", "/quien", cabeceras=[("x-token", "abc"), ("x-limite", "5")])
@@ -397,6 +410,26 @@ class Errores(unittest.TestCase):
         self.assertEqual(respuesta.estado, 500)
         self.assertNotIn(b"SECRETO", respuesta.cuerpo)
         self.assertIn("ZeroDivisionError", registro)
+
+    def test_rut_027_cada_manejador_corre_una_vez(self):
+        llamadas = []
+
+        def relanza(p, fallo):
+            llamadas.append(type(fallo).__name__)
+            raise RuntimeError("otra vez")
+        self.servidor.manejar(RuntimeError, relanza)
+        self.servidor.usar(lambda p, siguiente: siguiente(p))
+        self.servidor.usar(lambda p, siguiente: siguiente(p))
+        respuesta, registro = self.pedir("/secreto")
+        self.assertEqual((respuesta.estado, llamadas), (500, ["RuntimeError"]))
+        self.assertIn("otra vez", registro)
+
+        def portero(p, siguiente):
+            raise RuntimeError("capa")
+        llamadas.clear()
+        self.servidor.usar(portero)
+        respuesta, _ = self.pedir("/no-existe")
+        self.assertEqual((respuesta.estado, llamadas), (500, ["RuntimeError"]))
 
 
 def capa(nombre, orden):

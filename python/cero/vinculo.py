@@ -76,8 +76,18 @@ def _de_tipo(tipo):
     def comprobar(valor, ruta):
         if not _es(valor, tipo):
             raise Rechazo(400, f"{ruta} debe ser {NOMBRES[tipo]}")
-        return valor
+        return float(valor) if tipo is float else valor
     return comprobar
+
+
+def _cuerpo(comprobar):
+    def leer(peticion, consulta):
+        datos = peticion.json()
+        try:
+            return comprobar(datos, "el cuerpo")
+        except RecursionError as fallo:
+            raise Rechazo(400, "el cuerpo anida demasiado") from fallo
+    return leer
 
 
 def _base(tipo, vistos):
@@ -144,8 +154,7 @@ def _paso(parametro):
             return None if valor is None else _convertir(nombre, tipo, valor)
         return cabecera
     if dataclasses.is_dataclass(tipo):
-        cuerpo = _comprobador(parametro.annotation, {})
-        return lambda peticion, consulta: cuerpo(peticion.json(), "el cuerpo")
+        return _cuerpo(_comprobador(parametro.annotation, {}))
     if tipo not in CONVERSORES:
         raise TypeError(f"no se puede vincular {nombre}: {tipo!r}")
     ausente = None if defecto is inspect.Parameter.empty else defecto

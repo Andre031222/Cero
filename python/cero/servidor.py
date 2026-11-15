@@ -115,6 +115,8 @@ class Servidor:
             except Exception as fallo:
                 respuesta = self._recuperar(peticion, fallo)
         except Exception as fallo:
+            if isinstance(fallo, _Agotado):
+                fallo = fallo.__cause__
             self.registro.escribir("ERROR", "cero", "{} {} falló", peticion.verbo, peticion.camino,
                                    excepcion=fallo)
             return texto(500, f"error interno en {peticion.verbo} {peticion.camino}")
@@ -156,8 +158,13 @@ class Servidor:
     def _recuperar(self, peticion, fallo):
         manejador = next((self.manejadores[t] for t in type(fallo).__mro__
                           if t in self.manejadores), None)
+        if isinstance(fallo, _Agotado):
+            raise fallo
         if manejador is not None:
-            return como_respuesta(manejador(peticion, fallo))
+            try:
+                return como_respuesta(manejador(peticion, fallo))
+            except Exception as otro:
+                raise _Agotado() from otro
         if isinstance(fallo, Rechazo):
             return texto(fallo.estado, fallo.motivo)
         raise fallo
@@ -279,6 +286,10 @@ class Servidor:
             self.metricas.anotar(peticion.patron, peticion.camino, respuesta.estado, milisegundos)
         if self.acceso is not None:
             self.acceso.anotar(peticion, respuesta.estado, enviados)
+
+
+class _Agotado(Exception):
+    pass
 
 
 def _envolver(capa, siguiente):
