@@ -1,7 +1,7 @@
 # Cero
 
 **Un framework de backend escrito como contrato: el mismo comportamiento en Java, Rust, C++,
-Python y PHP, juzgado por un banco de pruebas que no sabe en qué lenguaje está escrito quien responde.**
+Python, PHP y Go, juzgado por un banco de pruebas que no sabe en qué lenguaje está escrito quien responde.**
 
 Cero dependencias en ejecución, en ninguna implementación. Tú eliges el lenguaje; el contrato
 garantiza que todos se portan igual.
@@ -13,7 +13,7 @@ garantiza que todos se portan igual.
 
 > [!NOTE]
 > **English** — Cero is a backend framework defined as a language-neutral contract: 182 numbered
-> requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python and PHP, and checked by a
+> requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python, PHP and Go, and checked by a
 > black-box test bench that only sees bytes on a socket. Zero runtime dependencies everywhere.
 > One install line per language is in the table below. Documentation in English lives at
 > **[cero.ginit.dev/en](https://cero.ginit.dev/en)**; this repository is written in Spanish on
@@ -30,11 +30,12 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 |---|---|---|---|
 | [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 1,7 MiB |
 | [C++](ejemplos/c++/) | `FetchContent_Declare(cero GIT_REPOSITORY https://github.com/Andre031222/Cero GIT_TAG main SOURCE_SUBDIR c++)` | `cmake -S . -B build && cmake --build build && ./build/hola` | 1,6 MiB |
+| [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 4,6 MiB |
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [Java](ejemplos/java/) | `dev.ginit.cero:cero-core:0.8.0` desde Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
 
-Las tres rutas son las mismas en los cinco:
+Las tres rutas son las mismas en los seis:
 
 ```text
 GET  /                 → {"hola":"mundo"}
@@ -62,7 +63,7 @@ fn main() -> io::Result<()> {
 }
 ```
 
-Es [`ejemplos/rust/src/main.rs`](ejemplos/rust/src/main.rs) completo. Los otros cuatro lenguajes
+Es [`ejemplos/rust/src/main.rs`](ejemplos/rust/src/main.rs) completo. Los otros cinco lenguajes
 están en sus carpetas de `ejemplos/`.
 
 O, con la orden `cero`, un proyecto nuevo ya montado:
@@ -117,6 +118,7 @@ Tres principios:
 | [C++](c++/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 175 de 175 aplicables |
 | [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
 | [PHP](php/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 177 de 177 aplicables |
+| [Go](go/) | en marcha, hito 1 | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 42 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 11 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -131,6 +133,8 @@ Tres principios:
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
   `RUT-037`); de ahí 177 y no 182. Lo cubren 455 pruebas propias, y se distribuye como la carpeta
   `php/` o como un solo `cero.phar` (`php -d phar.readonly=0 php/empaquetar.php`).
+- **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
+  `HTTP-001` a `HTTP-026`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es
@@ -151,7 +155,7 @@ una transcripción de Java.
 Corre lo esencial de la integración continua sin parar en el primer fallo:
 
 - el orden del repositorio y la ausencia de comentarios en el código;
-- las pruebas de los cinco lenguajes;
+- las pruebas de los seis lenguajes;
 - el banco y los ataques contra cada uno;
 - h2spec contra los cuatro que hablan HTTP/2;
 - la cuenta de requisitos;
@@ -250,6 +254,7 @@ rust/         Implementación en Rust
 c++/          Implementación en C++
 python/       Implementación en Python, en marcha
 php/          Implementación en PHP
+go/           Implementación en Go, en marcha
 ejemplos/     La misma API de tres rutas en cada lenguaje
 herramientas/ Comprobaciones del repositorio
 benchmarks/   Comparativa entre frameworks y prueba de carga sostenida

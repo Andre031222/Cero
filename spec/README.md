@@ -77,6 +77,7 @@ rust/                 segunda implementación · 183 de 183
 c++/                  tercera implementación · 176 de 176 aplicables
 python/               cuarta implementación · en marcha, sin HTTP/2
 php/                  quinta implementación · 177 de 178 aplicables, falta citar HTTP-027
+go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 benchmarks/           mide, no especifica
 ```
 
@@ -94,6 +95,7 @@ igual de ciego.
 | `c++/` | 23 de 23 | 15 de 15 | 145 de 146 | los 176 aplicables |
 | `python/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
 | `php/` | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
+| `go/` | 23 de 23 | 3 de 3, los de HTTP/1.1 | no aplica: sin HTTP/2 | 42 citados en pruebas |
 
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.

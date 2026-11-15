@@ -104,6 +104,7 @@ $Implementaciones = @(
     'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|175|h2'
     'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|122|'
     'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|177|h2'
+    'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|42|'
 )
 
 $Ejemplos = @(
@@ -112,6 +113,7 @@ $Ejemplos = @(
     'c++|cmake|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_CERO=%CERO_RAIZ% ;; cmake --build %OBJ% --config Release -j|%OBJ%\hola.exe::'
     'python|python3||%CERO_PY%::-B app.py'
     'php|php||php::app.php'
+    'go|go|go build -o %OBJ%\hola.exe .|%OBJ%\hola.exe::'
 )
 
 $Codigo = if ($env:CERO_LANG) { $env:CERO_LANG } elseif ($env:LC_ALL) { $env:LC_ALL } elseif ($env:LANG) { $env:LANG } else { (Get-Culture).Name }
@@ -332,6 +334,7 @@ function ContarPruebas([string] $registro) {
     $n = 0
     foreach ($l in Get-Content $registro -ErrorAction SilentlyContinue) {
         if ($l -match '^  OK ') { $n++ }
+        elseif ($l -match '^--- PASS: ') { $n++ }
         elseif ($l -match '^test result: .* (\d+) passed;') { $n += [int]$Matches[1] }
         elseif ($l -match 'tests passed.* out of (\d+)$') { $n += [int]$Matches[1] }
         elseif ($l -match '^Ran (\d+) tests? in ') { $n += [int]$Matches[1] }
