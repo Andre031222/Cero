@@ -1,7 +1,8 @@
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from email.utils import formatdate
 from http import HTTPStatus
+from urllib.parse import quote
 
 
 @dataclass
@@ -21,6 +22,24 @@ def en_json(valor, estado=200):
     return Respuesta(estado, [("Content-Type", "application/json")], cuerpo)
 
 
+def redirigir(destino, estado=302):
+    return Respuesta(estado, [("Location", destino)])
+
+
+def _nombres(nombre):
+    base = nombre.replace("\\", "/").rsplit("/", 1)[-1]
+    limpio = "".join(c if c.isascii() and (c.isalnum() or c in "._- ") else "_" for c in base)
+    return limpio.strip(" ._") or "descarga", "".join(c for c in base if c.isprintable())
+
+
+def descarga(datos, nombre, tipo="application/octet-stream"):
+    seguro, base = _nombres(nombre)
+    disposicion = f'attachment; filename="{seguro}"'
+    if not base.isascii():
+        disposicion += f"; filename*=UTF-8''{quote(base, safe='')}"
+    return Respuesta(200, [("Content-Type", tipo), ("Content-Disposition", disposicion)], bytes(datos))
+
+
 def como_respuesta(valor):
     if isinstance(valor, Respuesta):
         return valor
@@ -32,6 +51,8 @@ def como_respuesta(valor):
         return Respuesta(200, [("Content-Type", "application/octet-stream")], bytes(valor))
     if isinstance(valor, (dict, list)):
         return en_json(valor)
+    if is_dataclass(valor) and not isinstance(valor, type):
+        return en_json(asdict(valor))
     raise TypeError(f"una acción no puede devolver {type(valor).__name__}")
 
 

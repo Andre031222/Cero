@@ -60,6 +60,21 @@ class Servidor:
         self.parado = threading.Event()
         self.puerto = None
         self.cupo = threading.BoundedSemaphore(maximo_conexiones)
+        self.capas = []
+        self.manejadores = {}
+        self.defecto = None
+
+    def usar(self, capa):
+        self.capas.append(capa)
+        return capa
+
+    def manejar(self, tipo, manejador):
+        self.manejadores[tipo] = manejador
+        return manejador
+
+    def por_defecto(self, accion):
+        self.defecto = accion
+        return accion
 
     def responder(self, peticion):
         corte, extra = self._antes(peticion)
@@ -90,8 +105,11 @@ class Servidor:
 
     def _con_sesion(self, peticion):
         peticion.almacen = self.sesiones
+        siguiente = self._despachar
+        for capa in reversed(self.capas):
+            siguiente = _envolver(capa, siguiente)
         try:
-            respuesta = self._despachar(peticion)
+            respuesta = siguiente(peticion)
         except Exception as fallo:
             self.registro.escribir("ERROR", "cero", "{} {} falló", peticion.verbo, peticion.camino,
                                    excepcion=fallo)
@@ -115,18 +133,27 @@ class Servidor:
         if peticion.destino == "*":
             return Respuesta(200, [("Allow", ", ".join(sorted(METODOS)))])
         resultado = self.router.resolver(peticion.verbo, peticion.camino)
-        if isinstance(resultado, NoEncontrado):
-            return texto(404, "no encontrado")
         if isinstance(resultado, NoPermitido):
             return texto(405, "método no permitido", [("Allow", ", ".join(resultado.verbos))])
-        peticion.patron = resultado.patron
+        if isinstance(resultado, NoEncontrado):
+            if self.defecto is None:
+                return texto(404, "no encontrado")
+            accion = self.defecto
+        else:
+            peticion.patron, peticion.variables = resultado.patron, resultado.variables
+            accion = resultado.accion
         if self.csrf is not None and not self.csrf.admite(peticion):
             return texto(403, "token CSRF ausente o inválido")
-        peticion.variables = resultado.variables
         try:
-            return como_respuesta(resultado.accion(peticion))
-        except Rechazo as rechazo:
-            return texto(rechazo.estado, rechazo.motivo)
+            return como_respuesta(accion(peticion))
+        except Exception as fallo:
+            manejador = next((self.manejadores[t] for t in type(fallo).__mro__
+                              if t in self.manejadores), None)
+            if manejador is not None:
+                return como_respuesta(manejador(peticion, fallo))
+            if isinstance(fallo, Rechazo):
+                return texto(fallo.estado, fallo.motivo)
+            raise
 
     def escuchar(self, puerto, anfitrion="127.0.0.1"):
         try:
@@ -245,6 +272,10 @@ class Servidor:
             self.metricas.anotar(peticion.patron, peticion.camino, respuesta.estado, milisegundos)
         if self.acceso is not None:
             self.acceso.anotar(peticion, respuesta.estado, enviados)
+
+
+def _envolver(capa, siguiente):
+    return lambda peticion: como_respuesta(capa(peticion, siguiente))
 
 
 def _positivos(**ajustes):
