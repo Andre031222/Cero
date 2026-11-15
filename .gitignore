@@ -31,6 +31,10 @@ csharp/**/obj/
 ejemplos/csharp/bin/
 ejemplos/csharp/obj/
 
+node_modules/
+typescript/dist/
+*.tgz
+
 benchmarks/docker/apps/*/lib/
 
 papers/**/*.aux

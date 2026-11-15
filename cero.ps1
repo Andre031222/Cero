@@ -117,7 +117,7 @@ $Ejemplos = @(
     'php|php||php::app.php'
     'go|go|go build -o %OBJ%\hola.exe .|%OBJ%\hola.exe::'
     'csharp|dotnet|dotnet build -c Release -nologo -v q|dotnet::bin/Release/net10.0/Ejemplo.dll'
-    'typescript|node npm|npm install --no-package-lock --no-audit --no-fund -s|node::app.ts'
+    'typescript|node npm|node ../../typescript/empaquetar.ts ;; npm install --no-package-lock --no-audit --no-fund -s|node::app.ts'
 )
 
 $Codigo = if ($env:CERO_LANG) { $env:CERO_LANG } elseif ($env:LC_ALL) { $env:LC_ALL } elseif ($env:LANG) { $env:LANG } else { (Get-Culture).Name }

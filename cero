@@ -259,7 +259,7 @@ python|python3||env PYTHONPATH="$AQUI/python" python3 -B app.py
 php|php||php app.php
 go|go|go build -o "$OBJ/hola" .|"$OBJ/hola"
 csharp|dotnet|dotnet build -c Release -nologo -v q|dotnet bin/Release/net10.0/Ejemplo.dll
-typescript|node npm|npm install --no-package-lock --no-audit --no-fund -s|node app.ts
+typescript|node npm|node ../../typescript/empaquetar.ts && npm install --no-package-lock --no-audit --no-fund -s|node app.ts
 '
 
 V_PUERTO="${CERO_PUERTO:-8777}"
