@@ -1,0 +1,333 @@
+package cero
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	maxLinea     = 8 << 10
+	maxCabeceras = 100
+)
+
+var metodos = []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE"}
+
+type Peticion struct {
+	Metodo    string
+	Destino   string
+	Version   string
+	Cabeceras map[string]string
+	Cuerpo    []byte
+	Variables map[string]string
+	Cliente   string
+}
+
+func (p *Peticion) Cabecera(nombre string) string {
+	return p.Cabeceras[strings.ToLower(nombre)]
+}
+
+func (p *Peticion) Variable(nombre string) string {
+	return p.Variables[nombre]
+}
+
+func (p *Peticion) Camino() string {
+	camino, _, _ := strings.Cut(p.Destino, "?")
+	for _, esquema := range []string{"http://", "https://"} {
+		if resto, ok := strings.CutPrefix(camino, esquema); ok {
+			if i := strings.IndexByte(resto, '/'); i >= 0 {
+				return resto[i:]
+			}
+			return "/"
+		}
+	}
+	return camino
+}
+
+func (p *Peticion) Consulta(nombre string) string {
+	_, consulta, _ := strings.Cut(p.Destino, "?")
+	valores, _ := url.ParseQuery(consulta)
+	return valores.Get(nombre)
+}
+
+func (p *Peticion) LeerJSON(destino any) error {
+	d := json.NewDecoder(bytes.NewReader(p.Cuerpo))
+	d.UseNumber()
+	if d.Decode(destino) != nil || d.Decode(new(any)) != io.EOF {
+		return Falla(400, "el cuerpo no es JSON válido")
+	}
+	return nil
+}
+
+func (p *Peticion) JSON() (any, error) {
+	var v any
+	err := p.LeerJSON(&v)
+	return v, err
+}
+
+type rechazo struct {
+	estado int
+	motivo string
+}
+
+func (r *rechazo) Error() string {
+	return r.motivo
+}
+
+func mal(motivo string) error {
+	return &rechazo{400, motivo}
+}
+
+type lectura struct {
+	r         *bufio.Reader
+	maxCuerpo int
+	antes     func(*Peticion) error
+}
+
+func (l *lectura) peticion() (*Peticion, error) {
+	inicial, err := l.linea()
+	if err != nil {
+		return nil, err
+	}
+	p, err := partirInicial(inicial)
+	if err != nil {
+		return nil, err
+	}
+	if p.Cabeceras, err = l.cabeceras(); err != nil {
+		return nil, err
+	}
+	if _, hay := p.Cabeceras["host"]; !hay && p.Version == "HTTP/1.1" {
+		return nil, mal("HTTP/1.1 sin Host")
+	}
+	if p.Cuerpo, err = l.cuerpo(p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (l *lectura) linea() (string, error) {
+	crudo, err := l.r.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) || len(crudo) > maxLinea+2 {
+		return "", &rechazo{431, "línea demasiado larga"}
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(crudo) < 2 || crudo[len(crudo)-2] != '\r' {
+		return "", mal("la línea no termina en CRLF")
+	}
+	linea := crudo[:len(crudo)-2]
+	if bytes.IndexByte(linea, '\r') >= 0 {
+		return "", mal("CR suelto dentro de la línea")
+	}
+	return string(linea), nil
+}
+
+func partirInicial(linea string) (*Peticion, error) {
+	partes := strings.Split(linea, " ")
+	if len(partes) != 3 || partes[0] == "" || partes[1] == "" || partes[2] == "" {
+		return nil, mal("la línea inicial no tiene tres partes")
+	}
+	metodo, destino, version := partes[0], partes[1], partes[2]
+	if !esToken(metodo) {
+		return nil, mal("el método no es un token")
+	}
+	if !slices.Contains(metodos, metodo) {
+		return nil, &rechazo{501, "método no implementado"}
+	}
+	switch {
+	case version == "HTTP/1.1" || version == "HTTP/1.0":
+	case len(version) == 8 && strings.HasPrefix(version, "HTTP/") && esDigito(version[5]) && version[6] == '.' && esDigito(version[7]):
+		return nil, &rechazo{505, "versión no soportada"}
+	default:
+		return nil, mal("la versión no tiene la forma HTTP/x.y")
+	}
+	for i := range len(destino) {
+		if destino[i] <= ' ' || destino[i] == 0x7f {
+			return nil, mal("destino con bytes de control")
+		}
+	}
+	absoluto := strings.HasPrefix(destino, "http://") || strings.HasPrefix(destino, "https://")
+	if !strings.HasPrefix(destino, "/") && !absoluto && !(destino == "*" && metodo == "OPTIONS") {
+		return nil, mal("destino que no es origin-form, absolute-form ni asterisk-form")
+	}
+	return &Peticion{Metodo: metodo, Destino: destino, Version: version}, nil
+}
+
+func (l *lectura) cabeceras() (map[string]string, error) {
+	cabeceras := map[string]string{}
+	for vistas := 0; ; vistas++ {
+		linea, err := l.linea()
+		if err != nil {
+			return nil, err
+		}
+		if linea == "" {
+			return cabeceras, nil
+		}
+		if vistas >= maxCabeceras {
+			return nil, &rechazo{431, "demasiadas cabeceras"}
+		}
+		if linea[0] == ' ' || linea[0] == '\t' {
+			return nil, mal("cabecera plegada")
+		}
+		nombre, valor, ok := strings.Cut(linea, ":")
+		if !ok || !esToken(nombre) {
+			return nil, mal("nombre de cabecera fuera del token")
+		}
+		for i := range len(valor) {
+			if c := valor[i]; c < ' ' && c != '\t' || c == 0x7f {
+				return nil, mal("byte de control en el valor")
+			}
+		}
+		clave := strings.ToLower(nombre)
+		valor = strings.Trim(valor, " \t")
+		previo, repetida := cabeceras[clave]
+		switch {
+		case !repetida:
+			cabeceras[clave] = valor
+		case clave == "host":
+			return nil, mal("Host repetido")
+		case clave == "content-length":
+			if previo != valor {
+				return nil, mal("Content-Length repetido con otro valor")
+			}
+		default:
+			cabeceras[clave] = previo + ", " + valor
+		}
+	}
+}
+
+func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
+	te, conTE := p.Cabeceras["transfer-encoding"]
+	cl, conCL := p.Cabeceras["content-length"]
+	if conTE && conCL {
+		return nil, mal("Content-Length y Transfer-Encoding juntos")
+	}
+	if conTE {
+		codificaciones := strings.Split(strings.ToLower(te), ",")
+		for i := range codificaciones {
+			codificaciones[i] = strings.Trim(codificaciones[i], " \t")
+		}
+		if codificaciones[len(codificaciones)-1] != "chunked" || slices.Index(codificaciones, "chunked") != len(codificaciones)-1 {
+			return nil, mal("chunked tiene que ser la última codificación, y una sola vez")
+		}
+		if len(codificaciones) > 1 {
+			return nil, &rechazo{501, "codificación de transferencia no implementada"}
+		}
+		if err := l.seguir(p); err != nil {
+			return nil, err
+		}
+		return l.porTrozos()
+	}
+	if !conCL {
+		return nil, nil
+	}
+	largo, err := decimal(cl)
+	if err != nil {
+		return nil, err
+	}
+	if largo > uint64(l.maxCuerpo) {
+		return nil, &rechazo{413, "el cuerpo pasa del tope"}
+	}
+	if largo == 0 {
+		return nil, nil
+	}
+	if err := l.seguir(p); err != nil {
+		return nil, err
+	}
+	cuerpo := make([]byte, largo)
+	if _, err := io.ReadFull(l.r, cuerpo); err != nil {
+		return nil, err
+	}
+	return cuerpo, nil
+}
+
+func (l *lectura) seguir(p *Peticion) error {
+	if l.antes == nil {
+		return nil
+	}
+	return l.antes(p)
+}
+
+func (l *lectura) porTrozos() ([]byte, error) {
+	var cuerpo []byte
+	for {
+		linea, err := l.linea()
+		if err != nil {
+			return nil, err
+		}
+		tamano, _, _ := strings.Cut(linea, ";")
+		tamano = strings.TrimRight(tamano, " \t")
+		if tamano == "" || len(tamano) > 16 {
+			return nil, mal("tamaño de trozo inválido")
+		}
+		n, err := strconv.ParseUint(tamano, 16, 64)
+		if err != nil {
+			return nil, mal("tamaño de trozo no hexadecimal")
+		}
+		if n > uint64(l.maxCuerpo-len(cuerpo)) {
+			return nil, &rechazo{413, "el cuerpo pasa del tope"}
+		}
+		if n == 0 {
+			return cuerpo, l.remolques()
+		}
+		inicio := len(cuerpo)
+		cuerpo = append(cuerpo, make([]byte, n)...)
+		if _, err := io.ReadFull(l.r, cuerpo[inicio:]); err != nil {
+			return nil, err
+		}
+		if fin, err := l.linea(); err != nil || fin != "" {
+			return nil, mal("falta el CRLF tras el trozo")
+		}
+	}
+}
+
+func (l *lectura) remolques() error {
+	for vistos := 0; ; vistos++ {
+		linea, err := l.linea()
+		if err != nil {
+			return err
+		}
+		if linea == "" {
+			return nil
+		}
+		if vistos >= maxCabeceras {
+			return &rechazo{431, "demasiados remolques"}
+		}
+	}
+}
+
+func decimal(texto string) (uint64, error) {
+	if texto == "" || len(texto) > 19 {
+		return 0, mal("Content-Length inválido")
+	}
+	for i := range len(texto) {
+		if !esDigito(texto[i]) {
+			return 0, mal("Content-Length inválido")
+		}
+	}
+	return strconv.ParseUint(texto, 10, 64)
+}
+
+func esDigito(c byte) bool {
+	return c >= '0' && c <= '9'
+}
+
+func esToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || esDigito(c) || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0) {
+			return false
+		}
+	}
+	return true
+}

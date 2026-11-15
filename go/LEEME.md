@@ -1,0 +1,145 @@
+# Cero en Go
+
+Quinta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++ y Python, se escribe
+contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
+vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
+
+**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 3 de 3 ataques de
+HTTP/1.1 y 59 pruebas propias, que citan 42 requisitos.
+
+| Hito | Qué cubre | Estado |
+|---|---|---|
+| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 3 de 3 ataques · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
+| 2 | Sesiones | por empezar |
+| 3 | Seguridad transversal | por empezar |
+| 4 | Observabilidad | por empezar |
+| 5 | HTTP/2 | por empezar |
+
+## El servidor es de Cero, no de `net/http`
+
+La biblioteca estándar de Go trae un servidor HTTP completo, y usarlo habría sido lo cómodo. No se
+usa: si lo atendiera `net/http`, el banco juzgaría a Go y no a Cero. El paquete solo usa `net` para
+escuchar y aceptar conexiones; la línea de petición, las cabeceras, el encuadre del cuerpo, los
+plazos y la respuesta son código propio, escrito contra `spec/conformidad.md`. Del resto de la
+biblioteca estándar sí se usa lo que no decide nada del protocolo: `encoding/json`, `bufio`,
+`strings`, `net/url` para la consulta.
+
+Las pruebas de punta a punta del ejemplo usan el cliente de `net/http`, que es justo lo que hace
+falta ahí: un cliente que no escribió Cero.
+
+## Usarlo
+
+```bash
+go get github.com/Andre031222/Cero/go
+```
+
+El módulo vive en la carpeta `go/` del repositorio, y `go get` lo encuentra por la ruta. Todavía no
+hay etiquetas `go/vX.Y.Z`, así que trae la última versión de `main` como pseudo-versión.
+
+```go
+package main
+
+import (
+	"log"
+
+	cero "github.com/Andre031222/Cero/go"
+)
+
+func main() {
+	log.Fatal(cero.Nuevo().
+		Get("/usuarios/{id}", func(p *cero.Peticion) (cero.Respuesta, error) {
+			return cero.Texto("usuario " + p.Variable("id")), nil
+		}).
+		Escuchar(8080))
+}
+```
+
+- `Get`, `Post`, `Put`, `Delete` y `Patch` registran una ruta en una línea; `Ruta(verbo, patrón,
+  acción)` vale para cualquier otro verbo. Un patrón mal escrito no detiene la cadena, pero
+  `Escuchar` devuelve un error que lo nombra en vez de arrancar con una ruta de menos, y
+  `Responder` contesta 500 con el mismo motivo.
+- Una acción es `func(*cero.Peticion) (cero.Respuesta, error)`. `cero.Texto`, `cero.JSON` y
+  `cero.Estado(código, texto)` construyen la respuesta, y `.Con(nombre, valor)` le añade una
+  cabecera.
+- `p.JSON()` lee el cuerpo como JSON y `p.LeerJSON(&destino)` lo vuelca en un tipo propio. Un
+  cuerpo que no es JSON, o que trae algo detrás, devuelve un error que sale como 400.
+- Un error hecho con `cero.Falla(estado, mensaje)` sale con ese estado y ese mensaje (`RUT-026`).
+  Cualquier otro error, o un `panic`, sale como 500 con `{"error":"error interno","ruta":"<patrón>"}`
+  y sin el mensaje interno (`RUT-024`, `RUT-025`). El mensaje va al registro de errores, no al
+  cliente.
+- `Escuchar` atiende solo en `127.0.0.1`. Para salir de la máquina es `.Direccion("0.0.0.0")`, y la
+  decisión queda a la vista.
+- `Servir(oyente)` atiende un `net.Listener` que ya existe, y `Responder(peticion)` contesta sin
+  socket, para probar una aplicación sin red.
+- `ConPlazos(cero.Plazos{...})` y `CuerpoMaximo(octetos)` cambian los plazos y el tope. Un valor de
+  0 o negativo hace que `Escuchar` y `Servir` devuelvan un error sin llegar a atender (`HTTP-025`).
+
+Las rutas se registran antes de `Escuchar`. Después, el router solo se lee.
+
+## Decisiones
+
+**Una goroutine por conexión.** Es lo natural en Go y cuesta pocos KiB por conexión, así que no
+hace falta un bucle de eventos propio. Una goroutine que falla se recupera sola: un `panic` en una
+acción da 500, y uno en cualquier otro punto de la conexión la cierra sin tumbar el proceso.
+
+**Los plazos.**
+
+| Plazo | Por defecto | Qué corta |
+|---|---|---|
+| Inactividad | 120 s | una conexión que espera la siguiente petición (`HTTP-024`) |
+| Sin avance | 30 s | la cabeza de una petición que no termina de llegar, en total; y cada lectura del cuerpo |
+| Escritura | 60 s | cada trozo de 16 KiB de la respuesta |
+
+Una cabeza que no llega a tiempo recibe 408. La cabeza tiene un plazo total y no por lectura porque,
+con un plazo por lectura, un octeto cada 29 segundos mantendría la conexión abierta para siempre. El
+cuerpo sí avanza por lectura, porque uno grande y legítimo puede tardar más que el plazo entero.
+
+**Los topes.** La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
+como pide el último vector del banco. El cuerpo, 10 MiB por defecto: un `Content-Length` mayor
+recibe 413 antes de leer un octeto, y uno por trozos que se pasa deja de leerse (`HTTP-026`). Tras
+un rechazo, el servidor cierra su lado de escritura y descarta lo que quede por llegar durante un
+segundo como mucho, para que un cliente que ya mandaba el cuerpo lea el 413 en vez de un RST.
+
+**Estricto ante la ambigüedad.** Las líneas terminan en CRLF; un LF suelto o un CR dentro de la
+línea dan 400. `Transfer-Encoding` con otra codificación delante de `chunked` da 501, porque no se
+implementa; `chunked` repetido o no al final da 400. `Expect: 100-continue` manda el 100 justo
+antes de leer el cuerpo, y solo si la petición ya pasó todas las comprobaciones.
+
+## Las pruebas y el banco
+
+```bash
+cd go
+go vet ./...
+go test -count=1 -race ./...
+go build -o /tmp/conforme ./cmd/conforme
+/tmp/conforme 8777 &
+python3 ../spec/banco/correr.py 127.0.0.1 8777
+python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
+```
+
+`cmd/conforme` es el servidor del banco: `conforme [puerto] [plazo en ms]`, con `/`, `/eco`,
+`/grande` y `/descarga` como pide [`spec/banco/LEEME.md`](../spec/banco/LEEME.md). Con un plazo de
+0 o negativo sale con 2 sin escuchar.
+
+Resultado en macOS 26.6.2 sobre arm64, con Go 1.26.4: 23 de 23 vectores, 3 de 3 ataques de HTTP/1.1
+(los ocho de HTTP/2 salen «n/a») y 59 pruebas que pasan también con `-race`.
+
+## Cómo se cuentan los requisitos
+
+Cada prueba lleva en el nombre el requisito que comprueba, como `TestHTTP_016_ContentLengthYTransferEncoding`
+o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos que aparecen en los
+`_test.go`:
+
+```bash
+grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
+```
+
+Hoy son 42: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-026`.
+
+## Lo que falta
+
+- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`).
+- El resto del despacho: conversión de variables, middleware, manejador por defecto
+  (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
+- HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.
+- Un trabajo en CI.
