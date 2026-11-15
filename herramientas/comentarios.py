@@ -16,6 +16,7 @@ LENGUAJES = {
     ".h": "cpp",
     ".py": "python",
     ".php": "php",
+    ".go": "go",
 }
 IDENTIFICADOR = re.compile(r"\w+")
 CRUDA_RUST = re.compile(r'(#*)"')
@@ -148,6 +149,14 @@ def quitar_familia_c(s, lenguaje):
             fin = fin_de_comentario_de_linea(s, i, lenguaje)
             encontrados.append(linea)
             salida.append(MARCA)
+            i = fin
+            continue
+        if c == "`" and lenguaje == "go":
+            pos = s.find("`", i + 1)
+            fin = n if pos == -1 else pos + 1
+            trozo = s[i:fin]
+            salida.append(trozo)
+            linea += trozo.count("\n")
             i = fin
             continue
         if c == '"':

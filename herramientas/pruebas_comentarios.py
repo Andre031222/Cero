@@ -160,6 +160,13 @@ class PruebasComentarios(unittest.TestCase):
         _, lineas = cargar().procesar("a\n// c\nb /* d\n e */\n", ".java")
         self.assertEqual(lineas, [2, 3])
 
+    def test_cadena_cruda_go(self):
+        entrada = 'x := `a // b\n/* c */`\n'
+        self.assertEqual(quitar(entrada, ".go"), entrada)
+
+    def test_comentario_go(self):
+        self.assertEqual(quitar("r := '/' // c\n", ".go"), "r := '/'\n")
+
     def test_verificar_sale_con_uno(self):
         with tempfile.TemporaryDirectory() as tmp:
             archivo = os.path.join(tmp, "A.java")
