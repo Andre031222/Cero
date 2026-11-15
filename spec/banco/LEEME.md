@@ -49,6 +49,7 @@ python3 spec/banco/ataques.py ./c++/build/conforme
 python3 spec/banco/ataques.py ./rust/target/release/conforme
 python3 spec/banco/ataques.py java -cp java/cero-http/target/classes:java/cero-http/target/test-classes cero.http.Conforme
 (cd python && python3 ../spec/banco/ataques.py --solo-http1 python3 -m cero.conforme)
+(cd csharp && python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll)
 ```
 
 `--solo-http1`, delante de la orden, es para una implementación que todavía no habla HTTP/2, como

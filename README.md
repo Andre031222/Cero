@@ -114,6 +114,7 @@ Tres principios:
 | [Python](python/) | en marcha | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
 | [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 43 citados en pruebas |
+| [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 7 de 7, sin HTTP/2 | todavía no | 47 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -130,6 +131,9 @@ Tres principios:
   `php/` o como un solo `cero.phar` (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
   `HTTP-001` a `HTTP-027`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
+- **C#** tiene HTTP/1.1 con su propio servidor sobre `System.Net.Sockets`, sin Kestrel ni
+  NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 41,6 MiB, medida como
+  dice [su ejemplo](ejemplos/csharp/).
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es
@@ -250,6 +254,7 @@ c++/          Implementación en C++
 python/       Implementación en Python, en marcha
 php/          Implementación en PHP
 go/           Implementación en Go, en marcha
+csharp/       Implementación en C#, en marcha
 ejemplos/     La misma API de tres rutas en cada lenguaje
 herramientas/ Comprobaciones del repositorio
 benchmarks/   Comparativa entre frameworks y prueba de carga sostenida
