@@ -251,11 +251,17 @@ where
     fn digerir(&mut self, trama: Trama) -> bool {
         for id in self.recoger.try_iter() {
             self.sesion.respondido(id);
+            self.comun.credito.anular(id);
         }
         let recibido = self.sesion.recibir(trama);
         self.comun.ultimo.store(self.sesion.ultimo(), Ordering::SeqCst);
         match recibido {
-            Ok((acciones, _cortado)) => acciones.into_iter().all(|a| self.aplicar(a)),
+            Ok((acciones, cortado)) => {
+                if let Some(c) = cortado {
+                    self.olvidar(c.flujo);
+                }
+                acciones.into_iter().all(|a| self.aplicar(a))
+            }
             Err(fallo) => {
                 self.comun.escribir(&Trama::goaway(0, fallo.codigo));
                 false
@@ -273,12 +279,11 @@ where
                 comun.escribir(&t)
             }
             Accion::Anulado(id) => {
-                self.en_curso.remove(&id);
-                comun.credito.anular(id);
+                self.olvidar(id);
                 true
             }
-            Accion::Credito { flujo, cuanto } => comun.credito.ampliar(flujo, cuanto) || desbordada(&comun, flujo),
-            Accion::Reajustar(delta) => comun.credito.reajustar(delta) || desbordada(&comun, 0),
+            Accion::Credito { flujo, cuanto } => comun.credito.ampliar(flujo, cuanto) || self.desbordada(flujo),
+            Accion::Reajustar(delta) => comun.credito.reajustar(delta) || self.desbordada(0),
             Accion::Peticion { flujo, cabeceras, fin } => {
                 if anuncia_de_mas(&cabeceras, comun.limites.cuerpo) {
                     self.cuerpo_de_mas(flujo);
@@ -294,7 +299,6 @@ where
             Accion::Cuerpo { flujo, datos, fin } => {
                 let Some(c) = self.en_curso.get_mut(&flujo) else { return true };
                 if datos.len() > comun.limites.cuerpo - c.cuerpo.len() {
-                    self.en_curso.remove(&flujo);
                     self.cuerpo_de_mas(flujo);
                     return true;
                 }
@@ -311,8 +315,23 @@ where
         let bloque = cabeceras_de_respuesta(413, &[("content-length".into(), "0".into())]);
         self.comun.escribir(&Trama { tipo: HEADERS, banderas: FIN_CABECERAS | FIN_FLUJO, flujo, carga: bloque });
         self.comun.escribir(&Trama::rst(flujo, Error::Ninguno));
-        self.comun.credito.anular(flujo);
+        self.olvidar(flujo);
         self.sesion.desechar(flujo);
+    }
+
+    fn desbordada(&mut self, flujo: u32) -> bool {
+        if flujo == 0 {
+            let _ = self.comun.escribir(&Trama::goaway(0, Error::ControlDeFlujo));
+            return false;
+        }
+        self.olvidar(flujo);
+        self.sesion.desechar(flujo);
+        self.comun.escribir(&Trama::rst(flujo, Error::ControlDeFlujo))
+    }
+
+    fn olvidar(&mut self, flujo: u32) {
+        self.en_curso.remove(&flujo);
+        self.comun.credito.anular(flujo);
     }
 
     fn lanzar(&mut self, flujo: u32) {
@@ -368,14 +387,6 @@ fn despedirse(socket: &mut TcpStream) {
     }
 }
 
-fn desbordada(comun: &Comun, flujo: u32) -> bool {
-    if flujo == 0 {
-        let _ = comun.escribir(&Trama::goaway(0, Error::ControlDeFlujo));
-        return false;
-    }
-    comun.escribir(&Trama::rst(flujo, Error::ControlDeFlujo))
-}
-
 fn armar(cabeceras: Vec<(String, String)>, cuerpo: Vec<u8>) -> Peticion {
     let mut metodo = String::new();
     let mut destino = String::from("/");
@@ -415,4 +426,67 @@ pub fn asomar_preambulo(socket: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread::sleep;
+
+    const GET_RAIZ: [u8; 3] = [0x82, 0x86, 0x84];
+
+    fn conexion() -> Conexion<impl Fn(Peticion) -> Respuesta + Send + Sync + 'static> {
+        let oyente = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut cliente = TcpStream::connect(oyente.local_addr().unwrap()).unwrap();
+        thread::spawn(move || {
+            let mut tirar = [0u8; 4096];
+            while cliente.read(&mut tirar).is_ok_and(|n| n > 0) {}
+        });
+        let (socket, _) = oyente.accept().unwrap();
+        let atender = Arc::new(|_: Peticion| Respuesta::texto("ok"));
+        Conexion::nueva(socket, Ajustes::default(), atender, Plazos::default(), Limites::default()).unwrap()
+    }
+
+    fn cabeceras(flujo: u32, banderas: u8, carga: &[u8]) -> Trama {
+        Trama { tipo: HEADERS, banderas: FIN_CABECERAS | banderas, flujo, carga: carga.to_vec() }
+    }
+
+    #[test]
+    fn h2_043_un_flujo_cortado_no_deja_nada_en_la_conexion() {
+        let mut c = conexion();
+        let declara_uno = [&GET_RAIZ[..], &[0x0f, 0x0d, 0x01, b'1']].concat();
+        for flujo in (1..2_000).step_by(2) {
+            assert!(c.digerir(cabeceras(flujo, 0, &declara_uno)));
+            assert!(c.digerir(Trama { tipo: DATA, banderas: 0, flujo, carga: b"xx".to_vec() }));
+            assert_eq!(c.comun.credito.ventana_de(flujo), None, "H2-043: el crédito del flujo cortado se suelta");
+        }
+        assert!(c.en_curso.is_empty(), "H2-043: y su petición a medias");
+    }
+
+    #[test]
+    fn h2_041_un_flujo_desbordado_se_olvida() {
+        let mut c = conexion();
+        assert!(c.digerir(cabeceras(1, 0, &GET_RAIZ)));
+        assert!(c.digerir(Trama::ventana(1, 0x7fff_ffff)));
+        assert!(c.en_curso.is_empty(), "H2-041: la petición a medias se suelta");
+        assert_eq!(c.comun.credito.ventana_de(1), None, "H2-041: y su crédito");
+        assert_eq!(c.sesion.activos(), 0, "H2-041: y deja de contar como vivo");
+    }
+
+    #[test]
+    fn h2_046_un_flujo_contestado_suelta_su_credito() {
+        let mut c = conexion();
+        for flujo in (1..100).step_by(2) {
+            assert!(c.digerir(cabeceras(flujo, FIN_FLUJO, &GET_RAIZ)));
+            let mut intentos = 0;
+            while c.comun.credito.ventana_de(flujo).is_some() && intentos < 200 {
+                sleep(Duration::from_millis(5));
+                assert!(c.digerir(Trama { tipo: PING, banderas: 0, flujo: 0, carga: vec![0; 8] }));
+                intentos += 1;
+            }
+            assert_eq!(c.comun.credito.ventana_de(flujo), None, "H2-046: contestado, su ventana se suelta");
+        }
+        assert_eq!(c.sesion.activos(), 0);
+    }
 }
