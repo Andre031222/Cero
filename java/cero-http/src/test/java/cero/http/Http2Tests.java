@@ -56,6 +56,7 @@ final class Http2Tests {
 
         Check.group("HTTP/2 · las tres puertas");
         porUpgrade();
+        upgradeEnUnaEscritura();
         porAlpn();
         apagado();
     }
@@ -139,6 +140,42 @@ final class Http2Tests {
                 Check.that("la petición que pidió el cambio se responde como flujo 1",
                         respuestaDelFlujoUno(socket).contains("hola por HTTP/2.0"));
             }
+        }
+    }
+
+    private static void upgradeEnUnaEscritura() throws Exception {
+        ServerOptions opciones = ServerOptions.builder().host("127.0.0.1").port(0).idleTimeoutMillis(2_000).build();
+        try (Server s = Server.start(opciones, Http2Tests::rutas, ErrorReporter.silent())) {
+            ascenderJunto(s.port(), "GET / HTTP/1.1\r\n", "", "hola por HTTP/2.0",
+                    "H2-056: el preámbulo y las tramas que llegan con la petición del cambio no se pierden");
+            ascenderJunto(s.port(), "POST /eco HTTP/1.1\r\nContent-Length: 5\r\n", "hola!", "hola!",
+                    "H2-056: el cuerpo de la petición del cambio llega entero al flujo 1");
+            ascenderJunto(s.port(), "POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n",
+                    "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", "abcde",
+                    "H2-056: y también si llega troceado");
+        }
+    }
+
+    private static void ascenderJunto(int puerto, String inicio, String cuerpo, String esperado,
+                                      String nombre) throws Exception {
+        try (var c = new Http2Cliente(puerto)) {
+            var todo = new ByteArrayOutputStream();
+            todo.write((inicio
+                    + "Host: 127.0.0.1\r\n"
+                    + "Connection: Upgrade, HTTP2-Settings\r\n"
+                    + "Upgrade: h2c\r\n"
+                    + "HTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n\r\n"
+                    + cuerpo).getBytes(StandardCharsets.US_ASCII));
+            todo.write(Http2.PREAMBULO);
+            todo.write(Http2Cliente.marco(Http2Cliente.SETTINGS, 0, 0, new byte[0]));
+            todo.write(Http2Cliente.marco(Http2Cliente.HEADERS,
+                    Http2Cliente.FIN_CABECERAS | Http2Cliente.FIN_FLUJO, 3, c.cabeceras(
+                            ":method", "GET", ":scheme", "http", ":path", "/", ":authority", "127.0.0.1")));
+            Check.that(nombre + " · 101", c.ascender(todo.toByteArray()).startsWith("HTTP/1.1 101"));
+            Check.equal(nombre + " · flujo 1", c.respuestaDe(1).texto(), esperado);
+            Check.equal(nombre + " · flujo 3", c.respuestaDe(3).texto(), "hola por HTTP/2.0");
+        } catch (IOException roto) {
+            Check.fail(nombre, roto);
         }
     }
 

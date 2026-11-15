@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -96,12 +97,21 @@ final class Http2Cliente implements AutoCloseable {
     }
 
     void trama(int tipo, int banderas, int flujo, byte[] carga) throws IOException {
-        out.write(new byte[] {
-                (byte) (carga.length >>> 16), (byte) (carga.length >>> 8), (byte) carga.length,
-                (byte) tipo, (byte) banderas,
-                (byte) (flujo >>> 24), (byte) (flujo >>> 16), (byte) (flujo >>> 8), (byte) flujo });
-        out.write(carga);
+        out.write(marco(tipo, banderas, flujo, carga));
         out.flush();
+    }
+
+    static byte[] marco(int tipo, int banderas, int flujo, byte[] carga) {
+        return ByteBuffer.allocate(9 + carga.length)
+                .put((byte) (carga.length >>> 16)).putShort((short) carga.length)
+                .put((byte) tipo).put((byte) banderas).putInt(flujo).put(carga).array();
+    }
+
+    String ascender(byte[] todoJunto) throws IOException {
+        out.write(todoJunto);
+        out.flush();
+        siguienteFlujo = 3;
+        return Fixture.readHead(in);
     }
 
     void tramaConLargoFalso(int tipo, int banderas, int flujo, int largoDeclarado, byte[] carga)
