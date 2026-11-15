@@ -246,16 +246,17 @@ class Emision(unittest.TestCase):
         self.assertEqual(galletas(siguiente), [])
         self.assertEqual(galletas(pedir(self.servidor, "/entrar", id)), [])
 
-    def test_ses_010_la_cookie_se_emite_y_se_reconoce_en_cada_version(self):
-        for version in ("HTTP/1.0", "HTTP/1.1"):
-            id = id_emitido(pedir(self.servidor, "/entrar", version=version))
-            self.assertEqual(pedir(self.servidor, "/quien", id, version=version).cuerpo, b"ana")
-
-    def test_ses_010_tambien_con_middleware_y_manejador_por_defecto(self):
-        self.servidor.usar(lambda p, siguiente: siguiente(p))
+    def test_ses_010_cada_camino_de_salida_emite_la_cookie(self):
+        def abre_y_falla(p):
+            entrar(p)
+            raise LookupError("sin datos")
+        self.servidor.router.agregar("GET", "/abre-y-falla", abre_y_falla)
+        self.servidor.manejar(LookupError, lambda p, fallo: "manejado")
         self.servidor.por_defecto(entrar)
-        id = id_emitido(pedir(self.servidor, "/no-enrutado"))
-        self.assertEqual(pedir(self.servidor, "/quien", id).cuerpo, b"ana")
+        self.servidor.usar(lambda p, siguiente: siguiente(p))
+        for camino in ("/entrar", "/no-enrutado", "/abre-y-falla"):
+            id = id_emitido(pedir(self.servidor, camino))
+            self.assertEqual(pedir(self.servidor, "/quien", id).cuerpo, b"ana", camino)
 
     def test_ses_008_una_peticion_que_no_abre_sesion_no_lleva_cookie(self):
         self.assertEqual(galletas(pedir(self.servidor, "/libre")), [])
