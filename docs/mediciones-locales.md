@@ -1,4 +1,4 @@
-# Mediciones locales de cero-http
+# Mediciones locales de cero-http (registro histórico, no la fuente de las cifras)
 
 Última medición: 1 de agosto de 2026, tras cerrar las fases A–D.
 
