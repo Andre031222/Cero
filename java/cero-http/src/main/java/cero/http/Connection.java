@@ -98,7 +98,8 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             ociosa = false;
             reader.soltarTrasCabeceras();
 
-            if (served == 0 && options.http2() && Http2.pidenUpgrade(request)) {
+            if (served == 0 && options.http2() && !(socket instanceof SSLSocket)
+                    && Http2.pidenUpgrade(request)) {
                 ascender(request, reader, out, remote);
                 return;
             }

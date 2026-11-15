@@ -147,8 +147,9 @@ final class Http2 implements Watchdog.Vigilada {
 
     static boolean pidenUpgrade(IncomingRequest peticion) {
         String upgrade = peticion.header("Upgrade");
-        return upgrade != null && upgrade.trim().equalsIgnoreCase("h2c")
-                && peticion.header("HTTP2-Settings") != null
+        return peticion.protocol().equals("HTTP/1.1")
+                && upgrade != null && upgrade.trim().equalsIgnoreCase("h2c")
+                && ajustesDelCambio(peticion.header("HTTP2-Settings")) != null
                 && peticion.headers().contains("Connection", "Upgrade")
                 && peticion.headers().contains("Connection", "HTTP2-Settings");
     }
@@ -182,11 +183,22 @@ final class Http2 implements Watchdog.Vigilada {
                 "HTTP/2.0", limpias, new ByteArrayInputStream(cuerpo), original.remoteAddress(), context);
     }
 
-    private void ajustesDeCabecera(String base64url) {
+    private static byte[] ajustesDelCambio(String base64url) {
+        if (base64url == null) {
+            return null;
+        }
         try {
             byte[] crudos = Base64.getUrlDecoder().decode(base64url.trim());
-            ajustes(0, 0, crudos, false);
-        } catch (IllegalArgumentException | IOException malFormados) {
+            return crudos.length % 6 == 0 ? crudos : null;
+        } catch (IllegalArgumentException malFormados) {
+            return null;
+        }
+    }
+
+    private void ajustesDeCabecera(String base64url) {
+        try {
+            ajustes(0, 0, ajustesDelCambio(base64url), false);
+        } catch (IOException malFormados) {
         }
     }
 
