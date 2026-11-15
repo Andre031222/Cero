@@ -1,0 +1,182 @@
+<?php
+
+use Cero\Servidor;
+
+function arrancar(array $orden, array $cola = [], array $envoltura = []): array
+{
+    $puerto = puerto_libre();
+    $nulo = ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'];
+    $proceso = proc_open([...$envoltura, PHP_BINARY, ...$orden, (string) $puerto, ...$cola], [0 => ['pipe', 'r'], 1 => $nulo, 2 => $nulo], $tubos);
+    $limite = microtime(true) + 10;
+    while (($s = @stream_socket_client("tcp://127.0.0.1:$puerto", $e, $m, 0.2)) === false) {
+        if (microtime(true) > $limite || !proc_get_status($proceso)['running']) {
+            proc_terminate($proceso, 9);
+            throw new Fallo("el servidor no llegó a escuchar en $puerto");
+        }
+        usleep(50000);
+    }
+    fclose($s);
+    return [$proceso, $puerto];
+}
+
+function conforme(): array
+{
+    return arrancar([dirname(__DIR__) . '/conforme.php']);
+}
+
+function a_mano(string $codigo): array
+{
+    $cero = var_export(dirname(__DIR__) . '/cero.php', true);
+    return arrancar(['-r', "require $cero; $codigo", '--']);
+}
+
+function parar(array $servidor): void
+{
+    proc_terminate($servidor[0], 9);
+    proc_close($servidor[0]);
+}
+
+function conectar(int $puerto)
+{
+    $s = stream_socket_client("tcp://127.0.0.1:$puerto", $e, $m, 5);
+    stream_set_timeout($s, 5);
+    return $s;
+}
+
+function hablar(int $puerto, string $peticion): string
+{
+    $s = conectar($puerto);
+    fwrite($s, $peticion);
+    $respuesta = stream_get_contents($s);
+    fclose($s);
+    return $respuesta;
+}
+
+function prueba_el_banco_responde_por_el_socket(): void
+{
+    $servidor = conforme();
+    try {
+        $respuesta = hablar($servidor[1], "GET /rut/a/7 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 200 OK') && str_ends_with($respuesta, 'x=7'), $respuesta);
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_cliente_que_corta_a_mitad_de_una_respuesta_grande(): void
+{
+    $servidor = conforme();
+    try {
+        $ocho = 8 * 1024 * 1024;
+        $s = conectar($servidor[1]);
+        fwrite($s, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: $ocho\r\n\r\n" . str_repeat('a', $ocho));
+        fread($s, 1024);
+        fclose($s);
+        usleep(200000);
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 200'), 'la conexión siguiente se atiende');
+        cierto(proc_get_status($servidor[0])['running'], 'el proceso sigue vivo');
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_conexiones_mudas_no_bloquean_a_las_demas(): void
+{
+    $servidor = conforme();
+    try {
+        $mudas = [];
+        for ($i = 0; $i < 50; $i++) {
+            $mudas[] = $s = conectar($servidor[1]);
+            fwrite($s, "GET / HTTP/1.1\r\nHo");
+        }
+        $antes = microtime(true);
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 200'), 'se atiende');
+        cierto(microtime(true) - $antes < 1, 'sin esperar a las mudas');
+        array_map('fclose', $mudas);
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_cliente_que_no_lee_no_detiene_el_servidor(): void
+{
+    $servidor = arrancar([dirname(__DIR__) . '/conforme.php'], ['300']);
+    try {
+        $ocho = 8 * 1024 * 1024;
+        $lento = conectar($servidor[1]);
+        fwrite($lento, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: $ocho\r\n\r\n" . str_repeat('a', $ocho));
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 200'), 'otra conexión se atiende mientras');
+        usleep(1000000);
+        stream_set_timeout($lento, 2);
+        $leidos = strlen(stream_get_contents($lento));
+        cierto($leidos < $ocho, "pasado el plazo de escritura corta la respuesta: $leidos octetos");
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_tope_de_conexiones_responde_503(): void
+{
+    $servidor = a_mano('Cero\Servidor::vacio()->get("/", fn() => "ok")->topes(conexiones: 2)->escuchar((int) $argv[1]);');
+    try {
+        usleep(300000);
+        $abiertas = [conectar($servidor[1]), conectar($servidor[1])];
+        usleep(300000);
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 503'), "la tercera recibe 503: $respuesta");
+        array_map('fclose', $abiertas);
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_puerto_ocupado_da_un_error_claro(): void
+{
+    $ocupado = stream_socket_server('tcp://127.0.0.1:0');
+    $puerto = (int) substr(strrchr(stream_socket_get_name($ocupado, false), ':'), 1);
+    try {
+        Servidor::vacio()->escuchar($puerto);
+        throw new Fallo('escuchó en un puerto ocupado');
+    } catch (RuntimeException $fallo) {
+        cierto(str_contains($fallo->getMessage(), 'ocupado'), $fallo->getMessage());
+    } finally {
+        fclose($ocupado);
+    }
+}
+
+function prueba_http_025_el_banco_no_arranca_con_plazo_cero_o_negativo(): void
+{
+    foreach (['0', '-1'] as $malo) {
+        $puerto = puerto_libre();
+        $nulo = ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'];
+        $proceso = proc_open([PHP_BINARY, dirname(__DIR__) . '/conforme.php', (string) $puerto, $malo], [1 => $nulo, 2 => $nulo], $tubos);
+        igual(2, proc_close($proceso), "con $malo");
+    }
+}
+
+function prueba_sin_descriptores_el_servidor_espera_y_sigue(): void
+{
+    if (PHP_OS_FAMILY === 'Windows') {
+        return;
+    }
+    $servidor = arrancar([dirname(__DIR__) . '/conforme.php'], [], ['sh', '-c', 'ulimit -n 40 && exec "$0" "$@"']);
+    try {
+        $muchas = [];
+        for ($i = 0; $i < 60; $i++) {
+            $muchas[] = conectar($servidor[1]);
+        }
+        usleep(500000);
+        $pid = proc_get_status($servidor[0])['pid'];
+        $cpu = (float) shell_exec("ps -o %cpu= -p $pid");
+        array_map('fclose', $muchas);
+        usleep(300000);
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 200'), 'al soltar descriptores vuelve a atender');
+        cierto($cpu < 50, "sin descriptores no gira en vacío: $cpu % de CPU");
+    } finally {
+        parar($servidor);
+    }
+}

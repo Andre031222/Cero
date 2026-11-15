@@ -1,0 +1,257 @@
+<?php
+
+namespace Cero;
+
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+final class Servidor
+{
+    private const PORCION = 262144;
+
+    public float $espera = 30;
+    public float $plazoCabecera = 10;
+    public float $plazoCuerpo = 60;
+    public float $inactividad = 10;
+    public int $limiteCuerpo = Http::CUERPO;
+    public int $maximoConexiones = 256;
+    public ?int $puerto = null;
+    private string $direccion = '127.0.0.1';
+    private bool $parado = false;
+    private float $pausa = 0;
+    private ?\Closure $registro = null;
+
+    public function __construct(private readonly Router $router = new Router())
+    {
+    }
+
+    public static function vacio(): self
+    {
+        return new self();
+    }
+
+    public function get(string $patron, callable $accion): self
+    {
+        return $this->ruta('GET', $patron, $accion);
+    }
+
+    public function post(string $patron, callable $accion): self
+    {
+        return $this->ruta('POST', $patron, $accion);
+    }
+
+    public function put(string $patron, callable $accion): self
+    {
+        return $this->ruta('PUT', $patron, $accion);
+    }
+
+    public function delete(string $patron, callable $accion): self
+    {
+        return $this->ruta('DELETE', $patron, $accion);
+    }
+
+    public function patch(string $patron, callable $accion): self
+    {
+        return $this->ruta('PATCH', $patron, $accion);
+    }
+
+    public function ruta(string $verbo, string $patron, callable $accion): self
+    {
+        $this->router->agregar($verbo, $patron, $accion);
+        return $this;
+    }
+
+    public function plazos(?float $espera = null, ?float $inactividad = null, ?float $cabecera = null, ?float $cuerpo = null): self
+    {
+        $this->espera = $espera ?? $this->espera;
+        $this->inactividad = $inactividad ?? $this->inactividad;
+        $this->plazoCabecera = $cabecera ?? $this->plazoCabecera;
+        $this->plazoCuerpo = $cuerpo ?? $this->plazoCuerpo;
+        return $this;
+    }
+
+    public function topes(?int $cuerpo = null, ?int $conexiones = null): self
+    {
+        $this->limiteCuerpo = $cuerpo ?? $this->limiteCuerpo;
+        $this->maximoConexiones = $conexiones ?? $this->maximoConexiones;
+        return $this;
+    }
+
+    public function registro(callable $registro): self
+    {
+        $this->registro = $registro(...);
+        return $this;
+    }
+
+    public function direccion(string $direccion): self
+    {
+        $this->direccion = $direccion;
+        return $this;
+    }
+
+    public function responder(Peticion $peticion): Respuesta
+    {
+        if ($peticion->destino === '*') {
+            return new Respuesta(200, [['Allow', implode(', ', Http::METODOS)]]);
+        }
+        $resultado = $this->router->resolver($peticion->verbo, $peticion->camino);
+        if ($resultado === null) {
+            return Respuesta::texto('no encontrado', 404);
+        }
+        if ($resultado instanceof NoPermitido) {
+            return Respuesta::texto('método no permitido', 405, [['Allow', implode(', ', $resultado->verbos)]]);
+        }
+        $peticion->variables = $resultado->variables;
+        $peticion->patron = $resultado->patron;
+        try {
+            return Respuesta::de(($resultado->accion)($peticion));
+        } catch (Rechazo $rechazo) {
+            return Respuesta::texto($rechazo->motivo, $rechazo->estado);
+        } catch (Throwable $fallo) {
+            $this->anotar("{$peticion->verbo} {$peticion->camino} falló", $fallo);
+            return Respuesta::texto("error interno en {$peticion->verbo} {$peticion->camino}", 500);
+        }
+    }
+
+    public function anotar(string $mensaje, Throwable $fallo): void
+    {
+        $linea = sprintf("cero: %s: %s: %s\n", $mensaje, $fallo::class, $fallo->getMessage());
+        $this->registro === null ? fwrite(STDERR, $linea) : ($this->registro)($linea);
+    }
+
+    public function validar(): void
+    {
+        $ajustes = [
+            'espera' => $this->espera, 'inactividad' => $this->inactividad, 'plazoCabecera' => $this->plazoCabecera,
+            'plazoCuerpo' => $this->plazoCuerpo, 'limiteCuerpo' => $this->limiteCuerpo,
+            'maximoConexiones' => $this->maximoConexiones,
+        ];
+        foreach ($ajustes as $nombre => $valor) {
+            if (!($valor > 0) || !is_finite($valor)) {
+                throw new InvalidArgumentException("$nombre tiene que ser mayor que 0, y es $valor");
+            }
+        }
+        if ($this->maximoConexiones > 1000) {
+            throw new InvalidArgumentException("maximoConexiones no puede pasar de 1000: stream_select usa select(), que no ve más allá de 1024 descriptores");
+        }
+    }
+
+    public function parar(): void
+    {
+        $this->parado = true;
+    }
+
+    public function escuchar(int $puerto): void
+    {
+        $this->validar();
+        $contexto = stream_context_create(['socket' => ['backlog' => 511]]);
+        $oyente = @stream_socket_server("tcp://{$this->direccion}:$puerto", $codigo, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $contexto);
+        if ($oyente === false) {
+            $motivo = in_array($codigo, [48, 98, 10048], true) || stripos($error, 'in use') !== false ? 'el puerto está ocupado' : $error;
+            throw new RuntimeException("no se puede escuchar en {$this->direccion}:$puerto: $motivo");
+        }
+        stream_set_blocking($oyente, false);
+        $this->puerto = (int) substr(strrchr(stream_socket_get_name($oyente, false), ':'), 1);
+        $abiertas = [];
+        while (!$this->parado) {
+            $this->vuelta($oyente, $abiertas);
+        }
+        foreach ($abiertas as [$socket]) {
+            fclose($socket);
+        }
+        fclose($oyente);
+    }
+
+    private function vuelta($oyente, array &$abiertas): void
+    {
+        $ahora = reloj();
+        $leer = $ahora >= $this->pausa ? [0 => $oyente] : [];
+        $escribir = [];
+        $proximo = $leer ? $ahora + 1 : min($ahora + 1, $this->pausa);
+        foreach ($abiertas as $id => [$socket, $conexion]) {
+            if ($conexion->leyendo()) {
+                $leer[$id] = $socket;
+                $proximo = min($proximo, $conexion->limiteLectura);
+            }
+            if ($conexion->pendiente()) {
+                $escribir[$id] = $socket;
+                $proximo = min($proximo, $conexion->limiteEscritura);
+            }
+        }
+        $espera = max(0, $proximo - $ahora);
+        if (!$leer && !$escribir) {
+            usleep((int) ($espera * 1e6));
+            return;
+        }
+        $excepto = null;
+        if (@stream_select($leer, $escribir, $excepto, (int) $espera, (int) (fmod($espera, 1) * 1e6)) === false) {
+            return;
+        }
+        $ahora = reloj();
+        if (isset($leer[0])) {
+            $this->aceptar($oyente, $abiertas, $ahora);
+        }
+        foreach ($abiertas as $id => [$socket, $conexion]) {
+            try {
+                $sigue = $this->atender($socket, $conexion, isset($escribir[$id]), isset($leer[$id]), $ahora);
+            } catch (Throwable $fallo) {
+                $this->anotar('fallo al atender una conexión', $fallo);
+                $sigue = false;
+            }
+            if (!$sigue) {
+                fclose($socket);
+                unset($abiertas[$id]);
+            }
+        }
+    }
+
+    private function atender($socket, Conexion $conexion, bool $escribible, bool $legible, float $ahora): bool
+    {
+        if ($escribible) {
+            $n = @fwrite($socket, substr($conexion->salida, $conexion->enviado, self::PORCION));
+            if ($n === false) {
+                return false;
+            }
+            $conexion->escrito($n, $ahora);
+        }
+        if ($legible && $conexion->leyendo()) {
+            $datos = @fread($socket, 65536);
+            $datos === false || $datos === '' ? $conexion->fin($ahora) : $conexion->recibir($datos, $ahora);
+        }
+        if ($conexion->terminada() || $conexion->vencida($ahora)) {
+            return false;
+        }
+        if ($conexion->cerrando && !$conexion->cortada && !$conexion->pendiente()) {
+            @stream_socket_shutdown($socket, STREAM_SHUT_WR);
+            $conexion->cortada = true;
+        }
+        return true;
+    }
+
+    private function aceptar($oyente, array &$abiertas, float $ahora): void
+    {
+        $aceptadas = 0;
+        while (($socket = @stream_socket_accept($oyente, 0)) !== false) {
+            $aceptadas++;
+            if (count($abiertas) >= $this->maximoConexiones) {
+                stream_set_blocking($socket, false);
+                @fwrite($socket, Respuesta::texto('demasiadas conexiones', 503)->serializar(false, 'close'));
+                fclose($socket);
+                continue;
+            }
+            stream_set_blocking($socket, false);
+            stream_set_write_buffer($socket, 0);
+            stream_set_read_buffer($socket, 0);
+            $abiertas[(int) $socket] = [$socket, new Conexion($this, $ahora)];
+        }
+        if ($aceptadas === 0) {
+            $this->pausa = $ahora + 0.1;
+        }
+    }
+}
+
+function reloj(): float
+{
+    return hrtime(true) / 1e9;
+}
