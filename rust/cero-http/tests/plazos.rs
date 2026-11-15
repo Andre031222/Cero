@@ -243,6 +243,14 @@ fn http_026_un_cuerpo_de_mas_no_se_lee() {
     assert_eq!(leer(trozos, 4).unwrap_err(), Rechazo::CuerpoGrande, "HTTP-026: por trozos cuenta la suma");
 }
 
+#[test]
+fn las_cabeceras_repetidas_cuentan_para_el_tope() {
+    let leer = |crudo: String| peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 1024);
+    let cabeceras = |n: usize| format!("GET / HTTP/1.1\r\nHost: x\r\n{}\r\n", "X-Repe: a\r\n".repeat(n));
+    assert_eq!(leer(cabeceras(99)).unwrap().cabecera("x-repe").map(str::len), Some(99 * 3 - 2));
+    assert_eq!(leer(cabeceras(100)).unwrap_err(), Rechazo::Demasiado, "la que se repite también es una línea");
+}
+
 fn puerto_libre() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }

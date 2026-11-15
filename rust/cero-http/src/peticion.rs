@@ -121,6 +121,7 @@ fn leer_cabeceras<R: BufRead>(lector: &mut R) -> Result<HashMap<String, String>,
         if vistas >= MAX_CABECERAS {
             return Err(Rechazo::Demasiado);
         }
+        vistas += 1;
         if l.starts_with(' ') || l.starts_with('\t') {
             return Err(Rechazo::MalFormada("cabecera plegada"));
         }
@@ -137,19 +138,23 @@ fn leer_cabeceras<R: BufRead>(lector: &mut R) -> Result<HashMap<String, String>,
             return Err(Rechazo::MalFormada("byte de control en el valor"));
         }
         let clave = nombre.to_ascii_lowercase();
-        let valor = valor.trim_matches(|c| c == ' ' || c == '\t').to_string();
-        if let Some(previo) = cabeceras.get(&clave) {
-            if clave == "host" || clave == "content-length" {
-                if clave == "host" || previo != &valor {
-                    return Err(Rechazo::MalFormada("cabecera única repetida con valor distinto"));
+        let valor = valor.trim_matches(|c| c == ' ' || c == '\t');
+        let repetida = Rechazo::MalFormada("cabecera única repetida con valor distinto");
+        match cabeceras.get_mut(&clave) {
+            None => {
+                cabeceras.insert(clave, valor.into());
+            }
+            Some(_) if clave == "host" => return Err(repetida),
+            Some(previo) if clave == "content-length" => {
+                if previo != valor {
+                    return Err(repetida);
                 }
-            } else {
-                cabeceras.insert(clave.clone(), format!("{previo}, {valor}"));
-                continue;
+            }
+            Some(previo) => {
+                previo.push_str(", ");
+                previo.push_str(valor);
             }
         }
-        vistas += 1;
-        cabeceras.insert(clave, valor);
     }
 }
 
