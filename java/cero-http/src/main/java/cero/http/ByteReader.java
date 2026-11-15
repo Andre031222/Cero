@@ -1,7 +1,9 @@
 package cero.http;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.util.Arrays;
 
 final class ByteReader {
@@ -54,6 +56,14 @@ final class ByteReader {
             limit += Math.max(0, source.read(destino, 1, listos));
         }
         return true;
+    }
+
+    synchronized InputStream soltarResto() {
+        byte[] resto = buffer == null ? new byte[0] : Arrays.copyOfRange(buffer, position, limit);
+        position = limit;
+        linea = null;
+        soltarSiVacio();
+        return new SequenceInputStream(new ByteArrayInputStream(resto), source);
     }
 
     InputStream asInputStream() {

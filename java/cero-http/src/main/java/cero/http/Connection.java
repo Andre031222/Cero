@@ -26,8 +26,6 @@ final class Connection implements Runnable, Watchdog.Vigilada {
 
     private AsciiBuffer head;
 
-    private PushbackInputStream entrada;
-
     Connection(Socket socket, ServerContext context, Consumer<Connection> release) {
         this.socket = socket;
         this.context = context;
@@ -63,7 +61,6 @@ final class Connection implements Runnable, Watchdog.Vigilada {
                 return;
             }
 
-            this.entrada = entrada;
             var reader = new ByteReader(entrada, context.lectura());
             var requests = new RequestReader(reader, context);
             head = new AsciiBuffer(512);
@@ -102,7 +99,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             reader.soltarTrasCabeceras();
 
             if (served == 0 && options.http2() && Http2.pidenUpgrade(request)) {
-                Http2.aceptarUpgrade(socket, entrada, out, context, remote, request);
+                ascender(request, reader, out, remote);
                 return;
             }
 
@@ -127,6 +124,26 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             }
             ociosa = true;
         }
+    }
+
+    private void ascender(IncomingRequest request, ByteReader reader, OutputStream out, String remote)
+            throws IOException {
+        if (request.headers().contains("Expect", "100-continue")) {
+            out.write(CONTINUE);
+            out.flush();
+        }
+        byte[] cuerpo;
+        long limite = System.nanoTime() + context.options().handlerTimeoutMillis() * 1_000_000L;
+        limiteNanos = limite == 0 ? 1 : limite;
+        try {
+            cuerpo = request.bodyBytes();
+        } catch (HttpException rechazado) {
+            writeError(out, rechazado.status(), rechazado.getMessage());
+            return;
+        } finally {
+            limiteNanos = 0;
+        }
+        Http2.aceptarUpgrade(socket, reader.soltarResto(), out, context, remote, request, cuerpo);
     }
 
     boolean cerrarSiOciosa() {

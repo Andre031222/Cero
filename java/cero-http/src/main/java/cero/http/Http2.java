@@ -1,5 +1,6 @@
 package cero.http;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -153,8 +154,8 @@ final class Http2 implements Watchdog.Vigilada {
     }
 
     static void aceptarUpgrade(Socket socket, InputStream in, OutputStream out,
-                               ServerContext context, String remoto, IncomingRequest peticion)
-            throws IOException {
+                               ServerContext context, String remoto, IncomingRequest peticion,
+                               byte[] cuerpo) throws IOException {
         out.write(("HTTP/1.1 101 Switching Protocols\r\n"
                 + "Connection: Upgrade\r\n"
                 + "Upgrade: h2c\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
@@ -163,11 +164,11 @@ final class Http2 implements Watchdog.Vigilada {
         try (ExecutorService hilos = Executors.newVirtualThreadPerTaskExecutor()) {
             var conexion = new Http2(socket, in, out, context, remoto, hilos);
             conexion.ajustesDeCabecera(peticion.header("HTTP2-Settings"));
-            conexion.correr(comoHttp2(peticion, context));
+            conexion.correr(comoHttp2(peticion, cuerpo, context));
         }
     }
 
-    private static IncomingRequest comoHttp2(IncomingRequest original, ServerContext context) {
+    private static IncomingRequest comoHttp2(IncomingRequest original, byte[] cuerpo, ServerContext context) {
         var limpias = new Headers(original.headers().size());
         for (int i = 0; i < original.headers().size(); i++) {
             String nombre = original.headers().name(i);
@@ -178,7 +179,7 @@ final class Http2 implements Watchdog.Vigilada {
             limpias.add(nombre, original.headers().value(i));
         }
         return new IncomingRequest(original.method(), original.path(), original.rawQuery(),
-                "HTTP/2.0", limpias, original.body(), original.remoteAddress(), context);
+                "HTTP/2.0", limpias, new ByteArrayInputStream(cuerpo), original.remoteAddress(), context);
     }
 
     private void ajustesDeCabecera(String base64url) {
