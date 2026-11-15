@@ -98,6 +98,7 @@ $Implementaciones = @(
     'rust|rust|cargo|cargo test --all ;; cargo clippy --all-targets -- -D warnings|cargo build --release --bin conforme|target\release\conforme.exe::|cero-http\tests cero-data\tests|159|h2'
     'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|175|h2'
     'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|122|'
+    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|46|'
 )
 
 $Ejemplos = @(
@@ -105,6 +106,7 @@ $Ejemplos = @(
     'rust|cargo|cargo build --release -q|target\release\ejemplo.exe::'
     'c++|cmake|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_CERO=%CERO_RAIZ% ;; cmake --build %OBJ% --config Release -j|%OBJ%\hola.exe::'
     'python|python3||%CERO_PY%::-B app.py'
+    'php|php||php::app.php'
 )
 
 $Codigo = if ($env:CERO_LANG) { $env:CERO_LANG } elseif ($env:LC_ALL) { $env:LC_ALL } elseif ($env:LANG) { $env:LANG } else { (Get-Culture).Name }
