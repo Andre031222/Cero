@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -58,6 +59,7 @@ final class Http2Tests {
         porUpgrade();
         upgradeEnUnaEscritura();
         sinCambio();
+        ajustesInvalidos();
         porAlpn();
         apagado();
     }
@@ -154,20 +156,42 @@ final class Http2Tests {
             ascenderJunto(s.port(), "POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n",
                     "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", "abcde",
                     "H2-056: y también si llega troceado");
+            String justo = "x".repeat(65_535);
+            ascenderJunto(s.port(), "POST /eco HTTP/1.1\r\nContent-Length: 65535\r\n", justo, justo,
+                    "H2-060: un cuerpo de 65 535 octetos todavía cambia");
         }
     }
 
     private static void sinCambio() throws Exception {
         ServerOptions opciones = ServerOptions.builder().host("127.0.0.1").port(0).build();
         try (Server s = Server.start(opciones, Http2Tests::rutas, ErrorReporter.silent())) {
+            int puerto = s.port();
             Check.that("H2-057: una petición HTTP/1.0 con Upgrade: h2c se atiende por HTTP/1.0",
-                    Fixture.raw(s.port(), pedirCambio("HTTP/1.0", "AAMAAABk")).endsWith("hola por HTTP/1.0"));
+                    atendida(puerto, pedirCambio("HTTP/1.0", "AAMAAABk")).endsWith("hola por HTTP/1.0"));
+            Check.that("H2-057: dos líneas de Upgrade cuentan como una lista, y h2c, websocket no es h2c",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk", "Upgrade: websocket\r\n"))
+                            .endsWith("hola por HTTP/1.1"));
             Check.that("H2-058: con un HTTP2-Settings que no es base64url se atiende por HTTP/1.1",
-                    Fixture.raw(s.port(), pedirCambio("HTTP/1.1", "AA*AAABk")).endsWith("hola por HTTP/1.1"));
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AA*AAABk")).endsWith("hola por HTTP/1.1"));
             Check.that("H2-058: ni con un último grupo de un solo carácter",
-                    Fixture.raw(s.port(), pedirCambio("HTTP/1.1", "AAMAAABkA")).endsWith("hola por HTTP/1.1"));
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABkA")).endsWith("hola por HTTP/1.1"));
+            Check.that("H2-058: ni con relleno",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk=")).endsWith("hola por HTTP/1.1"));
             Check.that("H2-058: ni con una carga que no mide un múltiplo de seis",
-                    Fixture.raw(s.port(), pedirCambio("HTTP/1.1", "AAMAAA")).endsWith("hola por HTTP/1.1"));
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAA")).endsWith("hola por HTTP/1.1"));
+            Check.that("H2-058: ni con dos HTTP2-Settings, aunque el primero valga",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk", "HTTP2-Settings: **\r\n"))
+                            .endsWith("hola por HTTP/1.1"));
+
+            String grande = "x".repeat(65_536);
+            String declarado = atendida(puerto, "POST /eco HTTP/1.1\r\nContent-Length: 65536\r\n"
+                    + cambio("AAMAAABk") + grande);
+            Check.that("H2-060: un cuerpo declarado de más de 65 535 octetos no cambia y llega entero",
+                    declarado.startsWith("HTTP/1.1 200") && declarado.endsWith(grande));
+            String troceado = atendida(puerto, "POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n"
+                    + cambio("AAMAAABk") + "10000\r\n" + grande + "\r\n0\r\n\r\n");
+            Check.that("H2-060: troceado tampoco, y el manejador recibe también lo que se leyó al medirlo",
+                    troceado.startsWith("HTTP/1.1 200") && troceado.endsWith(grande));
         }
 
         ServerOptions conTls = ServerOptions.builder().host("127.0.0.1").port(0)
@@ -187,12 +211,49 @@ final class Http2Tests {
         }
     }
 
-    private static String pedirCambio(String version, String ajustes) {
-        return "GET / " + version + "\r\n"
-                + "Host: 127.0.0.1\r\n"
+    private static void ajustesInvalidos() throws Exception {
+        ServerOptions opciones = ServerOptions.builder().host("127.0.0.1").port(0).build();
+        var sueltas = new AtomicInteger();
+        Thread.UncaughtExceptionHandler antes = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((hilo, fallo) -> sueltas.incrementAndGet());
+        try (Server s = Server.start(opciones, Http2Tests::rutas, ErrorReporter.silent())) {
+            for (String ajustes : new String[] { "AAIAAAAC", "AASAAAAA" }) {
+                String nombre = "H2-061: " + ajustes + " recibe 101, SETTINGS y GOAWAY PROTOCOL_ERROR";
+                try (var c = new Http2Cliente(s.port())) {
+                    String cabecera = c.ascender(pedirCambio("HTTP/1.1", ajustes).getBytes(StandardCharsets.US_ASCII));
+                    c.preambulo();
+                    var primera = c.leerTrama();
+                    var adios = c.esperar(Http2Cliente.GOAWAY);
+                    Check.that(nombre, cabecera.startsWith("HTTP/1.1 101")
+                            && primera.tipo() == Http2Cliente.SETTINGS && adios.codigoDeError() == 0x1);
+                } catch (IOException roto) {
+                    Check.fail(nombre, roto);
+                }
+            }
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(antes);
+        }
+        Check.equal("H2-061: y ningún hilo de conexión termina con una excepción sin atrapar", sueltas.get(), 0);
+    }
+
+    private static String atendida(int puerto, String peticion) {
+        try {
+            return Fixture.raw(puerto, peticion);
+        } catch (IOException sinRespuesta) {
+            return sinRespuesta.toString();
+        }
+    }
+
+    private static String pedirCambio(String version, String ajustes, String... mas) {
+        return "GET / " + version + "\r\n" + cambio(ajustes, mas);
+    }
+
+    private static String cambio(String ajustes, String... mas) {
+        return "Host: 127.0.0.1\r\n"
                 + "Connection: Upgrade, HTTP2-Settings, close\r\n"
                 + "Upgrade: h2c\r\n"
-                + "HTTP2-Settings: " + ajustes + "\r\n\r\n";
+                + "HTTP2-Settings: " + ajustes + "\r\n"
+                + String.join("", mas) + "\r\n";
     }
 
     private static void ascenderJunto(int puerto, String inicio, String cuerpo, String esperado,
