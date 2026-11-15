@@ -341,7 +341,7 @@ function CifraVectores([string] $registro) {
 function CarpetasCodigo {
     $carpetas = @()
     foreach ($linea in $Implementaciones) { $carpetas += $linea.Split('|')[1] }
-    $carpetas += 'herramientas', 'ejemplos', 'benchmarks', 'spec'
+    $carpetas += 'herramientas', 'ejemplos', 'benchmarks', 'spec', 'docs/imagenes'
     return ($carpetas -join ' ')
 }
 
