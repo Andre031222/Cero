@@ -71,7 +71,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             } finally {
                 context.watchdog().soltar(this);
             }
-        } catch (IOException cause) {
+        } catch (IOException | RuntimeException cause) {
             context.reporter().transport(cause);
         } finally {
             release.accept(this);
@@ -98,9 +98,14 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             ociosa = false;
             reader.soltarTrasCabeceras();
 
-            if (served == 0 && options.http2() && !(socket instanceof SSLSocket)
-                    && Http2.pidenUpgrade(request)) {
-                ascender(request, reader, out, remote);
+            if (request.headers().contains("Expect", "100-continue")) {
+                out.write(CONTINUE);
+                out.flush();
+            }
+
+            byte[] ajustes = served == 0 && options.http2() && !(socket instanceof SSLSocket)
+                    ? Http2.ajustesDelCambio(request) : null;
+            if (ajustes != null && ascender(request, ajustes, reader, out, remote)) {
                 return;
             }
 
@@ -112,11 +117,6 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             response.source(reader);
             response.keepAlive(keepAlive);
 
-            if (request.headers().contains("Expect", "100-continue")) {
-                out.write(CONTINUE);
-                out.flush();
-            }
-
             if (!guarded(request, response, out) || response.upgraded()) {
                 return;
             }
@@ -127,24 +127,29 @@ final class Connection implements Runnable, Watchdog.Vigilada {
         }
     }
 
-    private void ascender(IncomingRequest request, ByteReader reader, OutputStream out, String remote)
-            throws IOException {
-        if (request.headers().contains("Expect", "100-continue")) {
-            out.write(CONTINUE);
-            out.flush();
-        }
+    private boolean ascender(IncomingRequest request, byte[] ajustes, ByteReader reader, OutputStream out,
+                             String remote) throws IOException {
         byte[] cuerpo;
-        long limite = System.nanoTime() + context.options().handlerTimeoutMillis() * 1_000_000L;
-        limiteNanos = limite == 0 ? 1 : limite;
+        plazoDelManejador();
         try {
-            cuerpo = request.bodyBytes();
+            cuerpo = request.body().readNBytes(Http2.VENTANA_INICIAL + 1);
         } catch (HttpException rechazado) {
             writeError(out, rechazado.status(), rechazado.getMessage());
-            return;
+            return true;
         } finally {
             limiteNanos = 0;
         }
-        Http2.aceptarUpgrade(socket, reader.soltarResto(), out, context, remote, request, cuerpo);
+        if (cuerpo.length > Http2.VENTANA_INICIAL) {
+            request.anteponer(cuerpo);
+            return false;
+        }
+        Http2.aceptarUpgrade(socket, reader.soltarResto(), out, context, remote, request, ajustes, cuerpo);
+        return true;
+    }
+
+    private void plazoDelManejador() {
+        long limite = System.nanoTime() + context.options().handlerTimeoutMillis() * 1_000_000L;
+        limiteNanos = limite == 0 ? 1 : limite;
     }
 
     boolean cerrarSiOciosa() {
@@ -159,9 +164,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
     }
 
     private boolean guarded(IncomingRequest request, OutgoingResponse response, OutputStream out) {
-        int timeout = context.options().handlerTimeoutMillis();
-        long limite = System.nanoTime() + timeout * 1_000_000L;
-        limiteNanos = limite == 0 ? 1 : limite;
+        plazoDelManejador();
         try {
             return dispatch(request, response, out);
         } finally {

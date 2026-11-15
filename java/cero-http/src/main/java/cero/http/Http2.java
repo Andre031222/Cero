@@ -58,7 +58,7 @@ final class Http2 implements Watchdog.Vigilada {
     private static final int ERROR_CALMA = 0xb;
 
     private static final int TRAMA_MAXIMA = 16_384;
-    private static final int VENTANA_INICIAL = 65_535;
+    static final int VENTANA_INICIAL = 65_535;
 
 
     private static final int MAX_CONTINUACIONES = 64;
@@ -141,31 +141,38 @@ final class Http2 implements Watchdog.Vigilada {
     static void servir(Socket socket, InputStream in, OutputStream out, ServerContext context,
                        String remoto) throws IOException {
         try (ExecutorService hilos = Executors.newVirtualThreadPerTaskExecutor()) {
-            new Http2(socket, in, out, context, remoto, hilos).correr(null);
+            new Http2(socket, in, out, context, remoto, hilos).correr(null, null);
         }
     }
 
-    static boolean pidenUpgrade(IncomingRequest peticion) {
-        String upgrade = peticion.header("Upgrade");
-        return peticion.protocol().equals("HTTP/1.1")
-                && upgrade != null && upgrade.trim().equalsIgnoreCase("h2c")
-                && ajustesDelCambio(peticion.header("HTTP2-Settings")) != null
-                && peticion.headers().contains("Connection", "Upgrade")
-                && peticion.headers().contains("Connection", "HTTP2-Settings");
+    static byte[] ajustesDelCambio(IncomingRequest peticion) {
+        Headers cabeceras = peticion.headers();
+        if (!peticion.protocol().equals("HTTP/1.1")
+                || !String.join(",", cabeceras.all("Upgrade")).trim().equalsIgnoreCase("h2c")
+                || cabeceras.count("HTTP2-Settings") != 1
+                || !cabeceras.contains("Connection", "Upgrade")
+                || !cabeceras.contains("Connection", "HTTP2-Settings")) {
+            return null;
+        }
+        try {
+            byte[] crudos = Base64.getUrlDecoder().decode(peticion.header("HTTP2-Settings").trim());
+            return crudos.length % 6 == 0 ? crudos : null;
+        } catch (IllegalArgumentException malFormados) {
+            return null;
+        }
     }
 
     static void aceptarUpgrade(Socket socket, InputStream in, OutputStream out,
                                ServerContext context, String remoto, IncomingRequest peticion,
-                               byte[] cuerpo) throws IOException {
+                               byte[] ajustes, byte[] cuerpo) throws IOException {
         out.write(("HTTP/1.1 101 Switching Protocols\r\n"
                 + "Connection: Upgrade\r\n"
                 + "Upgrade: h2c\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
         out.flush();
 
         try (ExecutorService hilos = Executors.newVirtualThreadPerTaskExecutor()) {
-            var conexion = new Http2(socket, in, out, context, remoto, hilos);
-            conexion.ajustesDeCabecera(peticion.header("HTTP2-Settings"));
-            conexion.correr(comoHttp2(peticion, cuerpo, context));
+            new Http2(socket, in, out, context, remoto, hilos)
+                    .correr(comoHttp2(peticion, cuerpo, context), ajustes);
         }
     }
 
@@ -181,25 +188,6 @@ final class Http2 implements Watchdog.Vigilada {
         }
         return new IncomingRequest(original.method(), original.path(), original.rawQuery(),
                 "HTTP/2.0", limpias, new ByteArrayInputStream(cuerpo), original.remoteAddress(), context);
-    }
-
-    private static byte[] ajustesDelCambio(String base64url) {
-        if (base64url == null) {
-            return null;
-        }
-        try {
-            byte[] crudos = Base64.getUrlDecoder().decode(base64url.trim());
-            return crudos.length % 6 == 0 ? crudos : null;
-        } catch (IllegalArgumentException malFormados) {
-            return null;
-        }
-    }
-
-    private void ajustesDeCabecera(String base64url) {
-        try {
-            ajustes(0, 0, ajustesDelCambio(base64url), false);
-        } catch (IOException malFormados) {
-        }
     }
 
     static boolean pareceHttp2(PushbackInputStream entrada) throws IOException {
@@ -220,7 +208,7 @@ final class Http2 implements Watchdog.Vigilada {
         return coincide && leidos == PREAMBULO.length;
     }
 
-    private void correr(IncomingRequest deUpgrade) throws IOException {
+    private void correr(IncomingRequest deUpgrade, byte[] ajustesDelCambio) throws IOException {
         escribirTrama(SETTINGS, 0, 0, ajustesPropios());
 
         byte[] esperado = new byte[PREAMBULO.length];
@@ -235,6 +223,12 @@ final class Http2 implements Watchdog.Vigilada {
         }
 
         if (deUpgrade != null) {
+            try {
+                ajustes(0, 0, ajustesDelCambio, false);
+            } catch (ErrorConexion invalidos) {
+                adios(ERROR_PROTOCOLO, invalidos.getMessage());
+                return;
+            }
             ultimoFlujoVisto = 1;
             var f = new Flujo(1, ventanaInicialFlujo, maxCuerpo);
             flujos.put(1, f);

@@ -1,7 +1,10 @@
 package cero.http;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
@@ -19,7 +22,8 @@ final class IncomingRequest implements Request {
     private final String rawQuery;
     private final String protocol;
     private final Headers headers;
-    private final InputStream body;
+    private final InputStream original;
+    private InputStream body;
     private final String remoteAddress;
     private final ServerContext context;
 
@@ -38,6 +42,7 @@ final class IncomingRequest implements Request {
         this.rawQuery = rawQuery;
         this.protocol = protocol;
         this.headers = headers;
+        this.original = body;
         this.body = body;
         this.remoteAddress = remoteAddress;
         this.context = context;
@@ -243,13 +248,17 @@ final class IncomingRequest implements Request {
         if (cachedBody != null) {
             return true;
         }
-        if (body instanceof FixedBody fixed) {
+        if (original instanceof FixedBody fixed) {
             return fixed.drained();
         }
-        if (body instanceof ChunkedBody chunked) {
+        if (original instanceof ChunkedBody chunked) {
             return chunked.drained();
         }
         return true;
+    }
+
+    void anteponer(byte[] leidos) {
+        body = new SequenceInputStream(new ByteArrayInputStream(leidos), body);
     }
 
     void drainBody() throws IOException {
