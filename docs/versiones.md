@@ -510,6 +510,14 @@ cambiar esto:
   el campo `apagado`, 10 s por defecto; quien lo construya con todos los campos tiene que añadirlo
   o acabar en `..Plazos::default()`.
 
+### Lo que llega junto a un `Upgrade: h2c` ya no se pierde
+
+Un cliente que mandaba la petición del cambio y, en la misma escritura, el preámbulo de HTTP/2
+se quedaba sin respuesta hasta el plazo de inactividad: el lector de HTTP/1.1 ya había guardado
+esos octetos y HTTP/2 leía del socket. Y si la petición tenía cuerpo, el manejador del flujo 1 y
+HTTP/2 leían a la vez del mismo socket. Ahora el cuerpo se lee entero antes del 101, con el plazo
+del manejador, y HTTP/2 empieza por lo que el lector tenía y sigue con el socket (`H2-056`).
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
