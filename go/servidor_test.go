@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -90,7 +91,22 @@ func demo() *Servidor {
 		Get("/panico", func(*Peticion) (Respuesta, error) { panic("SECRETO-9a1") }).
 		Get("/prohibido", func(*Peticion) (Respuesta, error) { return Respuesta{}, Falla(403, "no puedes") }).
 		Get("/inyecta", func(*Peticion) (Respuesta, error) { return Texto("x").Con("X-A", "a\r\nSet-Cookie: b"), nil }).
-		Get("/grande", func(*Peticion) (Respuesta, error) { return Texto(strings.Repeat("x", 8<<20)), nil })
+		Get("/grande", func(*Peticion) (Respuesta, error) { return Texto(strings.Repeat("x", 8<<20)), nil }).
+		Get("/encuadre/{n}", func(p *Peticion) (Respuesta, error) {
+			cabeceras := map[string][2]string{
+				"1": {"Content-Length", "100"},
+				"2": {"Transfer-Encoding", "chunked"},
+				"3": {"connection", "keep-alive"},
+				"4": {"X-A", "a\x01b"},
+				"5": {"X-A", "a\x7fb"},
+			}
+			c := cabeceras[p.Variable("n")]
+			return Texto("hola").Con(c[0], c[1]), nil
+		}).
+		Get("/estado/{n}", func(p *Peticion) (Respuesta, error) {
+			n, _ := strconv.Atoi(p.Variable("n"))
+			return Estado(n, ""), nil
+		})
 }
 
 func TestRUT_012_RutaInexistenteDa404(t *testing.T) {
@@ -211,7 +227,7 @@ func TestConnectionCloseYHTTP10Cierran(t *testing.T) {
 
 func TestHTTP_024_LaConexionOciosaSeCierra(t *testing.T) {
 	plazo := 200 * time.Millisecond
-	c := conectar(t, arrancar(t, demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo})))
+	c := conectar(t, arrancar(t, demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo, Cuerpo: 4 * plazo})))
 	io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
 	r := bufio.NewReader(c)
 	respuesta(t, r, true)
@@ -224,9 +240,9 @@ func TestHTTP_024_LaConexionOciosaSeCierra(t *testing.T) {
 	}
 }
 
-func TestHTTP_024_UnaPeticionQueNoTerminaRecibe408(t *testing.T) {
+func TestUnaCabezaQueNoTerminaRecibe408(t *testing.T) {
 	plazo := 200 * time.Millisecond
-	c := conectar(t, arrancar(t, demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo})))
+	c := conectar(t, arrancar(t, demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo, Cuerpo: 4 * plazo})))
 	io.WriteString(c, "GET / HTTP/1.1\r\nHost:")
 	if v := respuesta(t, bufio.NewReader(c), true); v.estado != 408 {
 		t.Fatalf("visto %d", v.estado)
@@ -235,10 +251,12 @@ func TestHTTP_024_UnaPeticionQueNoTerminaRecibe408(t *testing.T) {
 
 func TestHTTP_025_PlazosYTopesInvalidosNoArrancan(t *testing.T) {
 	malos := []*Servidor{
-		Nuevo().ConPlazos(Plazos{SinAvance: 0, Escritura: time.Second, Inactividad: time.Second}),
-		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: -time.Second, Inactividad: time.Second}),
-		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second}),
+		Nuevo().ConPlazos(Plazos{SinAvance: 0, Escritura: time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
+		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: -time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
+		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Cuerpo: time.Second}),
+		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Inactividad: time.Second}),
 		Nuevo().CuerpoMaximo(0),
+		Nuevo().Conexiones(0),
 	}
 	for i, s := range malos {
 		oyente, err := net.Listen("tcp", "127.0.0.1:0")
@@ -289,5 +307,85 @@ func TestResponderSinSocket(t *testing.T) {
 	r := demo().Responder(&Peticion{Metodo: "GET", Destino: "/saludo/sin-red"})
 	if r.Estado != 200 || !bytes.Equal(r.Cuerpo, []byte("hola, sin-red")) {
 		t.Fatalf("visto %+v", r)
+	}
+}
+
+func asignado() uint64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return m.TotalAlloc
+}
+
+func TestHTTP_026_LaMemoriaCreceConLoQueLlegaNoConLoQueSeDeclara(t *testing.T) {
+	direccion := arrancar(t, demo())
+	for _, cabeza := range []string{
+		"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10485760\r\n\r\n{",
+		"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\na00000\r\n{",
+	} {
+		antes := asignado()
+		for range 4 {
+			c := conectar(t, direccion)
+			io.WriteString(c, cabeza)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if crecio := asignado() - antes; crecio > 2<<20 {
+			t.Fatalf("%q: cuatro conexiones con un octeto de cuerpo asignaron %d KiB", cabeza[:30], crecio>>10)
+		}
+	}
+}
+
+func TestUnCuerpoQueGoteaSeCortaAlPlazoDelCuerpo(t *testing.T) {
+	plazo := 200 * time.Millisecond
+	c := conectar(t, arrancar(t, demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: plazo, Cuerpo: 3 * plazo})))
+	io.WriteString(c, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n")
+	empezo := time.Now()
+	go func() {
+		for range 100 {
+			if _, err := io.WriteString(c, " "); err != nil {
+				return
+			}
+			time.Sleep(plazo / 4)
+		}
+	}()
+	v := respuesta(t, bufio.NewReader(c), true)
+	if tardo := time.Since(empezo); v.estado != 408 || tardo > 6*plazo {
+		t.Fatalf("visto %d a los %v", v.estado, tardo)
+	}
+}
+
+func TestElTopeDeConexionesResponde503(t *testing.T) {
+	direccion := arrancar(t, demo().Conexiones(2))
+	for range 2 {
+		c := conectar(t, direccion)
+		io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+		if v := respuesta(t, bufio.NewReader(c), true); v.estado != 200 {
+			t.Fatalf("visto %d", v.estado)
+		}
+	}
+	if v := pedir(t, direccion, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"); v.estado != 503 || v.cabeceras["connection"] != "close" {
+		t.Fatalf("la tercera conexión recibe %+v", v)
+	}
+}
+
+func TestLaAccionNoPoneCabecerasDeEncuadreNiBytesDeControl(t *testing.T) {
+	direccion := arrancar(t, demo())
+	for n := 1; n <= 5; n++ {
+		v := pedir(t, direccion, "GET /encuadre/"+strconv.Itoa(n)+" HTTP/1.1\r\nHost: x\r\n\r\n")
+		if v.estado != 500 || v.cabeceras["transfer-encoding"] != "" || v.cabeceras["x-a"] != "" {
+			t.Fatalf("%d: visto %+v", n, v)
+		}
+	}
+}
+
+func TestUnEstadoFueraDeRangoDa500(t *testing.T) {
+	direccion := arrancar(t, demo())
+	for _, n := range []string{"99", "600", "1000", "101"} {
+		if v := pedir(t, direccion, "GET /estado/"+n+" HTTP/1.1\r\nHost: x\r\n\r\n"); v.estado != 500 {
+			t.Fatalf("%s: visto %d", n, v.estado)
+		}
+	}
+	if v := pedir(t, direccion, "GET /estado/599 HTTP/1.1\r\nHost: x\r\n\r\n"); v.estado != 599 {
+		t.Fatalf("599: visto %d", v.estado)
 	}
 }

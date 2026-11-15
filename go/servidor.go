@@ -18,32 +18,36 @@ type Plazos struct {
 	SinAvance   time.Duration
 	Escritura   time.Duration
 	Inactividad time.Duration
+	Cuerpo      time.Duration
 }
 
 func PlazosPorDefecto() Plazos {
-	return Plazos{SinAvance: 30 * time.Second, Escritura: 60 * time.Second, Inactividad: 120 * time.Second}
+	return Plazos{SinAvance: 30 * time.Second, Escritura: 60 * time.Second, Inactividad: 120 * time.Second, Cuerpo: 60 * time.Second}
 }
 
 const (
-	cuerpoPorDefecto = 10 << 20
-	trozoDeEscritura = 16 << 10
+	cuerpoPorDefecto     = 10 << 20
+	conexionesPorDefecto = 256
+	trozoDeEscritura     = 16 << 10
 )
 
 type Servidor struct {
-	router    Router
-	plazos    Plazos
-	maxCuerpo int
-	direccion string
-	malas     []string
-	registro  *log.Logger
+	router     Router
+	plazos     Plazos
+	maxCuerpo  int
+	conexiones int
+	direccion  string
+	malas      []string
+	registro   *log.Logger
 }
 
 func Nuevo() *Servidor {
 	return &Servidor{
-		plazos:    PlazosPorDefecto(),
-		maxCuerpo: cuerpoPorDefecto,
-		direccion: "127.0.0.1",
-		registro:  log.New(os.Stderr, "cero ", log.LstdFlags),
+		plazos:     PlazosPorDefecto(),
+		maxCuerpo:  cuerpoPorDefecto,
+		conexiones: conexionesPorDefecto,
+		direccion:  "127.0.0.1",
+		registro:   log.New(os.Stderr, "cero ", log.LstdFlags),
 	}
 }
 
@@ -84,6 +88,11 @@ func (s *Servidor) ConPlazos(p Plazos) *Servidor {
 	return s
 }
 
+func (s *Servidor) Conexiones(n int) *Servidor {
+	s.conexiones = n
+	return s
+}
+
 func (s *Servidor) CuerpoMaximo(octetos int) *Servidor {
 	s.maxCuerpo = octetos
 	return s
@@ -93,8 +102,9 @@ func (s *Servidor) validar() error {
 	if len(s.malas) > 0 {
 		return errors.New(strings.Join(s.malas, "; "))
 	}
-	if s.plazos.SinAvance <= 0 || s.plazos.Escritura <= 0 || s.plazos.Inactividad <= 0 || s.maxCuerpo <= 0 {
-		return errors.New("los plazos y el tope del cuerpo tienen que ser mayores que cero")
+	p := s.plazos
+	if p.SinAvance <= 0 || p.Escritura <= 0 || p.Inactividad <= 0 || p.Cuerpo <= 0 || s.maxCuerpo <= 0 || s.conexiones <= 0 {
+		return errors.New("los plazos, el tope del cuerpo y el de conexiones tienen que ser mayores que cero")
 	}
 	return nil
 }
@@ -116,6 +126,7 @@ func (s *Servidor) Servir(oyente net.Listener) error {
 	if err := s.validar(); err != nil {
 		return err
 	}
+	cupo := make(chan struct{}, s.conexiones)
 	for {
 		conexion, err := oyente.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -125,19 +136,42 @@ func (s *Servidor) Servir(oyente net.Listener) error {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		go s.atender(conexion)
+		select {
+		case cupo <- struct{}{}:
+			go func() {
+				defer func() { <-cupo }()
+				s.atender(conexion)
+			}()
+		default:
+			go s.sinCupo(conexion)
+		}
 	}
+}
+
+func (s *Servidor) sinCupo(conexion net.Conn) {
+	defer conexion.Close()
+	conexion.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+	cabeza, _ := Estado(503, "demasiadas conexiones").cabeza(true)
+	conexion.Write(append(cabeza, "demasiadas conexiones"...))
 }
 
 type lector struct {
 	conexion net.Conn
 	plazo    time.Duration
+	hasta    time.Time
+}
+
+func (l *lector) esperar(plazo, total time.Duration) {
+	l.plazo = plazo
+	l.hasta = time.Now().Add(total)
 }
 
 func (l *lector) Read(b []byte) (int, error) {
-	if l.plazo > 0 {
-		l.conexion.SetReadDeadline(time.Now().Add(l.plazo))
+	limite := l.hasta
+	if progreso := time.Now().Add(l.plazo); l.plazo > 0 && progreso.Before(limite) {
+		limite = progreso
 	}
+	l.conexion.SetReadDeadline(limite)
 	return l.conexion.Read(b)
 }
 
@@ -154,7 +188,7 @@ func (s *Servidor) atender(conexion net.Conn) {
 		r:         bufio.NewReaderSize(l, 2*maxLinea),
 		maxCuerpo: s.maxCuerpo,
 		antes: func(p *Peticion) error {
-			l.plazo = s.plazos.SinAvance
+			l.esperar(s.plazos.SinAvance, s.plazos.Cuerpo)
 			if p.Version == "HTTP/1.1" && strings.EqualFold(p.Cabeceras["expect"], "100-continue") {
 				return s.mandar(conexion, []byte("HTTP/1.1 100 Continue\r\n\r\n"))
 			}
@@ -162,12 +196,11 @@ func (s *Servidor) atender(conexion net.Conn) {
 		},
 	}
 	for {
-		l.plazo = 0
-		conexion.SetReadDeadline(time.Now().Add(s.plazos.Inactividad))
+		l.esperar(0, s.plazos.Inactividad)
 		if _, err := lectura.r.Peek(1); err != nil {
 			return
 		}
-		conexion.SetReadDeadline(time.Now().Add(s.plazos.SinAvance))
+		l.esperar(0, s.plazos.SinAvance)
 		p, err := lectura.peticion()
 		if err != nil {
 			s.rechazar(conexion, err)

@@ -3,6 +3,7 @@ package cero
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -11,6 +12,8 @@ const (
 	tipoTexto = "text/plain; charset=utf-8"
 	tipoJSON  = "application/json"
 )
+
+var deEncuadre = []string{"content-length", "transfer-encoding", "connection"}
 
 type Respuesta struct {
 	Estado    int
@@ -54,7 +57,7 @@ func Falla(estado int, mensaje string) error {
 }
 
 func (r Respuesta) cabeza(cerrar bool) ([]byte, bool) {
-	if r.Estado < 200 || r.Estado > 999 || strings.ContainsAny(r.Tipo, "\r\n\x00") {
+	if r.Estado < 200 || r.Estado > 599 || !valorLimpio(r.Tipo) {
 		return nil, false
 	}
 	var b strings.Builder
@@ -74,7 +77,7 @@ func (r Respuesta) cabeza(cerrar bool) ([]byte, bool) {
 		}
 	}
 	for _, c := range r.Cabeceras {
-		if !esToken(c[0]) || strings.ContainsAny(c[1], "\r\n\x00") {
+		if !esToken(c[0]) || !valorLimpio(c[1]) || slices.Contains(deEncuadre, strings.ToLower(c[0])) {
 			return nil, false
 		}
 		b.WriteString(c[0])

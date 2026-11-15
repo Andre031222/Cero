@@ -39,15 +39,22 @@ func (p *Peticion) Variable(nombre string) string {
 
 func (p *Peticion) Camino() string {
 	camino, _, _ := strings.Cut(p.Destino, "?")
-	for _, esquema := range []string{"http://", "https://"} {
-		if resto, ok := strings.CutPrefix(camino, esquema); ok {
-			if i := strings.IndexByte(resto, '/'); i >= 0 {
-				return resto[i:]
-			}
-			return "/"
+	if resto, ok := sinEsquema(camino); ok {
+		if i := strings.IndexByte(resto, '/'); i >= 0 {
+			return resto[i:]
 		}
+		return "/"
 	}
 	return camino
+}
+
+func sinEsquema(destino string) (string, bool) {
+	for _, esquema := range []string{"http://", "https://"} {
+		if len(destino) >= len(esquema) && strings.EqualFold(destino[:len(esquema)], esquema) {
+			return destino[len(esquema):], true
+		}
+	}
+	return "", false
 }
 
 func (p *Peticion) Consulta(nombre string) string {
@@ -92,6 +99,9 @@ type lectura struct {
 
 func (l *lectura) peticion() (*Peticion, error) {
 	inicial, err := l.linea()
+	if err == nil && inicial == "" {
+		inicial, err = l.linea()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +163,7 @@ func partirInicial(linea string) (*Peticion, error) {
 			return nil, mal("destino con bytes de control")
 		}
 	}
-	absoluto := strings.HasPrefix(destino, "http://") || strings.HasPrefix(destino, "https://")
+	_, absoluto := sinEsquema(destino)
 	if !strings.HasPrefix(destino, "/") && !absoluto && !(destino == "*" && metodo == "OPTIONS") {
 		return nil, mal("destino que no es origin-form, absolute-form ni asterisk-form")
 	}
@@ -173,20 +183,10 @@ func (l *lectura) cabeceras() (map[string]string, error) {
 		if vistas >= maxCabeceras {
 			return nil, &rechazo{431, "demasiadas cabeceras"}
 		}
-		if linea[0] == ' ' || linea[0] == '\t' {
-			return nil, mal("cabecera plegada")
+		clave, valor, err := campo(linea)
+		if err != nil {
+			return nil, err
 		}
-		nombre, valor, ok := strings.Cut(linea, ":")
-		if !ok || !esToken(nombre) {
-			return nil, mal("nombre de cabecera fuera del token")
-		}
-		for i := range len(valor) {
-			if c := valor[i]; c < ' ' && c != '\t' || c == 0x7f {
-				return nil, mal("byte de control en el valor")
-			}
-		}
-		clave := strings.ToLower(nombre)
-		valor = strings.Trim(valor, " \t")
 		previo, repetida := cabeceras[clave]
 		switch {
 		case !repetida:
@@ -201,6 +201,29 @@ func (l *lectura) cabeceras() (map[string]string, error) {
 			cabeceras[clave] = previo + ", " + valor
 		}
 	}
+}
+
+func campo(linea string) (string, string, error) {
+	if linea[0] == ' ' || linea[0] == '\t' {
+		return "", "", mal("cabecera plegada")
+	}
+	nombre, valor, ok := strings.Cut(linea, ":")
+	if !ok || !esToken(nombre) {
+		return "", "", mal("nombre de cabecera fuera del token")
+	}
+	if !valorLimpio(valor) {
+		return "", "", mal("byte de control en el valor")
+	}
+	return strings.ToLower(nombre), strings.Trim(valor, " \t"), nil
+}
+
+func valorLimpio(valor string) bool {
+	for i := range len(valor) {
+		if c := valor[i]; c < ' ' && c != '\t' || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
@@ -241,11 +264,21 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 	if err := l.seguir(p); err != nil {
 		return nil, err
 	}
-	cuerpo := make([]byte, largo)
-	if _, err := io.ReadFull(l.r, cuerpo); err != nil {
+	var cuerpo bytes.Buffer
+	if err := l.copiar(&cuerpo, largo); err != nil {
 		return nil, err
 	}
-	return cuerpo, nil
+	return cuerpo.Bytes(), nil
+}
+
+func (l *lectura) copiar(cuerpo *bytes.Buffer, octetos uint64) error {
+	if n, err := io.CopyN(cuerpo, l.r, int64(octetos)); uint64(n) < octetos {
+		if err == nil || err == io.EOF {
+			return io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	return nil
 }
 
 func (l *lectura) seguir(p *Peticion) error {
@@ -256,7 +289,7 @@ func (l *lectura) seguir(p *Peticion) error {
 }
 
 func (l *lectura) porTrozos() ([]byte, error) {
-	var cuerpo []byte
+	var cuerpo bytes.Buffer
 	for {
 		linea, err := l.linea()
 		if err != nil {
@@ -271,15 +304,13 @@ func (l *lectura) porTrozos() ([]byte, error) {
 		if err != nil {
 			return nil, mal("tamaño de trozo no hexadecimal")
 		}
-		if n > uint64(l.maxCuerpo-len(cuerpo)) {
+		if n > uint64(l.maxCuerpo-cuerpo.Len()) {
 			return nil, &rechazo{413, "el cuerpo pasa del tope"}
 		}
 		if n == 0 {
-			return cuerpo, l.remolques()
+			return cuerpo.Bytes(), l.remolques()
 		}
-		inicio := len(cuerpo)
-		cuerpo = append(cuerpo, make([]byte, n)...)
-		if _, err := io.ReadFull(l.r, cuerpo[inicio:]); err != nil {
+		if err := l.copiar(&cuerpo, n); err != nil {
 			return nil, err
 		}
 		if fin, err := l.linea(); err != nil || fin != "" {
@@ -299,6 +330,9 @@ func (l *lectura) remolques() error {
 		}
 		if vistos >= maxCabeceras {
 			return &rechazo{431, "demasiados remolques"}
+		}
+		if _, _, err := campo(linea); err != nil {
+			return err
 		}
 	}
 }

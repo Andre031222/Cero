@@ -5,7 +5,7 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 3 de 3 ataques de
-HTTP/1.1 y 59 pruebas propias, que citan 42 requisitos.
+HTTP/1.1 y 66 pruebas propias, que citan 42 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -60,7 +60,9 @@ func main() {
   `Responder` contesta 500 con el mismo motivo.
 - Una acción es `func(*cero.Peticion) (cero.Respuesta, error)`. `cero.Texto`, `cero.JSON` y
   `cero.Estado(código, texto)` construyen la respuesta, y `.Con(nombre, valor)` le añade una
-  cabecera.
+  cabecera. El encuadre lo pone el servidor: una acción que añade `Content-Length`,
+  `Transfer-Encoding` o `Connection`, una cabecera con bytes de control (salvo el tabulador) o un
+  estado fuera de 200–599 recibe 500 en su lugar, y el motivo va al registro.
 - `p.JSON()` lee el cuerpo como JSON y `p.LeerJSON(&destino)` lo vuelca en un tipo propio. Un
   cuerpo que no es JSON, o que trae algo detrás, devuelve un error que sale como 400.
 - Un error hecho con `cero.Falla(estado, mensaje)` sale con ese estado y ese mensaje (`RUT-026`).
@@ -71,8 +73,8 @@ func main() {
   decisión queda a la vista.
 - `Servir(oyente)` atiende un `net.Listener` que ya existe, y `Responder(peticion)` contesta sin
   socket, para probar una aplicación sin red.
-- `ConPlazos(cero.Plazos{...})` y `CuerpoMaximo(octetos)` cambian los plazos y el tope. Un valor de
-  0 o negativo hace que `Escuchar` y `Servir` devuelvan un error sin llegar a atender (`HTTP-025`).
+- `ConPlazos(cero.Plazos{...})`, `CuerpoMaximo(octetos)` y `Conexiones(n)` cambian los plazos y los
+  topes. Un valor de 0 o negativo hace que `Escuchar` y `Servir` devuelvan un error sin llegar a atender (`HTTP-025`).
 
 Las rutas se registran antes de `Escuchar`. Después, el router solo se lee.
 
@@ -88,19 +90,30 @@ acción da 500, y uno en cualquier otro punto de la conexión la cierra sin tumb
 |---|---|---|
 | Inactividad | 120 s | una conexión que espera la siguiente petición (`HTTP-024`) |
 | Sin avance | 30 s | la cabeza de una petición que no termina de llegar, en total; y cada lectura del cuerpo |
+| Cuerpo | 60 s | el cuerpo entero, por lento que avance |
 | Escritura | 60 s | cada trozo de 16 KiB de la respuesta |
 
-Una cabeza que no llega a tiempo recibe 408. La cabeza tiene un plazo total y no por lectura porque,
-con un plazo por lectura, un octeto cada 29 segundos mantendría la conexión abierta para siempre. El
-cuerpo sí avanza por lectura, porque uno grande y legítimo puede tardar más que el plazo entero.
+Una cabeza o un cuerpo que no llegan a tiempo reciben 408. La cabeza tiene un plazo total y no por
+lectura porque, con un plazo por lectura, un octeto cada 29 segundos mantendría la conexión abierta
+para siempre. El cuerpo tiene los dos: cada lectura tiene que avanzar antes de «sin avance», y el
+cuerpo entero tiene que llegar antes de «cuerpo».
 
-**Los topes.** La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
+**Los topes.** Como mucho 256 conexiones a la vez, como Python; la siguiente recibe 503 y se
+cierra. El cuerpo se guarda a medida que llega, no según lo que declara `Content-Length` o el tamaño
+de un trozo, así que la memoria es proporcional a lo recibido. Medido con el binario de
+[`ejemplos/go`](../ejemplos/go), 100 conexiones que declaran 10 MiB y mandan un octeto llevan la
+memoria residente de 4960 KB a 7728 KB; 257 la llevan de 4800 KB a 12 624 KB, y la última recibe 503
+(macOS 26.6.2, arm64, Go 1.26.4; el guion es «Cien cuerpos de un octeto», más abajo).
+
+La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
 como pide el último vector del banco. El cuerpo, 10 MiB por defecto: un `Content-Length` mayor
 recibe 413 antes de leer un octeto, y uno por trozos que se pasa deja de leerse (`HTTP-026`). Tras
 un rechazo, el servidor cierra su lado de escritura y descarta lo que quede por llegar durante un
 segundo como mucho, para que un cliente que ya mandaba el cuerpo lea el 413 en vez de un RST.
 
-**Estricto ante la ambigüedad.** Las líneas terminan en CRLF; un LF suelto o un CR dentro de la
+**Estricto ante la ambigüedad.** Una sola línea vacía antes de la línea de petición se ignora
+(RFC 9112 §2.2); dos dan 400. El esquema de la forma absoluta no distingue mayúsculas. Los remolques
+de un cuerpo por trozos se descartan, pero antes se validan como las cabeceras. Las líneas terminan en CRLF; un LF suelto o un CR dentro de la
 línea dan 400. `Transfer-Encoding` con otra codificación delante de `chunked` da 501, porque no se
 implementa; `chunked` repetido o no al final da 400. `Expect: 100-continue` manda el 100 justo
 antes de leer el cuerpo, y solo si la petición ya pasó todas las comprobaciones.
@@ -122,7 +135,32 @@ python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 0 o negativo sale con 2 sin escuchar.
 
 Resultado en macOS 26.6.2 sobre arm64, con Go 1.26.4: 23 de 23 vectores, 3 de 3 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 59 pruebas que pasan también con `-race`.
+(los ocho de HTTP/2 salen «n/a») y 66 pruebas que pasan también con `-race`.
+
+### Cien cuerpos de un octeto
+
+```python
+import socket, subprocess, sys, time
+
+binario, puerto, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+servidor = subprocess.Popen([binario], stderr=subprocess.DEVNULL, env={"PUERTO": str(puerto)})
+time.sleep(1)
+rss = lambda: subprocess.check_output(["ps", "-o", "rss=", "-p", str(servidor.pid)]).decode().strip()
+print("antes", rss())
+conexiones = []
+for _ in range(n):
+    s = socket.create_connection(("127.0.0.1", puerto))
+    s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10485760\r\n\r\n{")
+    conexiones.append(s)
+time.sleep(2)
+print("con", n, "conexiones", rss())
+servidor.kill()
+```
+
+```bash
+(cd ../ejemplos/go && go build -o /tmp/ejemplo .)
+python3 goteo.py /tmp/ejemplo 18793 100
+```
 
 ## Cómo se cuentan los requisitos
 
@@ -142,4 +180,4 @@ Hoy son 42: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-02
 - El resto del despacho: conversión de variables, middleware, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
 - HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.
-- Un trabajo en CI.
+- El valor de `Host` no se valida más allá de que esté y sea único: el contrato no dice más.

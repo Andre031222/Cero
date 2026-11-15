@@ -41,6 +41,9 @@ func TestHTTP_002_AbsoluteForm(t *testing.T) {
 	if c := aceptada(t, "GET http://x/eco?y=2 HTTP/1.1\r\nHost: x\r\n\r\n").Camino(); c != "/eco" {
 		t.Fatalf("visto %q", c)
 	}
+	if c := aceptada(t, "GET HTTPS://x/eco HTTP/1.1\r\nHost: x\r\n\r\n").Camino(); c != "/eco" {
+		t.Fatalf("el esquema distingue mayúsculas: %q", c)
+	}
 	if c := aceptada(t, "GET http://x HTTP/1.1\r\nHost: x\r\n\r\n").Camino(); c != "/" {
 		t.Fatalf("visto %q", c)
 	}
@@ -184,4 +187,17 @@ func TestLeerJSON(t *testing.T) {
 			t.Errorf("%q: visto %v", malo, err)
 		}
 	}
+}
+
+func TestUnaLineaVaciaAntesDeLaPeticionSeIgnora(t *testing.T) {
+	aceptada(t, "\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	rechazada(t, "\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n", 400)
+}
+
+func TestLosRemolquesSeValidanComoCabeceras(t *testing.T) {
+	trozos := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n"
+	for _, malo := range []string{"X-A: a\r\n b\r\n", "X-A: a\x01b\r\n", "X A: a\r\n", "sin dos puntos\r\n"} {
+		rechazada(t, trozos+malo+"\r\n", 400)
+	}
+	aceptada(t, trozos+"X-A: a\tb\r\n\r\n")
 }

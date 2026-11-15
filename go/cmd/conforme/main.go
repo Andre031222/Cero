@@ -38,7 +38,7 @@ func main() {
 			os.Exit(2)
 		}
 		plazo := time.Duration(ms) * time.Millisecond
-		plazos = cero.Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo}
+		plazos = cero.Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo, Cuerpo: 2 * plazo}
 	}
 	err := cero.Nuevo().
 		Get("/", func(*cero.Peticion) (cero.Respuesta, error) { return cero.Texto("cero, conforme\n"), nil }).
