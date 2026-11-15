@@ -1,0 +1,8 @@
+{
+  "name": "ejemplo",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "cero": "file:../../typescript"
+  }
+}
