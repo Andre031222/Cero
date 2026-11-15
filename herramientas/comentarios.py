@@ -15,11 +15,13 @@ LENGUAJES = {
     ".hpp": "cpp",
     ".h": "cpp",
     ".py": "python",
+    ".php": "php",
 }
 IDENTIFICADOR = re.compile(r"\w+")
 CRUDA_RUST = re.compile(r'(#*)"')
 PREFIJOS_CRUDA_CPP = {"R", "u8R", "uR", "UR", "LR"}
 CODIFICACION = re.compile(r"^#.*coding[:=]\s*[-\w.]+")
+HEREDOC_PHP = re.compile(r"<<<[ \t]*(['\"]?)([A-Za-z_]\w*)\1\n")
 
 
 def fin_de_cadena(s, i, comilla, multilinea):
@@ -123,6 +125,20 @@ def quitar_familia_c(s, lenguaje):
             ultimo = (palabra, j)
             i = j
             continue
+        if lenguaje == "php" and c == "<" and (m := HEREDOC_PHP.match(s, i)):
+            cierre = re.compile(r"^[ \t]*" + m.group(2) + r"\b", re.M).search(s, m.end())
+            fin = n if cierre is None else cierre.end()
+            trozo = s[i:fin]
+            salida.append(trozo)
+            linea += trozo.count("\n")
+            i = fin
+            continue
+        if lenguaje == "php" and c == "#" and not s.startswith("#[", i) and not (i == 0 and s.startswith("#!")):
+            fin = fin_de_comentario_de_linea(s, i, lenguaje)
+            encontrados.append(linea)
+            salida.append(MARCA)
+            i = fin
+            continue
         if c == '"':
             if lenguaje == "java" and s.startswith('"""', i):
                 j = i + 3
@@ -130,7 +146,7 @@ def quitar_familia_c(s, lenguaje):
                     j += 2 if s[j] == "\\" else 1
                 fin = min(n, j + 3)
             else:
-                fin = fin_de_cadena(s, i, '"', lenguaje == "rust")
+                fin = fin_de_cadena(s, i, '"', lenguaje in ("rust", "php"))
                 if fin is None:
                     fin = i + 1
             trozo = s[i:fin]
@@ -147,7 +163,7 @@ def quitar_familia_c(s, lenguaje):
                 salida.append(c)
                 i += 1
                 continue
-            fin = fin_de_cadena(s, i, "'", False)
+            fin = fin_de_cadena(s, i, "'", lenguaje == "php")
             if fin is None:
                 fin = i + 1
             salida.append(s[i:fin])

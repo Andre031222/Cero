@@ -108,6 +108,25 @@ class PruebasComentarios(unittest.TestCase):
         entrada = 'auto s = R"x(a // b)x"; /* c */\n'
         self.assertEqual(quitar(entrada, ".cpp"), 'auto s = R"x(a // b)x";\n')
 
+    def test_php_almohadilla_cadenas_y_heredoc(self):
+        entrada = (
+            "<?php\n"
+            "#[Atributo]\n"
+            "$a = '// no'; # c\n"
+            "$b = \"a\n# no\";\n"
+            "$c = <<<FIN\n  // no\n  FIN;\n"
+            "/* d */ $d = 1; // e\n"
+        )
+        esperado = (
+            "<?php\n"
+            "#[Atributo]\n"
+            "$a = '// no';\n"
+            "$b = \"a\n# no\";\n"
+            "$c = <<<FIN\n  // no\n  FIN;\n"
+            "$d = 1;\n"
+        )
+        self.assertEqual(quitar(entrada, ".php"), esperado)
+
     def test_byte_nulo_en_cadena_se_conserva(self):
         entrada = 'String s = "a\x00b"; // fin\n'
         self.assertEqual(quitar(entrada, ".java"), 'String s = "a\x00b";\n')
