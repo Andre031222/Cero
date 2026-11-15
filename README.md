@@ -193,8 +193,9 @@ caliente no usa reflexión.
 | [`cero-adapter-servlet`](java/cero-adapter-servlet) | La puerta de salida: la misma aplicación en Tomcat sin tocar el código |
 | [`cero-launcher`](java/cero-launcher) | La orden `cero`: `new`, empaquetado en un jar y migraciones |
 
-El núcleo (`cero-http`, `cero-core` y `cero-data`) pesa unos 370 KiB y no declara ninguna
-dependencia externa. El driver JDBC lo pone la aplicación.
+El núcleo no declara ninguna dependencia externa y en `0.9.0-SNAPSHOT` pesa 389 911 bytes (≈ 381
+KiB): `cero-http` 147 791, `cero-core` 188 467 y `cero-data` 53 653, medidos con
+`cd java && mvn -q install && ls -l cero-{http,core,data}/target/*.jar`. El driver JDBC lo pone la aplicación.
 
 El instalador deja la orden `cero` en el PATH:
 

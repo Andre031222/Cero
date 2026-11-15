@@ -12,7 +12,7 @@ funcionalidad y bastante en confianza.
   Además, 220 pruebas de Rust (`cargo test --all`), las 19 suites de C++ (`ctest`) y 253 pruebas
   de Python (`python3 -m unittest discover -s pruebas -t .`), con cero dependencias en el núcleo
   verificadas en cada corrida de CI. Medido en un Mac con arm64.
-- Arranca en ~100 ms dentro de un contenedor y pesa 378 796 bytes (≈ 370 KiB, los tres jars del núcleo). El resto de contendientes, medidos
+- Arranca en ~100 ms dentro de un contenedor y los tres jars del núcleo pesan 389 911 bytes en `0.9.0-SNAPSHOT` (≈ 381 KiB, `ls -l java/cero-{http,core,data}/target/*.jar` tras `mvn -q install`). El resto de contendientes, medidos
   a la vez y en las mismas condiciones, tardan entre 4 y 13 veces más.
 - El endurecimiento HTTP es explícito y está probado: rechaza cabeceras plegadas,
   `Content-Length` duplicado, `Content-Length` junto a `Transfer-Encoding`, `Host` ausente o
