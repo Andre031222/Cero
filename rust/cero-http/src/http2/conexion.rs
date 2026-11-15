@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::mem::take;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::credito::Credito;
@@ -45,6 +45,14 @@ struct Comun {
     por_mandar: Mutex<usize>,
     ultimo: AtomicU32,
     calma: AtomicBool,
+    vuelo: Mutex<Vuelo>,
+    avisa: Condvar,
+}
+
+#[derive(Default)]
+struct Vuelo {
+    hilos: usize,
+    terminados: Vec<u32>,
 }
 
 impl Comun {
@@ -79,6 +87,43 @@ impl Comun {
             s.rota = true;
         }
         self.credito.cerrar();
+    }
+
+    fn ocupada(&self) -> bool {
+        self.vuelo.lock().unwrap().hilos > 0
+    }
+
+    fn recoger(&self) -> Vec<u32> {
+        take(&mut self.vuelo.lock().unwrap().terminados)
+    }
+
+    fn esperar(&self) {
+        drop(self.avisa.wait_while(self.vuelo.lock().unwrap(), |v| v.hilos > 0));
+    }
+}
+
+struct Atendiendo {
+    comun: Arc<Comun>,
+    flujo: u32,
+}
+
+impl Atendiendo {
+    fn nuevo(comun: &Arc<Comun>, flujo: u32) -> Atendiendo {
+        comun.vuelo.lock().unwrap().hilos += 1;
+        Atendiendo { comun: Arc::clone(comun), flujo }
+    }
+
+    fn responder(&self, r: Respuesta, solo_cabeceras: bool) {
+        responder(&self.comun, self.flujo, r, solo_cabeceras);
+    }
+}
+
+impl Drop for Atendiendo {
+    fn drop(&mut self) {
+        let mut vuelo = self.comun.vuelo.lock().unwrap();
+        vuelo.hilos -= 1;
+        vuelo.terminados.push(self.flujo);
+        self.comun.avisa.notify_all();
     }
 }
 
@@ -178,9 +223,6 @@ struct Conexion<F> {
     sesion: Sesion,
     atender: Arc<F>,
     en_curso: HashMap<u32, EnCurso>,
-    hilos: Vec<JoinHandle<()>>,
-    terminados: Sender<u32>,
-    recoger: Receiver<u32>,
 }
 
 impl<F> Conexion<F>
@@ -197,18 +239,11 @@ where
             por_mandar: Mutex::new(0),
             ultimo: AtomicU32::new(0),
             calma: AtomicBool::new(false),
+            vuelo: Mutex::default(),
+            avisa: Condvar::new(),
         });
         comun.salida.lock().unwrap().trama(&ajustes.trama())?;
-        let (terminados, recoger) = channel();
-        Ok(Conexion {
-            comun,
-            sesion: Sesion::nueva(ajustes),
-            atender,
-            en_curso: HashMap::new(),
-            hilos: Vec::new(),
-            terminados,
-            recoger,
-        })
+        Ok(Conexion { comun, sesion: Sesion::nueva(ajustes), atender, en_curso: HashMap::new() })
     }
 
     fn escuchar(&mut self, lectura: &mut TcpStream) {
@@ -217,7 +252,7 @@ where
         while !self.comun.calma.load(Ordering::SeqCst) {
             let queda = (ociosa_desde + inactividad).saturating_duration_since(Instant::now());
             if !hay_datos(lectura, queda) {
-                if self.hilos.iter().any(|h| !h.is_finished()) {
+                if self.comun.ocupada() {
                     ociosa_desde = Instant::now();
                     continue;
                 }
@@ -249,7 +284,7 @@ where
     }
 
     fn digerir(&mut self, trama: Trama) -> bool {
-        for id in self.recoger.try_iter() {
+        for id in self.comun.recoger() {
             self.sesion.respondido(id);
             self.comun.credito.anular(id);
         }
@@ -339,30 +374,18 @@ where
         let peticion = armar(cabeceras, cuerpo);
         let solo_cabeceras = peticion.metodo == "HEAD";
 
-        let suyo = Arc::clone(&self.comun);
+        let atendiendo = Atendiendo::nuevo(&self.comun, flujo);
         let atender = Arc::clone(&self.atender);
-        let avisar = self.terminados.clone();
-        let hilo = thread::Builder::new().spawn(move || {
-            let r = atender(peticion);
-            responder(&suyo, flujo, r, solo_cabeceras);
-            let _ = avisar.send(flujo);
-        });
-        match hilo {
-            Ok(h) => self.hilos.push(h),
-            Err(_) => {
-                self.comun.escribir(&Trama::rst(flujo, Error::Rechazado));
-                self.comun.credito.anular(flujo);
-                let _ = self.terminados.send(flujo);
-            }
+        let hilo = thread::Builder::new().spawn(move || atendiendo.responder(atender(peticion), solo_cabeceras));
+        if hilo.is_err() {
+            self.comun.escribir(&Trama::rst(flujo, Error::Rechazado));
+            self.olvidar(flujo);
         }
-        self.hilos.retain(|h| !h.is_finished());
     }
 
-    fn cerrar(&mut self) {
+    fn cerrar(&self) {
         self.comun.credito.cerrar();
-        for h in self.hilos.drain(..) {
-            let _ = h.join();
-        }
+        self.comun.esperar();
     }
 }
 
@@ -432,11 +455,16 @@ pub fn asomar_preambulo(socket: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
 mod pruebas {
     use super::*;
     use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
     use std::thread::sleep;
 
     const GET_RAIZ: [u8; 3] = [0x82, 0x86, 0x84];
 
     fn conexion() -> Conexion<impl Fn(Peticion) -> Respuesta + Send + Sync + 'static> {
+        con(|_: Peticion| Respuesta::texto("ok"))
+    }
+
+    fn con<F: Fn(Peticion) -> Respuesta + Send + Sync + 'static>(atender: F) -> Conexion<F> {
         let oyente = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut cliente = TcpStream::connect(oyente.local_addr().unwrap()).unwrap();
         thread::spawn(move || {
@@ -444,8 +472,7 @@ mod pruebas {
             while cliente.read(&mut tirar).is_ok_and(|n| n > 0) {}
         });
         let (socket, _) = oyente.accept().unwrap();
-        let atender = Arc::new(|_: Peticion| Respuesta::texto("ok"));
-        Conexion::nueva(socket, Ajustes::default(), atender, Plazos::default(), Limites::default()).unwrap()
+        Conexion::nueva(socket, Ajustes::default(), Arc::new(atender), Plazos::default(), Limites::default()).unwrap()
     }
 
     fn cabeceras(flujo: u32, banderas: u8, carga: &[u8]) -> Trama {
@@ -488,5 +515,23 @@ mod pruebas {
             assert_eq!(c.comun.credito.ventana_de(flujo), None, "H2-046: contestado, su ventana se suelta");
         }
         assert_eq!(c.sesion.activos(), 0);
+    }
+
+    #[test]
+    fn h2_053_la_conexion_espera_a_las_respuestas_en_marcha() {
+        let hechas = Arc::new(AtomicUsize::new(0));
+        let suyas = Arc::clone(&hechas);
+        let mut c = con(move |_: Peticion| {
+            sleep(Duration::from_millis(200));
+            suyas.fetch_add(1, Ordering::SeqCst);
+            Respuesta::texto("ok")
+        });
+        for flujo in [1, 3, 5] {
+            assert!(c.digerir(cabeceras(flujo, FIN_FLUJO, &GET_RAIZ)));
+        }
+        assert!(c.comun.ocupada(), "H2-053: con respuestas en marcha no está ociosa");
+        c.cerrar();
+        assert_eq!(hechas.load(Ordering::SeqCst), 3, "y no se cierra hasta que acaban");
+        assert!(!c.comun.ocupada());
     }
 }
