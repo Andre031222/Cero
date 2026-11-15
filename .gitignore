@@ -1,127 +1,32 @@
-# === Secretos y configuración local ===
-.env
-.env.*
-!.env.example
-appsettings.local.json
-appsettings.Production.json
-appsettings.Staging.json
-client_secret*.json
-*.pem
-*.key
-*.pfx
-secrets.json
+.claude/
+.superpowers/
+Soft_Cero-Web/
+docs/superpowers/
 
-# === Node.js ===
-node_modules/
-.pnpm-store/
-dist/
-build/
-frontend/build/
-.next/
-.turbo/
-*.tsbuildinfo
-npm-debug.log*
-pnpm-debug.log*
-.cache/
-coverage/
-.nyc_output/
-
-# === Python ===
-__pycache__/
-*.py[cod]
-venv/
-.venv/
-env/
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-
-# === Java / Maven ===
 target/
 *.class
-.mvn/wrapper/maven-wrapper.jar
-# jar que arma el guion de despliegue en la raíz
+dependency-reduced-pom.xml
 /ejemplo.jar
+/dist/
 
-# === Rust (fase 3) ===
-# target/ ya está cubierto arriba
 Cargo.lock
 !rust/Cargo.lock
 
-# === C++ (fase 3) ===
-cpp/build/
+build/
 *.o
 *.a
 *.so
 *.dylib
 
-# Nota: benchmarks/results/*.csv SÍ se versiona a propósito — es la línea base
-# medida contra la que se compara la arquitectura nueva.
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+*.egg-info/
+*.pyz
 
-# === .NET / C# ===
-# `bin/` sin anclar también se traga `rust/cero-http/src/bin/`, que es código fuente y no
-# resultado de compilar: en Rust `src/bin/` es donde viven los ejecutables del crate. Se
-# ignoraba el servidor del banco de conformidad y la aplicación de ejemplo.
-bin/
-!rust/*/src/bin/
-obj/
-.vs/
-*.user
-*.suo
-packages/
-*.nupkg
-
-# === Ejecutables / binarios grandes descargados (no son código fuente) ===
-*.exe
-*.msi
-*.zip
-*.7z
-
-# === Logs y temporales ===
-*.log
-logs/
-*.tmp
-*.bak
-
-# === Runtime generado ===
-QRCodes/
-FaceData/
-Photos/
-Uploads/
-uploads/
-Backups/
-minio-data/
-minio/data/
-
-# === Editores / SO ===
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-desktop.ini
-*.swp
-
-# === Paquetes que arma ./cero dist (se rehacen; no se versionan) ===
-/dist/
-
-# El PDF compilado de un paper no se versiona.
-main.pdf
-
-# === Credenciales, nunca ===
-# `settings.xml` es donde Maven guarda el usuario y la contraseña de publicación. Central lo
-# ofrece para descargar y es fácil dejarlo caer en la carpeta del proyecto en vez de en ~/.m2 —
-# pasó una vez. En un repositorio público eso es publicar la llave con la que se firman los
-# artefactos, así que se ignora aquí para que no exista ni la posibilidad.
-settings.xml
-**/settings.xml
-*.gpg
-secring.*
-
-# El jar de un contendiente se instala desde el repositorio local de Maven; no se versiona.
 benchmarks/docker/apps/*/lib/
-dependency-reduced-pom.xml
 
-# LaTeX: el PDF y lo que deja al compilar se rehacen con `make -C papers/<carpeta>`.
 papers/**/*.aux
 papers/**/*.bbl
 papers/**/*.blg
@@ -129,10 +34,27 @@ papers/**/*.log
 papers/**/*.out
 papers/**/*.pdf
 papers/**/*.spl
-.claude/
-.superpowers/
-Soft_Cero-Web/
-docs/superpowers/
+
+*.log
+*.tmp
+*.bak
+*.swp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.json
+settings.xml
+**/settings.xml
+*.gpg
+secring.*
 
 # Los manuscritos se guardan fuera del repositorio
 papers/
