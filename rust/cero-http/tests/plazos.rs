@@ -243,6 +243,34 @@ fn http_026_un_cuerpo_de_mas_no_se_lee() {
     assert_eq!(leer(trozos, 4).unwrap_err(), Rechazo::CuerpoGrande, "HTTP-026: por trozos cuenta la suma");
 }
 
+struct Goteo<'h> {
+    datos: Cursor<Vec<u8>>,
+    mayor_hueco: &'h Cell<usize>,
+}
+
+impl Read for Goteo<'_> {
+    fn read(&mut self, hueco: &mut [u8]) -> std::io::Result<usize> {
+        self.mayor_hueco.set(self.mayor_hueco.get().max(hueco.len()));
+        match self.datos.read(hueco)? {
+            0 => Err(std::io::ErrorKind::TimedOut.into()),
+            n => Ok(n),
+        }
+    }
+}
+
+#[test]
+fn http_026_el_cuerpo_crece_con_lo_que_llega_y_no_con_lo_que_se_anuncia() {
+    for cabecera in ["Content-Length: 10485760", "Transfer-Encoding: chunked"] {
+        let primero = if cabecera.starts_with("Content") { "x" } else { "a00000\r\nx" };
+        let crudo = format!("POST / HTTP/1.1\r\nHost: x\r\n{cabecera}\r\n\r\n{primero}");
+        let mayor_hueco = Cell::new(0);
+        let goteo = Goteo { datos: Cursor::new(crudo.into_bytes()), mayor_hueco: &mayor_hueco };
+        let leida = peticion::leer(&mut BufReader::new(goteo), 10 << 20);
+        assert!(matches!(leida, Err(Rechazo::MalFormada(_))), "{cabecera}: el cuerpo se quedó corto");
+        assert!(mayor_hueco.get() <= 64 << 10, "HTTP-026: {cabecera}, se pidió un hueco de {} octetos", mayor_hueco.get());
+    }
+}
+
 #[test]
 fn las_cabeceras_repetidas_cuentan_para_el_tope() {
     let leer = |crudo: String| peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 1024);

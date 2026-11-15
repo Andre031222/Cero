@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 
 #[derive(Debug, PartialEq)]
 pub enum Rechazo {
@@ -191,11 +191,16 @@ fn leer_cuerpo<R: BufRead>(
     if largo > max_cuerpo as u64 {
         return Err(Rechazo::CuerpoGrande);
     }
-    let mut cuerpo = vec![0u8; largo as usize];
-    lector
-        .read_exact(&mut cuerpo)
-        .map_err(|_| Rechazo::MalFormada("el cuerpo es más corto que content-length"))?;
+    let mut cuerpo = Vec::new();
+    if !anadir(lector, &mut cuerpo, largo as usize) {
+        return Err(Rechazo::MalFormada("el cuerpo es más corto que content-length"));
+    }
     Ok(cuerpo)
+}
+
+fn anadir<R: BufRead>(lector: &mut R, cuerpo: &mut Vec<u8>, cuantos: usize) -> bool {
+    let antes = cuerpo.len();
+    lector.take(cuantos as u64).read_to_end(cuerpo).is_ok() && cuerpo.len() - antes == cuantos
 }
 
 fn leer_por_trozos<R: BufRead>(lector: &mut R, max_cuerpo: usize) -> Result<Vec<u8>, Rechazo> {
@@ -212,9 +217,9 @@ fn leer_por_trozos<R: BufRead>(lector: &mut R, max_cuerpo: usize) -> Result<Vec<
             while !linea(lector)?.is_empty() {}
             return Ok(cuerpo);
         }
-        let mut trozo = vec![0u8; tamano];
-        lector.read_exact(&mut trozo).map_err(|_| Rechazo::MalFormada("trozo incompleto"))?;
-        cuerpo.extend_from_slice(&trozo);
+        if !anadir(lector, &mut cuerpo, tamano) {
+            return Err(Rechazo::MalFormada("trozo incompleto"));
+        }
         if !linea(lector)?.is_empty() {
             return Err(Rechazo::MalFormada("falta el CRLF tras el trozo"));
         }
