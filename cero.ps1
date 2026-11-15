@@ -106,6 +106,7 @@ $Implementaciones = @(
     'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|177|h2'
     'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|48|'
     'csharp|csharp|dotnet|dotnet build -c Release -nologo -v q ;; dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet::Conforme/bin/Release/net10.0/Conforme.dll|Pruebas|53|'
+    'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::cero/conforme.ts|pruebas|46|'
 )
 
 $Ejemplos = @(
@@ -116,6 +117,7 @@ $Ejemplos = @(
     'php|php||php::app.php'
     'go|go|go build -o %OBJ%\hola.exe .|%OBJ%\hola.exe::'
     'csharp|dotnet|dotnet build -c Release -nologo -v q|dotnet::bin/Release/net10.0/Ejemplo.dll'
+    'typescript|node npm|npm install --no-package-lock --no-audit --no-fund -s|node::app.ts'
 )
 
 $Codigo = if ($env:CERO_LANG) { $env:CERO_LANG } elseif ($env:LC_ALL) { $env:LC_ALL } elseif ($env:LANG) { $env:LANG } else { (Get-Culture).Name }
@@ -340,6 +342,7 @@ function ContarPruebas([string] $registro) {
         elseif ($l -match '^test result: .* (\d+) passed;') { $n += [int]$Matches[1] }
         elseif ($l -match 'tests passed.* out of (\d+)$') { $n += [int]$Matches[1] }
         elseif ($l -match '^Ran (\d+) tests? in ') { $n += [int]$Matches[1] }
+        elseif ($l -match '^# pass (\d+)$') { $n += [int]$Matches[1] }
     }
     return $n
 }
