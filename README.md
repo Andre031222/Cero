@@ -137,7 +137,8 @@ Tres principios:
   NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 44,8 MiB, medida como
   dice [su ejemplo](ejemplos/csharp/).
 - **TypeScript** tiene HTTP/1.1 sobre `node:net`, con su propio parser, y ruteo; corre en Node 26
-  sin compilar y sin paquetes de npm. El ejemplo ocupa unos 83 MiB en reposo, casi todos de Node
+  sin compilar y sin paquetes de npm, y se instala como `.js` generado con `node:module`. El ejemplo
+  ocupa unos 49,5 MiB en reposo arrancado como `.js` y unos 74 MiB como `.ts`, casi todos de Node
   ([medido aquí](ejemplos/typescript/LEEME.md#memoria-en-reposo)). No se instala con
   `npm install github:…`: el porqué y lo que sí funciona están en [typescript/](typescript/).
 

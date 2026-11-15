@@ -14,16 +14,24 @@ las interfaces —otra máquina, un contenedor—, añadir `.direccion("0.0.0.0"
 
 ## Empezar en TypeScript
 
-`npm install github:Andre031222/Cero` **no funciona**: npm no instala una subcarpeta de un
-repositorio de git, y Node no quita los tipos de un `.ts` que esté dentro de `node_modules`. Lo
-más simple que funciona es traer la carpeta `typescript/` y enlazarla con `npm install`, que deja un
-enlace simbólico fuera de `node_modules`:
+Lo que se instala es JavaScript generado desde el `.ts` con `node:module`, sin compilador. En una
+línea, con el `.tgz` de `npm pack` subido a una versión de GitHub (todavía no hay ninguna):
+
+```bash
+npm install https://github.com/Andre031222/Cero/releases/download/<versión>/cero-0.9.0.tgz
+```
+
+`npm install github:Andre031222/Cero` no funciona, porque npm no instala una subcarpeta de un
+repositorio de git. Sin tarball, se trae `typescript/`, se empaqueta y se enlaza:
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero
 git -C Cero sparse-checkout set typescript
+node Cero/typescript/empaquetar.ts
 npm install ./Cero/typescript
 ```
+
+El porqué está en [`typescript/LEEME.md`](../../typescript/LEEME.md#instalar).
 
 Y `app.ts`:
 
@@ -52,6 +60,7 @@ Aquí `package.json` apunta a `file:../../typescript`, para que el ejemplo corra
 repositorio. `npm install` solo crea el enlace, sin red:
 
 ```bash
+node ../../typescript/empaquetar.ts
 npm install --no-package-lock
 node --test punta_a_punta.test.ts
 ```
@@ -60,12 +69,18 @@ La prueba arranca `app.ts` en un puerto libre de 127.0.0.1 y comprueba las tres 
 
 ## Memoria en reposo
 
-**Unos 83 MiB de RSS** (85 216, 85 616 y 85 664 KB en tres arranques), recién arrancado y sin
-peticiones, con Node 26.4.0 en macOS 26.6.2 sobre arm64:
+Recién arrancado y sin peticiones, con Node 26.4.0 en macOS 26.6.2 sobre arm64, tres arranques:
+
+| Arranque | RSS |
+|---|---|
+| `node app.js` | **unos 49,5 MiB** (50 640, 50 832 y 50 720 KB) |
+| `node app.ts` | unos 74 MiB (75 312, 75 760 y 75 504 KB) |
 
 ```bash
-PUERTO=18432 node app.ts & P=$!; sleep 1; ps -o rss= -p $P; kill $P
+cp app.ts app.js
+PUERTO=18434 node app.js & P=$!; sleep 1; ps -o rss= -p $P; kill $P
 ```
 
-La mayor parte es de Node: un proceso vacío ocupa unos 44 MiB como `.mjs` y unos 68 MiB como `.ts`.
-El desglose está en [`typescript/LEEME.md`](../../typescript/LEEME.md#memoria).
+`app.js` es el mismo archivo: no lleva anotaciones de tipo. La diferencia es Node, que carga su
+quitador de tipos en cuanto arranca un `.ts`, por pequeño que sea. El desglose está en
+[`typescript/LEEME.md`](../../typescript/LEEME.md#memoria).

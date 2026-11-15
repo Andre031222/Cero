@@ -44,31 +44,44 @@ escuchar. Los plazos y topes se pasan en milisegundos a `Servidor.vacio({ ... })
 | `inactividad` | 10 000 | una conexión keep-alive sin la siguiente petición |
 | `limiteCuerpo` | 10 MiB | el cuerpo, declarado o por trozos (`HTTP-026`) |
 | `maximoConexiones` | 256 | las conexiones abiertas; la siguiente recibe 503 |
+| `plazoAccion` | 30 000 | lo que tarda una acción en responder |
 
 Un valor de 0, negativo, `NaN` o infinito lanza `RangeError` al construir el servidor (`HTTP-025`).
 
-## Instalar desde GitHub
+Una acción que pasa de `plazoAccion` pierde su conexión sin respuesta y el cupo queda libre; la
+promesa no se puede cancelar, y si termina después, su respuesta ya no va a ninguna parte. Es lo
+que hace `handlerTimeoutMillis` en Java, que también cierra el socket. El contrato todavía no tiene
+requisito para esto, y por eso ninguna prueba cita un número.
 
-**`npm install github:Andre031222/Cero` no funciona, y no es un descuido.** Hay dos razones, y cada
-una basta:
+## Instalar
 
-- npm no sabe instalar una subcarpeta de un repositorio de git, y el paquete vive en `typescript/`.
-- Node se niega a quitar los tipos de un archivo que esté dentro de `node_modules`
-  (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). Comprobado con Node 26.4: el mismo paquete copiado
-  dentro de `node_modules` falla, y enlazado desde fuera funciona.
+El código fuente es `.ts`, y lo que se instala es `.js`: `node empaquetar.ts` pasa cada archivo de
+`cero/` por `stripTypeScriptTypes`, de `node:module`, y deja el resultado en `dist/`. No usa nada
+fuera de Node, y `npm pack` lo corre solo (`prepack`). `package.json` exporta `dist/indice.js`.
 
-Lo más simple que sí funciona es traer la carpeta y enlazarla. `npm install` de una carpeta local
-deja un enlace simbólico, y Node resuelve el enlace a la ruta real, que ya no está bajo
-`node_modules`:
+**La instalación en una línea es un tarball**, porque npm no sabe instalar una subcarpeta de un
+repositorio de git y el paquete vive en `typescript/`. Con el `.tgz` que deja `npm pack` subido a
+una versión de GitHub, sería:
+
+```bash
+npm install https://github.com/Andre031222/Cero/releases/download/<versión>/cero-0.9.0.tgz
+```
+
+Comprobado con el `.tgz` en local (`npm install ./cero-0.9.0.tgz` en un proyecto vacío: 9 archivos,
+8,7 kB, responde `{"hola":"mundo"}`). La URL no existe hasta que el autor publique esa versión.
+
+**Sin tarball**, se trae la carpeta, se empaqueta y se enlaza:
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero
 git -C Cero sparse-checkout set typescript
+node Cero/typescript/empaquetar.ts
 npm install ./Cero/typescript
 ```
 
-Después, `import { Servidor } from "cero"`. Sin npm también vale importar la ruta directamente:
-`import { Servidor } from "./Cero/typescript/cero/indice.ts"`.
+`npm install github:Andre031222/Cero` no funciona por lo de la subcarpeta. Y no se podía instalar el
+`.ts` tal cual: Node no quita los tipos de un archivo dentro de `node_modules`
+(`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), comprobado con Node 26.4. Por eso `dist/`.
 
 ## Diseño
 
@@ -86,12 +99,33 @@ que bloquea la CPU detiene a todas. Lo que tarde tiene que ser `await`.
 
 **Ante cada ambigüedad, rechazar y cerrar.** 400, 501 o 505 con `Connection: close`; después se
 cierra la escritura, se descarta lo que siga llegando durante un segundo como mucho y se destruye
-el socket, para que la respuesta no se pierda con un RST. Las respuestas grandes se escriben en
-porciones de 64 KiB esperando a `drain`, y una porción que no sale en `espera` corta la conexión.
+el socket, para que la respuesta no se pierda con un RST. La cabecera y el cuerpo de la respuesta se
+escriben por separado, sin copiar el cuerpo, en porciones de 64 KiB esperando a `drain`; una porción
+que no sale en `espera` corta la conexión.
 
-**La comprobación de comentarios conoce `.ts`.** `herramientas/comentarios.py` trata las plantillas
-entre acentos graves como cadenas, que pueden llevar `//` dentro. Las expresiones regulares
-literales no las distingue: en el código no hay ninguna que contenga `//` ni comillas.
+**Las cabeceras de respuesta se comprueban antes de salir.** El nombre tiene que ser un *token* y el
+valor no puede llevar controles (salvo el tabulador) ni caracteres por encima de `\xff`: la cabeza
+se codifica en latin1, que se queda con el octeto bajo, y `U+010D U+010A` se convertían en CR LF.
+`Respuesta.redirigir` codifica con `%` todo lo que no sea ASCII visible. Un estado fuera de 100–599
+tampoco se envía. Cualquiera de estos fallos da 500.
+
+**Un cuerpo por trozos tiene dos topes.** Los datos, `limiteCuerpo`; y lo que ocupa en el cable
+—tamaños, extensiones, saltos de línea y datos—, el doble. Pasado cualquiera de los dos, 413. Sin
+el segundo, un millón de trozos de un octeto ocupaba 6 MB en el cable y mucha más memoria en el
+servidor. Los trozos se copian a un solo búfer que dobla su tamaño cuando hace falta. Un
+`Content-Length` o un tamaño de trozo que no cabe en el tope, por largo que sea el número, es 413;
+los ceros a la izquierda valen.
+
+**Una promesa rechazada que nadie espera no tumba el proceso.** En Node sí lo tumba por omisión, y
+`CONTRIBUIR.md` dice que un fallo del código de la aplicación nunca lo hace. `escuchar` instala una
+vez un `unhandledRejection` que escribe una línea en `servidor.avisar` y sigue atendiendo. Una
+excepción lanzada fuera de toda promesa —en un `setTimeout`, por ejemplo— sí lo tumba: después de
+eso Node no garantiza que el proceso esté sano.
+
+**La comprobación de comentarios conoce `.ts`.** `herramientas/comentarios.py` sigue las plantillas
+entre acentos graves y, dentro, cada `${…}` como código, con sus propias cadenas, plantillas y
+comentarios. Distingue una expresión regular literal de una división por lo que la precede: tras
+un operador, `(`, `,`, `=`, `return` y parecidos, `/` abre una expresión regular.
 
 ## Pruebas
 
@@ -117,21 +151,44 @@ Da 46: `HTTP-001` a `HTTP-026`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `
 
 ## Memoria
 
-Recién arrancado y sin peticiones, el ejemplo de [`ejemplos/typescript`](../ejemplos/typescript)
-ocupa **unos 83 MiB de memoria residente** (85 216, 85 616 y 85 664 KB en tres arranques; 85 840 KB
-tras una petición). Medido en macOS 26.6.2 sobre arm64 con Node 26.4.0:
+El mismo ejemplo de tres rutas, recién arrancado y sin peticiones, en tres formas. Tres arranques
+de cada una, en macOS 26.6.2 sobre arm64 con Node 26.4.0:
+
+| Aplicación | Cero | RSS en reposo |
+|---|---|---|
+| `app.js` | `dist/*.js` | **unos 49,5 MiB** (50 640, 50 832 y 50 720 KB) |
+| `app.ts` | `dist/*.js` | unos 74 MiB (75 312, 75 760 y 75 504 KB) |
+| `app.ts` | `cero/*.ts` | unos 82 MiB (83 120, 84 992 y 82 336 KB) |
 
 ```bash
-PUERTO=18432 node app.ts & P=$!; sleep 1; ps -o rss= -p $P; kill $P
+PUERTO=18434 node app.js & P=$!; sleep 1; ps -o rss= -p $P; kill $P
 ```
 
-Casi todo es Node, no Cero. En la misma máquina, un proceso que solo hace `setInterval` ocupa unos
-44 MiB como `.mjs` y unos 68 MiB como `.ts` (44 640 y 69 872 KB): quitar los tipos al vuelo cuesta
-unos 25 MiB, y Cero añade unos 15. Es la cifra más alta de las cinco implementaciones, por encima de
-los 57 MiB de Java.
+`app.js` es `app.ts` sin anotaciones de tipo; el ejemplo no tiene ninguna, así que basta con
+copiarlo. Casi todo es Node: en la misma máquina, un proceso que solo hace `setInterval` ocupa
+unos 44 MiB como `.mjs` (44 640 KB) y unos 68 MiB como `.ts` (69 872 KB). Quitar los tipos al vuelo
+cuesta unos 25 MiB, y lo paga quien arranque un `.ts`, sea suyo o de Cero; Cero añade unos 6 MiB.
+Incluso como `.js` es la cifra más alta junto con Java (57 MiB).
+
+**Bajo abuso**, con `cero/conforme.ts` y el pico de RSS muestreado cada 50 ms, antes y después de la
+revisión que añadió el tope del cable y la escritura sin copia:
+
+| Abuso | Antes | Después |
+|---|---|---|
+| 1 conexión, 10 millones de trozos `1\r\na\r\n` | 1 686 416 KB | 141 328 KB, 413 |
+| 4 conexiones, lo mismo | 4 395 088 KB | 196 816 KB, 413 |
+| 100 clientes que piden `/descarga` (32 MiB) y no leen | 2 191 184 KB | 124 096 KB |
+
+```bash
+python3 ../benchmarks/memoria-abuso.py trozos 1 18700 node cero/conforme.ts
+python3 ../benchmarks/memoria-abuso.py lentos 100 18701 node cero/conforme.ts
+```
+
+Una corrida de cada una. Repetidas, las de después dieron 109 504 KB y 123 232 KB: el pico varía con
+el momento en que pasa el recolector, pero se queda en el mismo orden.
 
 ## Lo que falta
 
-HTTP/2, sesiones, seguridad transversal, observabilidad, middleware y manejadores de error
+Un requisito en `spec/` para el plazo de la acción. HTTP/2, sesiones, seguridad transversal, observabilidad, middleware y manejadores de error
 (`RUT-027` a `RUT-031`), la conversión de variables a tipos (`RUT-014` a `RUT-018`) y el saneado de
 nombres de descarga (`RUT-022`).
