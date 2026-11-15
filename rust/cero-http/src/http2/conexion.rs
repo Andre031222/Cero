@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -147,6 +147,7 @@ struct EnCurso {
     cuerpo: Vec<u8>,
 }
 
+
 fn hay_datos(socket: &mut TcpStream, cuanto: Duration) -> bool {
     if socket.set_read_timeout(Some(cuanto.max(Duration::from_millis(1)))).is_err() {
         return false;
@@ -165,127 +166,185 @@ where
     F: Fn(Peticion) -> Respuesta + Send + Sync + 'static,
 {
     let mut lectura = socket.try_clone()?;
-    let par = Ajustes::del_rfc();
-    let comun = Arc::new(Comun {
-        salida: Mutex::new(Salida { socket, max_trama: par.max_trama as usize, plazos, rota: false }),
-        credito: Credito::nuevo(par.ventana_inicial),
-        plazos,
-        limites,
-        por_mandar: Mutex::new(0),
-        ultimo: AtomicU32::new(0),
-        calma: AtomicBool::new(false),
-    });
-    let mut sesion = Sesion::nueva(ajustes);
-
-    comun.salida.lock().unwrap().trama(&ajustes.trama())?;
-
-    let mut en_curso: HashMap<u32, EnCurso> = HashMap::new();
-    let mut hilos: Vec<JoinHandle<()>> = Vec::new();
-    let (terminados, recoger) = channel::<u32>();
-    let mut ociosa_desde = Instant::now();
-
-    while !comun.calma.load(Ordering::SeqCst) {
-        let queda = (ociosa_desde + plazos.inactividad).saturating_duration_since(Instant::now());
-        if !hay_datos(&mut lectura, queda) {
-            if hilos.iter().any(|h| !h.is_finished()) {
-                ociosa_desde = Instant::now();
-                continue;
-            }
-            comun.escribir(&Trama::goaway(sesion.ultimo(), Error::Ninguno));
-            break;
-        }
-        lectura.set_read_timeout(Some(plazos.inactividad))?;
-        let trama = match Trama::leer(&mut lectura, sesion.ajustes.max_trama) {
-            Ok(t) => t,
-            Err(fallo) => {
-                if fallo.codigo != Error::Ninguno {
-                    comun.escribir(&Trama::goaway(0, fallo.codigo));
-                }
-                break;
-            }
-        };
-        if comun.calma.load(Ordering::SeqCst) {
-            break;
-        }
-        if matches!(trama.tipo, HEADERS | CONTINUATION | DATA) {
-            ociosa_desde = Instant::now();
-        }
-
-        for id in recoger.try_iter() {
-            sesion.respondido(id);
-        }
-
-        let recibido = sesion.recibir(trama);
-        comun.ultimo.store(sesion.ultimo(), Ordering::SeqCst);
-        let (acciones, _cortado) = match recibido {
-            Ok(x) => x,
-            Err(fallo) => {
-                comun.escribir(&Trama::goaway(0, fallo.codigo));
-                break;
-            }
-        };
-        let mut seguir = true;
-
-        for accion in acciones {
-            match accion {
-                Accion::Escribir(t) => {
-                    if t.tipo == SETTINGS && t.banderas & RECONOCE != 0 {
-                        comun.salida.lock().unwrap().max_trama = sesion.par.max_trama as usize;
-                    }
-                    if !comun.escribir(&t) {
-                        return Ok(());
-                    }
-                }
-                Accion::Anulado(id) => {
-                    en_curso.remove(&id);
-                    comun.credito.anular(id);
-                }
-                Accion::Credito { flujo, cuanto } => {
-                    if !comun.credito.ampliar(flujo, cuanto) {
-                        seguir = desbordada(&comun, flujo);
-                    }
-                }
-                Accion::Reajustar(delta) => {
-                    if !comun.credito.reajustar(delta) {
-                        seguir = desbordada(&comun, 0);
-                    }
-                }
-                Accion::Peticion { flujo, cabeceras, fin } => {
-                    if anuncia_de_mas(&cabeceras, limites.cuerpo) {
-                        cuerpo_de_mas(&comun, &mut sesion, flujo);
-                        continue;
-                    }
-                    comun.credito.abrir(flujo);
-                    en_curso.insert(flujo, EnCurso { cabeceras, cuerpo: Vec::new() });
-                    if fin {
-                        lanzar(&mut hilos, &comun, &atender, &terminados, &mut en_curso, flujo);
-                    }
-                }
-                Accion::Cuerpo { flujo, datos, fin } => {
-                    let Some(c) = en_curso.get_mut(&flujo) else { continue };
-                    if datos.len() > limites.cuerpo - c.cuerpo.len() {
-                        en_curso.remove(&flujo);
-                        cuerpo_de_mas(&comun, &mut sesion, flujo);
-                        continue;
-                    }
-                    c.cuerpo.extend_from_slice(&datos);
-                    if fin {
-                        lanzar(&mut hilos, &comun, &atender, &terminados, &mut en_curso, flujo);
-                    }
-                }
-            }
-        }
-        if !seguir {
-            break;
-        }
-    }
-
-    comun.credito.cerrar();
-    for h in hilos {
-        let _ = h.join();
-    }
+    let mut conexion = Conexion::nueva(socket, ajustes, atender, plazos, limites)?;
+    conexion.escuchar(&mut lectura);
+    conexion.cerrar();
     despedirse(&mut lectura);
     Ok(())
+}
+
+struct Conexion<F> {
+    comun: Arc<Comun>,
+    sesion: Sesion,
+    atender: Arc<F>,
+    en_curso: HashMap<u32, EnCurso>,
+    hilos: Vec<JoinHandle<()>>,
+    terminados: Sender<u32>,
+    recoger: Receiver<u32>,
+}
+
+impl<F> Conexion<F>
+where
+    F: Fn(Peticion) -> Respuesta + Send + Sync + 'static,
+{
+    fn nueva(socket: TcpStream, ajustes: Ajustes, atender: Arc<F>, plazos: Plazos, limites: Limites) -> io::Result<Self> {
+        let par = Ajustes::del_rfc();
+        let comun = Arc::new(Comun {
+            salida: Mutex::new(Salida { socket, max_trama: par.max_trama as usize, plazos, rota: false }),
+            credito: Credito::nuevo(par.ventana_inicial),
+            plazos,
+            limites,
+            por_mandar: Mutex::new(0),
+            ultimo: AtomicU32::new(0),
+            calma: AtomicBool::new(false),
+        });
+        comun.salida.lock().unwrap().trama(&ajustes.trama())?;
+        let (terminados, recoger) = channel();
+        Ok(Conexion {
+            comun,
+            sesion: Sesion::nueva(ajustes),
+            atender,
+            en_curso: HashMap::new(),
+            hilos: Vec::new(),
+            terminados,
+            recoger,
+        })
+    }
+
+    fn escuchar(&mut self, lectura: &mut TcpStream) {
+        let inactividad = self.comun.plazos.inactividad;
+        let mut ociosa_desde = Instant::now();
+        while !self.comun.calma.load(Ordering::SeqCst) {
+            let queda = (ociosa_desde + inactividad).saturating_duration_since(Instant::now());
+            if !hay_datos(lectura, queda) {
+                if self.hilos.iter().any(|h| !h.is_finished()) {
+                    ociosa_desde = Instant::now();
+                    continue;
+                }
+                self.comun.escribir(&Trama::goaway(self.sesion.ultimo(), Error::Ninguno));
+                return;
+            }
+            if lectura.set_read_timeout(Some(inactividad)).is_err() {
+                return;
+            }
+            let trama = match Trama::leer(lectura, self.sesion.ajustes.max_trama) {
+                Ok(t) => t,
+                Err(fallo) => {
+                    if fallo.codigo != Error::Ninguno {
+                        self.comun.escribir(&Trama::goaway(0, fallo.codigo));
+                    }
+                    return;
+                }
+            };
+            if self.comun.calma.load(Ordering::SeqCst) {
+                return;
+            }
+            if matches!(trama.tipo, HEADERS | CONTINUATION | DATA) {
+                ociosa_desde = Instant::now();
+            }
+            if !self.digerir(trama) {
+                return;
+            }
+        }
+    }
+
+    fn digerir(&mut self, trama: Trama) -> bool {
+        for id in self.recoger.try_iter() {
+            self.sesion.respondido(id);
+        }
+        let recibido = self.sesion.recibir(trama);
+        self.comun.ultimo.store(self.sesion.ultimo(), Ordering::SeqCst);
+        match recibido {
+            Ok((acciones, _cortado)) => acciones.into_iter().all(|a| self.aplicar(a)),
+            Err(fallo) => {
+                self.comun.escribir(&Trama::goaway(0, fallo.codigo));
+                false
+            }
+        }
+    }
+
+    fn aplicar(&mut self, accion: Accion) -> bool {
+        let comun = Arc::clone(&self.comun);
+        match accion {
+            Accion::Escribir(t) => {
+                if t.tipo == SETTINGS && t.banderas & RECONOCE != 0 {
+                    comun.salida.lock().unwrap().max_trama = self.sesion.par.max_trama as usize;
+                }
+                comun.escribir(&t)
+            }
+            Accion::Anulado(id) => {
+                self.en_curso.remove(&id);
+                comun.credito.anular(id);
+                true
+            }
+            Accion::Credito { flujo, cuanto } => comun.credito.ampliar(flujo, cuanto) || desbordada(&comun, flujo),
+            Accion::Reajustar(delta) => comun.credito.reajustar(delta) || desbordada(&comun, 0),
+            Accion::Peticion { flujo, cabeceras, fin } => {
+                if anuncia_de_mas(&cabeceras, comun.limites.cuerpo) {
+                    self.cuerpo_de_mas(flujo);
+                    return true;
+                }
+                comun.credito.abrir(flujo);
+                self.en_curso.insert(flujo, EnCurso { cabeceras, cuerpo: Vec::new() });
+                if fin {
+                    self.lanzar(flujo);
+                }
+                true
+            }
+            Accion::Cuerpo { flujo, datos, fin } => {
+                let Some(c) = self.en_curso.get_mut(&flujo) else { return true };
+                if datos.len() > comun.limites.cuerpo - c.cuerpo.len() {
+                    self.en_curso.remove(&flujo);
+                    self.cuerpo_de_mas(flujo);
+                    return true;
+                }
+                c.cuerpo.extend_from_slice(&datos);
+                if fin {
+                    self.lanzar(flujo);
+                }
+                true
+            }
+        }
+    }
+
+    fn cuerpo_de_mas(&mut self, flujo: u32) {
+        let bloque = cabeceras_de_respuesta(413, &[("content-length".into(), "0".into())]);
+        self.comun.escribir(&Trama { tipo: HEADERS, banderas: FIN_CABECERAS | FIN_FLUJO, flujo, carga: bloque });
+        self.comun.escribir(&Trama::rst(flujo, Error::Ninguno));
+        self.comun.credito.anular(flujo);
+        self.sesion.desechar(flujo);
+    }
+
+    fn lanzar(&mut self, flujo: u32) {
+        let Some(EnCurso { cabeceras, cuerpo }) = self.en_curso.remove(&flujo) else { return };
+        let peticion = armar(cabeceras, cuerpo);
+        let solo_cabeceras = peticion.metodo == "HEAD";
+
+        let suyo = Arc::clone(&self.comun);
+        let atender = Arc::clone(&self.atender);
+        let avisar = self.terminados.clone();
+        let hilo = thread::Builder::new().spawn(move || {
+            let r = atender(peticion);
+            responder(&suyo, flujo, r, solo_cabeceras);
+            let _ = avisar.send(flujo);
+        });
+        match hilo {
+            Ok(h) => self.hilos.push(h),
+            Err(_) => {
+                self.comun.escribir(&Trama::rst(flujo, Error::Rechazado));
+                self.comun.credito.anular(flujo);
+                let _ = self.terminados.send(flujo);
+            }
+        }
+        self.hilos.retain(|h| !h.is_finished());
+    }
+
+    fn cerrar(&mut self) {
+        self.comun.credito.cerrar();
+        for h in self.hilos.drain(..) {
+            let _ = h.join();
+        }
+    }
 }
 
 fn anuncia_de_mas(cabeceras: &[(String, String)], tope: usize) -> bool {
@@ -294,14 +353,6 @@ fn anuncia_de_mas(cabeceras: &[(String, String)], tope: usize) -> bool {
         .find(|(n, _)| n == "content-length")
         .and_then(|(_, v)| v.parse::<u64>().ok())
         .is_some_and(|largo| largo > tope as u64)
-}
-
-fn cuerpo_de_mas(comun: &Comun, sesion: &mut Sesion, flujo: u32) {
-    let bloque = cabeceras_de_respuesta(413, &[("content-length".into(), "0".into())]);
-    comun.escribir(&Trama { tipo: HEADERS, banderas: FIN_CABECERAS | FIN_FLUJO, flujo, carga: bloque });
-    comun.escribir(&Trama::rst(flujo, Error::Ninguno));
-    comun.credito.anular(flujo);
-    sesion.desechar(flujo);
 }
 
 fn despedirse(socket: &mut TcpStream) {
@@ -323,39 +374,6 @@ fn desbordada(comun: &Comun, flujo: u32) -> bool {
         return false;
     }
     comun.escribir(&Trama::rst(flujo, Error::ControlDeFlujo))
-}
-
-fn lanzar<F>(
-    hilos: &mut Vec<JoinHandle<()>>,
-    comun: &Arc<Comun>,
-    atender: &Arc<F>,
-    terminados: &Sender<u32>,
-    en_curso: &mut HashMap<u32, EnCurso>,
-    flujo: u32,
-) where
-    F: Fn(Peticion) -> Respuesta + Send + Sync + 'static,
-{
-    let Some(EnCurso { cabeceras, cuerpo }) = en_curso.remove(&flujo) else { return };
-    let peticion = armar(cabeceras, cuerpo);
-    let solo_cabeceras = peticion.metodo == "HEAD";
-
-    let suyo = Arc::clone(comun);
-    let atender = Arc::clone(atender);
-    let avisar = terminados.clone();
-    let hilo = thread::Builder::new().spawn(move || {
-        let r = atender(peticion);
-        responder(&suyo, flujo, r, solo_cabeceras);
-        let _ = avisar.send(flujo);
-    });
-    match hilo {
-        Ok(h) => hilos.push(h),
-        Err(_) => {
-            comun.escribir(&Trama::rst(flujo, Error::Rechazado));
-            comun.credito.anular(flujo);
-            let _ = terminados.send(flujo);
-        }
-    }
-    hilos.retain(|h| !h.is_finished());
 }
 
 fn armar(cabeceras: Vec<(String, String)>, cuerpo: Vec<u8>) -> Peticion {
