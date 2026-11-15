@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -540,6 +541,7 @@ PRUEBA(h2c_lee_el_ascenso) {
     COMPRUEBA(pide_h2c(p), "h2c");
     COMPRUEBA(base64url("AAMAAABk") == string{"\x00\x03\x00\x00\x00\x64", 6}, "h2c: base64url");
     COMPRUEBA(!base64url("A*").has_value(), "h2c: base64url inválido");
+    COMPRUEBA(!base64url("AAMAAABkA").has_value(), "H2-058: un último grupo de un carácter no es base64url");
     p.cabeceras.erase("http2-settings");
     COMPRUEBA(!pide_h2c(p), "h2c: sin HTTP2-Settings no hay ascenso");
 }
@@ -778,6 +780,7 @@ unsigned short puerto() {
         thread{[elegido] {
             cero::Servidor{}
                 .get("/", [](const cero::Contexto&) { return "cero"; })
+                .post("/eco", [](const cero::Contexto& c) { return c.peticion.cuerpo; })
                 .escuchar(elegido);
         }}.detach();
         return elegido;
@@ -836,6 +839,60 @@ PRUEBA(h2c_por_upgrade_en_el_mismo_puerto) {
     COMPRUEBA(primera_ && primera_->tipo == kSettings, "h2c: H2-027 también aquí");
     const auto r = c.hasta(kHeaders);
     COMPRUEBA(r && r->flujo == 1 && estado(*r) == "200", "h2c: la petición es el flujo 1");
+}
+
+string pedir_cambio(string_view inicio, string_view ajustes) {
+    return string{inicio} + "Host: a\r\nConnection: Upgrade, HTTP2-Settings, close\r\n"
+           "Upgrade: h2c\r\nHTTP2-Settings: " + string{ajustes} + "\r\n\r\n";
+}
+
+map<uint32_t, string> ascender_junto(string_view inicio, string_view cuerpo) {
+    Cliente c{conectar()};
+    c.mandar(pedir_cambio(inicio, "AAMAAABk") + string{cuerpo} + string{kPreambulo} +
+             Trama{kSettings, 0, 0, ""}.octetos() +
+             Trama{kHeaders, kFinCabeceras | kFinFlujo, 3, codificar(get())}.octetos());
+    map<uint32_t, string> cuerpos;
+    if (!c.linea().starts_with("HTTP/1.1 101")) return cuerpos;
+    while (c.linea().size() > 1) {
+    }
+    int terminados = 0;
+    while (terminados < 2) {
+        const auto x = c.trama();
+        if (!x) break;
+        if (x->tipo == kData) cuerpos[x->flujo] += x->carga;
+        if ((x->tipo == kData || x->tipo == kHeaders) && x->fin_flujo()) ++terminados;
+    }
+    return cuerpos;
+}
+
+PRUEBA(h2_056_lo_que_llega_con_el_cambio_no_se_pierde) {
+    auto cuerpos = ascender_junto("GET / HTTP/1.1\r\n", "");
+    COMPRUEBA(cuerpos[1] == "cero" && cuerpos[3] == "cero", "H2-056: preámbulo y tramas en la misma escritura");
+    cuerpos = ascender_junto("POST /eco HTTP/1.1\r\nContent-Length: 5\r\n", "hola!");
+    COMPRUEBA(cuerpos[1] == "hola!" && cuerpos[3] == "cero", "H2-056: el cuerpo llega entero al flujo 1");
+    cuerpos = ascender_junto("POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n",
+                             "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
+    COMPRUEBA(cuerpos[1] == "abcde" && cuerpos[3] == "cero", "H2-056: también troceado");
+}
+
+string sin_cambio(string_view inicio, string_view ajustes) {
+    Cliente c{conectar()};
+    c.mandar(pedir_cambio(inicio, ajustes));
+    return c.linea();
+}
+
+PRUEBA(h2_057_en_http10_no_hay_cambio) {
+    COMPRUEBA(sin_cambio("GET / HTTP/1.0\r\n", "AAMAAABk").find(" 200") != string::npos,
+              "H2-057: se atiende sin cambiar");
+}
+
+PRUEBA(h2_058_un_http2_settings_mal_formado_no_cambia) {
+    COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AA*AAABk").starts_with("HTTP/1.1 200"),
+              "H2-058: fuera del alfabeto");
+    COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AAMAAABkA").starts_with("HTTP/1.1 200"),
+              "H2-058: un último grupo de un carácter");
+    COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AAMAAA").starts_with("HTTP/1.1 200"),
+              "H2-058: una carga que no mide un múltiplo de seis");
 }
 
 PRUEBA(h2_048_el_goaway_se_puede_leer) {
