@@ -9,7 +9,7 @@ funcionalidad y bastante en confianza.
   (`cd java && mvn -q install`): 483 en `cero-http`, 785 en `cero-core`, 344 en `cero-data`, 29 en
   `cero-test`, 35 en `cero-adapter-servlet`, 59 en `ejemplo` y 12 en `cero-launcher`. Sin motores
   `MotorTests` se omite —y lo dice— y `cero-data` se queda en 250, así que en local salen 1 653.
-  Además, 220 pruebas de Rust (`cargo test --all`), las 19 suites de C++ (`ctest`) y 315 pruebas
+  Además, 220 pruebas de Rust (`cargo test --all`), las 19 suites de C++ (`ctest`) y 324 pruebas
   de Python (`python3 -m unittest discover -s pruebas -t .`), con cero dependencias en el núcleo
   verificadas en cada corrida de CI. Medido en un Mac con arm64.
 - Arranca en ~100 ms dentro de un contenedor y los tres jars del núcleo pesan 389 911 bytes en `0.9.0-SNAPSHOT` (≈ 381 KiB, `ls -l java/cero-{http,core,data}/target/*.jar` tras `mvn -q install`). El resto de contendientes, medidos

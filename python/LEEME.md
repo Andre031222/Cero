@@ -6,7 +6,7 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y observabilidad.
-**23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 315 pruebas propias y 122 requisitos
+**23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 324 pruebas propias y 122 requisitos
 citados: todos los del contrato salvo los 55 de HTTP/2 y cinco que se retiran. Medido con
 `./cero verificar --sin-motores` en un Apple M1 Pro con Python 3.14.
 
@@ -18,7 +18,7 @@ citados: todos los del contrato salvo los 55 de HTTP/2 y cinco que se retiran. M
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 83 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
 | 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 3 de 3 ataques de HTTP/1.1 · 10 pruebas |
-| 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 37 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
+| 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 46 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
 | — | HTTP/2 | pendiente · `H2-001`–`H2-055` |
 
 ## Empezar en Python
@@ -282,15 +282,28 @@ router.post("/alta", vincular(alta))
   admite, y `float` no acepta `nan` ni `inf`.
 - El resto sale de la consulta. Ausente, recibe su defecto; sin defecto, `None`; y `?orden=`
   llega como `""`, no como ausente (`RUT-016`). Más de 100 campos en la consulta es 400.
-- Un parámetro anotado con una `dataclass` recibe el cuerpo JSON (`RUT-017`), con los campos
-  anidados y los tipos simples comprobados: falta un campo obligatorio o uno tiene otro tipo, 400.
+- Un parámetro anotado con una `dataclass` recibe el cuerpo JSON (`RUT-017`). Cada campo se
+  comprueba contra su anotación: `str`, `int`, `float`, `bool`, `list`, `dict`, `list[T]`,
+  `dict[str, T]`, `T | None` y otras `dataclass`, también anidadas o que se contienen a sí mismas.
+  Un campo que no admite `None` rechaza `null`. Falta un campo obligatorio, sobra uno con
+  `init=False` o uno tiene otro tipo: 400 que nombra el campo (`falta direccion.ciudad`). Si falla
+  el `__post_init__`, 400 con `el cuerpo no es válido`, sin el mensaje interno. Una anotación que no
+  se sabe comprobar falla con `TypeError` al registrar.
+- **Asignación masiva:** un campo con valor por omisión también lo puede fijar el cliente. Si una
+  `dataclass` tiene campos que el cliente no debe tocar (`rol`, `es_admin`), la entrada va en otra
+  `dataclass` que no los tenga.
+- El JSON del cuerpo se lee igual en todo Cero, con `vincular`, con `peticion.json()` y con
+  `validado`: UTF-8, sin `NaN` ni `Infinity`, sin números que se salgan de un decimal (`1e999`), sin
+  claves repetidas y con el límite de anidamiento del intérprete; lo que no cumple es 400. Y
+  `en_json` nunca escribe `NaN`: si una acción lo devuelve, es un 500, que es un fallo del programa.
 - `Cabecera("X-Token")` como defecto vincula una cabecera; ausente queda en `None` (`RUT-018`).
 - Un parámetro llamado `peticion`, o anotado `Peticion`, recibe la petición.
 - Lo que no se puede vincular (`list`, `*args`, solo posicional) falla con `TypeError` al
   registrar, no al atender.
 
 **Responder.** Una cadena es texto plano y un `dict`, una lista o una `dataclass` es JSON
-(`RUT-019`); `None` es 204 (`RUT-020`); `redirigir("/destino")` es 302 con `Location` (`RUT-021`), y
+(`RUT-019`); `None` es 204 (`RUT-020`); `redirigir("/destino")` es 302 con `Location` (`RUT-021`), con lo que no es ASCII visible
+codificado por ciento (`/☃` sale `/%E2%98%83`, y un salto de línea no llega a la cabecera), y
 `descarga(datos, nombre)` pone `Content-Disposition` con el nombre saneado (`RUT-022`): se queda con
 lo que va tras la última barra, cambia por `_` todo lo que no sea letra o cifra ASCII, punto, guion o
 espacio, y si el nombre traía tildes añade `filename*` codificado. Ni comillas, ni `;`, ni saltos de
@@ -310,9 +323,12 @@ respuesta pasa por las mismas capas (`RUT-030`), pero un verbo no admitido sigue
 (`RUT-031`). El CSRF vale también para el manejador por defecto: un `POST` sin token a una ruta que
 no existe no se cuela por ahí.
 
-Una excepción que escapa de la acción sube por las capas sin convertirse en respuesta, y el 500 se
-hace fuera de ellas, para que lo que la acción escribió en la sesión no se guarde. Por eso el 500
-no lleva las cabeceras que pongan las capas; las de seguridad, sí.
+Los fallos se traducen en dos sitios con la misma regla: alrededor de la acción, para que las
+capas vean la respuesta, y alrededor de toda la cadena, para lo que lanza una capa. Un `Rechazo` en
+una capa conserva su estado y los manejadores de `manejar()` también lo ven. Lo que nadie maneja se
+convierte en 500 fuera de las capas, para que lo que la acción escribió en la sesión no se guarde;
+por eso ese 500 no lleva las cabeceras que pongan las capas. Las de seguridad van en todas. La
+cadena de capas se arma una vez, en `usar()`, no en cada petición.
 
 **Dependencias.** `Dependencias` es un contenedor pequeño: `registrar(clave, fabrica)` y
 `obtener(clave)`, con una instancia por clave. Un ciclo lanza `Ciclo` con la cadena entera
@@ -409,7 +425,7 @@ La primera versión tenía una prueba que llamaba a `responder` con `HTTP/1.0`, 
 despacho nuevo sí hay algo que puede fallar, que es justo lo que `spec/sesiones.md` avisa: más de un
 camino de salida. La prueba que cita `SES-010` abre la sesión en una acción, en el manejador por
 defecto y en una acción que lanza y recoge un manejador de error, todo detrás de una capa, y en los
-tres casos la cookie sale y la petición siguiente la reconoce. Si la emisión se moviera a uno solo
+tres casos, en HTTP/1.0 y en HTTP/1.1, la cookie sale y la petición siguiente la reconoce. Si la emisión se moviera a uno solo
 de esos caminos, la prueba falla.
 
 La otra mitad, que la cookie salga sobre h2, **sigue sin probarse**: la biblioteca estándar no habla
