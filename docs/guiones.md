@@ -1,6 +1,8 @@
 # Guiones y integración continua
 
-Los guiones y el YAML de CI no llevan comentarios. Lo que explicaban está aquí.
+Ningún guion lleva comentarios: ni `cero`, ni el YAML de CI, ni los instaladores que se sirven en
+`cero.ginit.dev`, ni los que rehacen las imágenes ([`imagenes/LEEME.md`](imagenes/LEEME.md)). Lo
+que explicaban está aquí.
 
 ## La orden `cero`
 
@@ -26,12 +28,54 @@ mensajes sale de `CERO_LANG` y, si no está, del entorno; sin traducción cae al
   esté en git no es un error, solo significa que no hay red de seguridad.
 - Python solo lo pide `migrar`.
 
+## Los instaladores
+
+[`instalar.sh`](instalar.sh) (macOS y Linux) y [`instalar.ps1`](instalar.ps1) (Windows) son los
+que sirve `cero.ginit.dev` como texto plano, para poder leerlos antes de correrlos:
+
+```bash
+curl -fsSL https://cero.ginit.dev/instalar | sh
+curl -fsSL https://cero.ginit.dev/instalar | sh -s -- --con-pruebas
+irm https://cero.ginit.dev/instalar.ps1 | iex
+& ([scriptblock]::Create((irm https://cero.ginit.dev/instalar.ps1))) -ConPruebas
+```
+
+Hacen lo mismo, en ocho pasos:
+
+1. **Lo que hace falta.** Detectan el sistema, la arquitectura y el gestor de paquetes, y exigen
+   `curl`, `tar`, Java 25 o superior y Maven. Si falta algo, dan la orden concreta para instalarlo
+   en ese sistema, no una lista de posibilidades. Avisan si el JDK no lleva la corrección de JSSE.
+2. **Qué versión.** Piden `<base>/version` y rechazan lo que no sean dígitos y puntos.
+3. **Bajarlo.** `cero-<versión>.tar.gz` (en Windows, el `.zip`) de `<base>/estaticos/`.
+4. **Comprobar la huella.** Comparan el `sha256` del paquete con `<base>/estaticos/<paquete>.sha256`
+   y paran si no coincide. Si la máquina no tiene con qué calcularlo, lo avisan.
+5. **Extraer** en `~/.cero/cero-<versión>` (`%LOCALAPPDATA%\Cero` en Windows).
+6. **Compilar** con `mvn install`, que deja los artefactos en `~/.m2`; sin pruebas, salvo que se
+   pida `--con-pruebas` / `-ConPruebas`.
+7. **Dejar la orden a mano.** Un `cero` en `~/.local/bin` (`cero.cmd` en la carpeta `bin` de la
+   instalación, en Windows) que llama siempre a la versión en uso, por el enlace `actual`. En
+   Windows se añade esa carpeta al `PATH` del usuario; en macOS y Linux, si no está en el `PATH`, se
+   dice qué línea poner en qué perfil.
+8. **Comprobar que sirve** con `cero estado`.
+
+No piden contraseña ni administrador y no escriben fuera de la carpeta personal. `--detectar` /
+`-Detectar` enseña qué sistema, arquitectura y Java ven, y termina; `--sin-color` / `-SinColor`
+da salida plana. Sin terminal, con `NO_COLOR`, con `TERM=dumb` o en CI no escriben ni un escape, y
+los glifos solo salen si la consola sabe pintar UTF-8. El idioma sale de `CERO_LANG` o del entorno,
+con el castellano de respaldo. `CERO_BASE`, `CERO_HOME` y, en macOS y Linux, `CERO_BIN` cambian
+de dónde bajan, dónde extraen y dónde dejan la orden. La versión tiene que ser solo dígitos y
+puntos, así que una `-SNAPSHOT` no se puede instalar así.
+
 ## Integración continua
 
 [`.github/workflows/pruebas.yml`](../.github/workflows/pruebas.yml) tiene un trabajo por cosa que
 se juzga:
 
-- **`comentarios`:** `herramientas/comentarios.py --verificar` debe dar cero.
+- **`comentarios`:** `herramientas/comentarios.py --verificar` debe dar cero en el código Java,
+  Rust, C++ y Python, también el de `benchmarks/`, `spec/banco/` y `docs/imagenes/`. Los guiones
+  (`.sh`, `.ps1`, `.cmd`, `cero`), el YAML de CI, los `Dockerfile` y los `pom.xml`, `.toml` y
+  `CMakeLists.txt` los mira `herramientas/verificar-orden.sh`, que es la línea «orden» de
+  `./cero verificar`.
 - **`nucleo` (Java).** Corre en Linux con PostgreSQL y MySQL reales. Sin las bases, `MotorTests` se
   omite en silencio y la corrida miente por omisión, así que un paso falla si algún motor quedó sin
   alcanzar. La matriz tiene solo JDK 25 porque el `javac` de 21 no acepta un objetivo mayor que el

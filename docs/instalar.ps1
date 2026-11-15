@@ -1,15 +1,3 @@
-<#
-    Instalador de Cero para Windows.
-
-        irm https://cero.ginit.dev/instalar.ps1 | iex
-
-    Detecta el sistema, la arquitectura y el gestor de paquetes; baja el paquete, comprueba su
-    huella, lo compila, deja los artefactos en ~\.m2 y la orden `cero` en el PATH del usuario.
-    No necesita administrador y no escribe fuera de tu perfil.
-
-    Con pruebas:  & ([scriptblock]::Create((irm https://cero.ginit.dev/instalar.ps1))) -ConPruebas
-    Solo detectar: ... -Detectar
-#>
 [CmdletBinding()]
 param(
     [switch] $ConPruebas,
@@ -19,7 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ProgressPreference    = 'SilentlyContinue'   # la barra nativa de Invoke-WebRequest la frena mucho
+$ProgressPreference    = 'SilentlyContinue'
 
 $JavaMinimo = 25
 $Total      = 8
@@ -28,7 +16,6 @@ $Raiz = if ($env:CERO_HOME) { $env:CERO_HOME }
         else { Join-Path $HOME '.cero' }
 $Bin  = Join-Path $Raiz 'bin'
 
-# ─── detección ──────────────────────────────────────────────────────────────────────────
 $Arq = switch -Regex ("$([Runtime.InteropServices.RuntimeInformation]::OSArchitecture)") {
     'Arm64' { 'arm64' }; 'X64' { 'x86_64' }; 'X86' { 'x86' }; default { "$_" }
 }
@@ -76,16 +63,12 @@ function VersionJava {
     return 0
 }
 
-# ─── pintura ────────────────────────────────────────────────────────────────────────────
-# Sin terminal, con NO_COLOR, con TERM=dumb o dentro de integración continua: líneas planas,
-# ni un escape ni un retorno de carro.
 $EnCi = @('CI','GITHUB_ACTIONS','GITLAB_CI','JENKINS_URL','BUILDKITE','TEAMCITY_VERSION','TF_BUILD') |
         Where-Object { [Environment]::GetEnvironmentVariable($_) }
 $Vivo = -not $SinColor -and -not $EnCi -and -not $env:NO_COLOR -and $env:TERM -ne 'dumb' `
         -and $Host.UI.RawUI -and -not [Console]::IsOutputRedirected
 $e = [char]27
 if ($Vivo) {
-    # El azul de la marca (#38bdf8). Windows Terminal habla truecolor; la consola vieja no.
     $Acento = if ($env:WT_SESSION -or $env:COLORTERM -in 'truecolor','24bit') {
         '{0}[38;2;56;189;248m' -f $e } else { '{0}[38;5;75m' -f $e }
     $Tenue='{0}[38;5;245m' -f $e; $Verde='{0}[38;5;71m'  -f $e
@@ -94,14 +77,10 @@ if ($Vivo) {
     $Acento=''; $Tenue=''; $Verde=''; $Rojo=''; $Fuerte=''; $Fin=''
 }
 
-# Glifos UTF-8 solo si la consola los sabe pintar; si no, ASCII.
 $Utf = [Console]::OutputEncoding.WebName -match 'utf'
 if ($Utf) { $Giros = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'.ToCharArray(); $Lleno='━'; $Vacio='─'; $Ok='✓'; $No='✗' }
 else      { $Giros = '|/-\'.ToCharArray();           $Lleno='#'; $Vacio='-'; $Ok='+'; $No='x' }
 
-# ─── idioma ─────────────────────────────────────────────────────────────────────────────
-# El instalador es lo primero que alguien ve de Cero, y hasta ahora solo hablaba castellano.
-# `CERO_LANG` manda sobre la cultura de la consola, para forzarlo en un guion o en CI.
 $Idioma = if ($env:CERO_LANG) { "$env:CERO_LANG" } else { "$PSUICulture" }
 $Idioma = if ($Idioma -match '^(?i)es') { 'es' } else { 'en' }
 
@@ -231,7 +210,6 @@ $TextosEn = @{
     'f-guia'        = 'Full guide:'
 }
 
-# Sin traduccion cae al castellano: un hueco tiene que verse raro, no quedarse en blanco.
 function T([string] $clave) {
     $v = if ($Idioma -eq 'en') { $TextosEn[$clave] } else { $null }
     if (-not $v) { $v = $TextosEs[$clave] }
@@ -292,8 +270,6 @@ function Marca {
     Escribe ''
 }
 
-# Corre algo largo enseñando el paso y un giro. La salida va a un fichero: solo se enseña si
-# falla. El finally devuelve el cursor aunque corten con Ctrl-C.
 function Girando([string] $registro, [string] $orden, [string[]] $argumentos) {
     $inicio = Get-Date
     $proc = Start-Process -FilePath $orden -ArgumentList $argumentos -NoNewWindow -PassThru `
@@ -322,7 +298,6 @@ function Girando([string] $registro, [string] $orden, [string[]] $argumentos) {
     return $proc.ExitCode
 }
 
-# ─── solo detectar ──────────────────────────────────────────────────────────────────────
 if ($Detectar) {
     Marca
     $jv = VersionJava
@@ -342,7 +317,6 @@ if ($Detectar) {
     exit 0
 }
 
-# ─── 1 · lo que hace falta ──────────────────────────────────────────────────────────────
 Marca
 Paso (T 'p-entorno')
 
@@ -377,14 +351,12 @@ $mavenV = ((& cmd.exe /c 'mvn -v' 2>$null) | Select-Object -First 1)
 Bien (T 'b-entorno') "$DetalleSo - Java $javaV"
 if (JdkAfectado) { Aviso (T 'a-jdk') (T 'a-jdk-nota') }
 
-# ─── 2 · qué versión ────────────────────────────────────────────────────────────────────
 Paso (T 'p-version')
 try { $version = (Invoke-RestMethod -Uri "$Base/version" -TimeoutSec 20).ToString().Trim() }
 catch { Muere ((T 'e-sin-red') -f $Base) }
 if ($version -notmatch '^[0-9][0-9.]*$') { Muere ("{0}: '{1}'" -f (T 'e-version'), $version) }
 Bien (T 'b-version') "Cero $version"
 
-# ─── 3 · bajarlo ────────────────────────────────────────────────────────────────────────
 $paquete = "cero-$version.zip"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("cero-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
@@ -395,7 +367,6 @@ try { Invoke-WebRequest -Uri "$Base/estaticos/$paquete" -OutFile $zip -TimeoutSe
 catch { Muere ((T 'e-descarga') -f "$Base/estaticos/$paquete") }
 Bien (T 'b-descargado') ("{0} - {1} KB" -f $paquete, [int]((Get-Item $zip).Length / 1KB))
 
-# ─── 4 · comprobar la huella ────────────────────────────────────────────────────────────
 Paso (T 'p-huella')
 try { $esperada = ((Invoke-RestMethod -Uri "$Base/estaticos/$paquete.sha256" -TimeoutSec 20) -split '\s+')[0] }
 catch { Muere (T 'e-sin-huella') }
@@ -405,7 +376,6 @@ if ($real -ne $esperada.ToLower()) {
 }
 Bien (T 'b-huella') "sha256 $($real.Substring(0,16))..."
 
-# ─── 5 · extraer ────────────────────────────────────────────────────────────────────────
 Paso (T 'p-extrayendo')
 $destino = Join-Path $Raiz "cero-$version"
 if (Test-Path $destino) { Remove-Item $destino -Recurse -Force }
@@ -414,18 +384,15 @@ Expand-Archive -Path $zip -DestinationPath $Raiz -Force
 if (-not (Test-Path $destino)) { Muere ((T 'e-contenido') -f "cero-$version") }
 Bien (T 'b-extraido') $destino
 
-# ─── 6 · compilar ───────────────────────────────────────────────────────────────────────
 Paso $(if ($ConPruebas) { T 'p-compilando-t' } else { T 'p-compilando' })
 $pom = Join-Path $destino 'java\pom.xml'
 $mvnArgs = @('-B', '-q', '-f', $pom, 'install')
 if (-not $ConPruebas) { $mvnArgs += '-DskipTests' }
 $registro = Join-Path $tmp 'mvn.log'
-# mvn en Windows es un .cmd, asi que va por cmd.exe
 $codigo = Girando $registro 'cmd.exe' (@('/c', 'mvn') + $mvnArgs)
 if ($codigo -ne 0) { Muere (T 'e-compilar') $registro }
 Bien (T 'b-compilado') ((T 'd-modulos') -f $script:Segundos)
 
-# ─── 7 · dejar la orden a mano ──────────────────────────────────────────────────────────
 Paso (T 'p-instalando')
 $actual = Join-Path $Raiz 'actual'
 if (Test-Path $actual) { Remove-Item $actual -Recurse -Force }
@@ -433,7 +400,6 @@ Copy-Item -Path $destino -Destination $actual -Recurse
 New-Item -ItemType Directory -Path $Bin -Force | Out-Null
 @"
 @echo off
-rem Generado por el instalador de Cero. Apunta siempre a la version en uso.
 call "$actual\cero.cmd" %*
 "@ | Set-Content -Path (Join-Path $Bin 'cero.cmd') -Encoding ASCII
 
@@ -445,13 +411,11 @@ if ($pathUsuario -notlike "*$Bin*") {
 $env:Path = "$env:Path;$Bin"
 Bien (T 'b-orden') (Join-Path $Bin 'cero.cmd')
 
-# ─── 8 · comprobar que sirve ────────────────────────────────────────────────────────────
 Paso (T 'p-comprobando')
 & cmd.exe /c "`"$Bin\cero.cmd`" estado" *> $null
 if ($LASTEXITCODE -ne 0) { Muere (T 'e-no-responde') }
 Bien (T 'b-comprobado') (T 'd-responde')
 
-# ─── resumen ────────────────────────────────────────────────────────────────────────────
 Escribe ''
 Escribe ("  {0}{1}{2}{3}" -f $Verde, $Fuerte, ((T 'f-instalado') -f $version), $Fin)
 Escribe ''

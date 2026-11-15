@@ -1,15 +1,4 @@
 #!/bin/sh
-# Instalador de Cero para macOS y Linux.
-#
-#   curl -fsSL https://cero.ginit.dev/instalar | sh
-#
-# Detecta el sistema, la arquitectura y el gestor de paquetes; baja el paquete, comprueba su
-# huella, lo compila, deja los artefactos en ~/.m2 y la orden `cero` en el PATH. No pide
-# contraseña y no escribe fuera de $HOME.
-#
-#   --con-pruebas   corre las pruebas durante la instalación (~90 s más)
-#   --sin-color     salida plana, para registros y CI
-#   --detectar      enseña qué sistema, arquitectura y Java ve, y termina
 set -eu
 
 BASE="${CERO_BASE:-https://cero.ginit.dev}"
@@ -26,14 +15,14 @@ for arg in "$@"; do
     --sin-color)   NO_COLOR=1 ;;
     --detectar)    SOLO_DETECTAR=si ;;
     -h|--ayuda|--help)
-      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      printf '%s\n' 'curl -fsSL https://cero.ginit.dev/instalar | sh -s -- [opciones]' '' \
+        '  --con-pruebas   corre las pruebas durante la instalación' \
+        '  --sin-color     salida plana, para registros y CI' \
+        '  --detectar      enseña qué sistema, arquitectura y Java ve, y termina'
       exit 0 ;;
   esac
 done
 
-# ─── pintura ────────────────────────────────────────────────────────────────────────────
-# Sin terminal, con TERM=dumb, con NO_COLOR o dentro de integración continua no se escribe
-# ni un escape: un registro de CI lleno de restos de spinner no sirve para leer nada.
 EN_CI=no
 for v in CI GITHUB_ACTIONS GITLAB_CI JENKINS_URL BUILDKITE TEAMCITY_VERSION TF_BUILD; do
   eval "val=\${$v:-}"
@@ -42,8 +31,6 @@ done
 
 if [ -t 1 ] && [ "$EN_CI" = no ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
   VIVO=si
-  # El acento es el azul de la marca (#38bdf8). En 256 colores no existe, así que se usa el
-  # más cercano; con truecolor va el exacto.
   case "${COLORTERM:-}" in
     truecolor|24bit) ACENTO='\033[38;2;56;189;248m' ;;
     *)               ACENTO='\033[38;5;75m' ;;
@@ -57,8 +44,6 @@ else
   OCULTA=''; MUESTRA=''; BORRA=''
 fi
 
-# Los glifos solo si la configuración regional es UTF-8; si no, una tty de Linux con LANG=C
-# los pinta como basura.
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
   *UTF-8*|*utf-8*|*UTF8*|*utf8*)
     GIROS='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'; NGIROS=10; LLENO='━'; VACIO='─'; OK='✓'; NO='✗' ;;
@@ -68,16 +53,11 @@ esac
 
 p() { printf "$@"; }
 
-# ── Idioma ──────────────────────────────────────────────────────────────────────────────────
-#
-# El instalador es lo primero que alguien ve de Cero, y hasta ahora solo hablaba castellano.
-# `CERO_LANG` manda sobre el entorno, para forzarlo en un guion o en integración continua.
 case "${CERO_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in
   es*|ES*) IDIOMA=es ;;
   *)       IDIOMA=en ;;
 esac
 
-# Sin traducción cae al castellano: un hueco tiene que verse raro, no quedarse en blanco.
 t() {
   v=""
   [ "$IDIOMA" = en ] && v=$(texto_en "$1")
@@ -232,7 +212,6 @@ barra() {
   printf '%s' "$b"
 }
 
-# En vivo la línea se reescribe sobre sí misma; en plano se imprime una vez y ya está.
 paso() {
   PASO=$((PASO + 1))
   ETIQUETA="$1"
@@ -243,7 +222,6 @@ paso() {
   fi
 }
 
-# %-28s cuenta bytes, así que con acentos la columna se descuadra: se rellena a mano.
 rellena() {
   n=$(printf '%s' "$1" | wc -m | tr -d ' ')
   printf '%s' "$1"
@@ -261,7 +239,6 @@ bien() {
 aviso() { p "${BORRA}  ${ACENTO}!${FIN}  %s${TENUE}%s${FIN}\n" "$(rellena "$1" 26)" "${2:-}"; }
 mal()   { p "${BORRA}  ${ROJO}%s  %s${FIN}\n" "$NO" "$1" >&2; }
 
-# El cursor vuelve siempre, también si cortan con Ctrl-C a mitad del giro.
 HIJO=
 TMP=
 limpiar() {
@@ -273,8 +250,6 @@ trap limpiar EXIT
 trap 'limpiar; exit 130' INT
 trap 'limpiar; exit 143' TERM HUP
 
-# Corre una orden larga. La salida va a un fichero: si acaba bien no se enseña, y si falla
-# se enseña entera.
 girando() {
   registro="$1"; shift
   inicio=$(date +%s)
@@ -320,7 +295,6 @@ marca() {
   p "        ${ACENTO}·${FIN}   ${ACENTO}|${FIN}   ${ACENTO}·${FIN}\n\n"
 }
 
-# ─── detección ──────────────────────────────────────────────────────────────────────────
 NUCLEO=$(uname -s)
 case "$(uname -m)" in
   arm64|aarch64)        ARQ=arm64 ;;
@@ -343,7 +317,6 @@ case "$NUCLEO" in
     DETALLE_SO="macOS ${VERSION_SO:-?} · $MARCA_CPU ($ARQ)" ;;
   Linux)
     SISTEMA=Linux
-    # `.` es un builtin especial: si falla con `set -e` mata el intérprete pese al `||`.
     DISTRO=Linux
     [ -r /etc/os-release ] && DISTRO=$(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release | head -1)
     [ -n "$DISTRO" ] || DISTRO=Linux
@@ -376,7 +349,6 @@ for g in brew port apt-get dnf yum pacman zypper apk emerge xbps-install nix-env
   if command -v "$g" >/dev/null 2>&1; then GESTOR="$g"; break; fi
 done
 
-# La orden concreta para ESTE sistema, no una lista de posibilidades.
 orden_java() {
   case "$GESTOR" in
     brew)    printf 'brew install openjdk@%s maven && sudo ln -sfn "$(brew --prefix)/opt/openjdk@%s/libexec/openjdk.jdk" /Library/Java/JavaVirtualMachines/openjdk-%s.jdk' "$JAVA_MINIMO" "$JAVA_MINIMO" "$JAVA_MINIMO" ;;
@@ -437,7 +409,6 @@ if [ "$SOLO_DETECTAR" = si ]; then
   exit 0
 fi
 
-# ─── 1 · lo que hace falta ──────────────────────────────────────────────────────────────
 marca
 paso "$(t p-entorno)"
 
@@ -471,7 +442,6 @@ if jdk_afectado "$JDK_COMPLETO"; then
   aviso "$(t a-jdk)" "$(printf "$(t a-jdk-nota)" "$JDK_COMPLETO")"
 fi
 
-# ─── 2 · qué versión ────────────────────────────────────────────────────────────────────
 paso "$(t p-version)"
 VERSION=$(curl -fsSL --max-time 20 "$BASE/version" 2>/dev/null) || \
   muere "$(printf "$(t e-sin-red)" "$BASE")"
@@ -480,7 +450,6 @@ case "$VERSION" in
 esac
 bien "$(t b-version)" "Cero $VERSION"
 
-# ─── 3 · bajarlo ────────────────────────────────────────────────────────────────────────
 PAQUETE="cero-$VERSION.tar.gz"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cero.XXXXXX")
 
@@ -491,7 +460,6 @@ girando "$TMP/curl.log" \
 KB=$(( $(wc -c < "$TMP/$PAQUETE") / 1024 ))
 bien "$(t b-descargado)" "$PAQUETE · ${KB} KB"
 
-# ─── 4 · comprobar la huella ────────────────────────────────────────────────────────────
 paso "$(t p-huella)"
 ESPERADA=$(curl -fsSL --max-time 20 "$BASE/estaticos/$PAQUETE.sha256" 2>/dev/null | cut -d' ' -f1) \
   || muere "$(t e-sin-huella)"
@@ -512,7 +480,6 @@ else
   bien "$(t b-huella)" "sha256 $(printf '%s' "$REAL" | cut -c1-16)…"
 fi
 
-# ─── 5 · extraer ────────────────────────────────────────────────────────────────────────
 paso "$(t p-extrayendo)"
 DESTINO="$RAIZ/cero-$VERSION"
 mkdir -p "$RAIZ"
@@ -521,7 +488,6 @@ tar -xzf "$TMP/$PAQUETE" -C "$RAIZ" || muere "$(t e-extraer)"
 [ -d "$DESTINO" ] || muere "$(printf "$(t e-contenido)" "cero-$VERSION")"
 bien "$(t b-extraido)" "$DESTINO"
 
-# ─── 6 · compilar ───────────────────────────────────────────────────────────────────────
 if [ "$PRUEBAS" = si ]; then
   paso "$(t p-compilando-t)"
   girando "$TMP/mvn.log" mvn -B -q -f "$DESTINO/java/pom.xml" install \
@@ -534,24 +500,20 @@ else
   bien "$(t b-compilado)" "$(printf "$(t d-modulos)" "${SEGUNDOS:-?}")"
 fi
 
-# ─── 7 · dejar la orden a mano ──────────────────────────────────────────────────────────
 paso "$(t p-instalando)"
 ln -sfn "$DESTINO" "$RAIZ/actual"
 mkdir -p "$BIN"
 cat > "$BIN/cero" <<GUION
 #!/bin/sh
-# Generado por el instalador de Cero. Apunta siempre a la versión en uso.
 exec "$RAIZ/actual/cero" "\$@"
 GUION
 chmod +x "$BIN/cero"
 bien "$(t b-orden)" "$BIN/cero"
 
-# ─── 8 · comprobar que sirve ────────────────────────────────────────────────────────────
 paso "$(t p-comprobando)"
 "$BIN/cero" estado >/dev/null 2>&1 || muere "$(t e-no-responde)"
 bien "$(t b-comprobado)" "$(t d-responde)"
 
-# ─── resumen ────────────────────────────────────────────────────────────────────────────
 p "\n  ${VERDE}${FUERTE}$(t f-instalado)${FIN}\n\n" "$VERSION"
 p "  %s %s\n" "$(rellena "$(t f-sistema)" 12)" "$DETALLE_SO"
 p "  %s %s\n" "$(rellena "$(t f-java)" 12)" "$JAVA_V · $MAVEN_V"

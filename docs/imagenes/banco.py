@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Dibuja banco.png a partir del CSV del banco, en los dos temas.
-
-La imagen anterior se quedó cuatro versiones atrás —seguía diciendo «LuxCore» y
-citando cifras de agosto— porque se dibujó a mano y no había forma de rehacerla.
-Esta lee `benchmarks/results/raw-docker.csv`, así que no puede desviarse de lo medido:
-
-    python3 docs/imagenes/banco.py
-"""
 
 import csv
 import pathlib
@@ -37,7 +29,6 @@ NEGRITA = ImageFont.truetype("/System/Library/Fonts/Menlo.ttc", 17)
 
 
 def medianas():
-    """Mediana por framework y métrica. El CSV trae una fila por repetición."""
     crudo = {}
     with open(CSV, newline="") as f:
         for r in csv.DictReader(f):
@@ -55,7 +46,6 @@ def panel(d, t, x, y, ancho, titulo, pie, datos, fmt, mejor_es_menor):
     y += 40
     orden = sorted(datos.items(), key=lambda kv: kv[1], reverse=not mejor_es_menor)
     tope = max(datos.values())
-    # «Spring Boot» es el rótulo más largo: si la columna no le llega, pisa la barra.
     rotulo = 8 + max(MONO.getlength(NOMBRES[k]) for k in datos)
     cifra = 86
     for nombre, valor in orden:
