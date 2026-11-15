@@ -197,6 +197,41 @@ escapados y **sin el `\n` final**: `2026-11-20T21:02:04.123+00:00 ERROR cero GET
 RuntimeException: mensaje en app.php:12`. Quien la partía o la volvía a escribir tal cual tiene que
 añadir el salto de línea. `->registro()` acepta también un `Registro`.
 
+### Rust suelta lo que guardaba de un flujo cortado
+
+En HTTP/2, `Sesion::recibir` avisa con un `Cortado` cuando corta un flujo, por ejemplo porque su
+cuerpo no mide lo que dijo `content-length` (`H2-043`), pero la conexión no lo leía: la petición a
+medias y la ventana de crédito del flujo se quedaban hasta que se cerraba la conexión. Un cliente
+podía abrir y cortar flujos sin parar en una sola conexión y hacer crecer la memoria sin tope. Lo
+mismo pasaba con un flujo que se desbordaba de crédito (`H2-041`): recibía `RST_STREAM` y se
+quedaba guardado. Y la ventana de cada flujo contestado no se soltaba nunca, aunque eso es una
+entrada de un mapa por flujo y con 100 000 peticiones en una conexión no se distingue en la RSS.
+Ahora los tres casos olvidan el flujo como lo hace C++. Los hilos de los flujos se cuentan con un
+contador y una condvar en lugar de guardar cada `JoinHandle`; la lista ya se podaba al lanzar cada
+hilo, así que eso no cambia la memoria, solo quita el recorrido. La conexión sigue sin cerrarse
+hasta que acaban.
+
+En HTTP/1.1, la línea de una cabecera que repetía nombre no contaba para el tope de 100: se
+añadía al valor de la anterior y el tope solo veía nombres distintos. Ahora cuenta cada línea,
+como en C++, y la que pasa de 100 recibe 431.
+
+    macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor, rustc release
+    antes = b61dd46, ahora = esta versión; dos corridas de cada una, conforme en 127.0.0.1
+
+    python3 rust/mediciones/flujos-cortados.py <puerto> rust/target/release/conforme 20000
+    (20 000 flujos en una conexión, cada uno con 4 KB de cabeceras y cortado por H2-043)
+
+                 RSS al empezar     RSS tras los 20 000 flujos
+    antes           1.8 MB              96.8-97.0 MB
+    ahora           1.8 MB               1.7-2.0 MB
+
+    python3 rust/mediciones/cabeceras-repetidas.py <puerto> rust/target/release/conforme 20000
+    (una petición con 20 000 líneas `X-Repe` de 100 octetos)
+
+                 respuesta     tiempo        RSS
+    antes          200        1.1-3.1 s    139-145 MB
+    ahora          431        0.00 s       1.9 MB
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026

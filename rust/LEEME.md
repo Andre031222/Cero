@@ -312,7 +312,11 @@ crédito, y el candado cogido por trama para no parar a los demás flujos mientr
 crédito. Si el sistema no da un hilo más, ni el servidor ni la conexión caen: el flujo se
 rechaza con `RST_STREAM REFUSED_STREAM`, y una conexión nueva se cierra, como en C++; antes
 `thread::spawn` entraba en pánico y una conexión de más tumbaba el proceso
-(`tests/sin_hilos.rs`, que agota los hilos de verdad). `:authority` pasa a `host`. El preámbulo se ojea sin consumirlo. `credito.rs` está aparte
+(`tests/sin_hilos.rs`, que agota los hilos de verdad). Un flujo cortado, desbordado o ya
+contestado se olvida: su petición a medias y su crédito salen de la conexión en ese momento, no
+al cerrarla. Los hilos en marcha se cuentan, y la conexión no termina hasta que la cuenta llega a
+cero; las pruebas de eso miran dentro de `Conexion` y por eso están en el mismo `conexion.rs`.
+`:authority` pasa a `host`. El preámbulo se ojea sin consumirlo. `credito.rs` está aparte
 porque lo gastan varios hilos y lo repone el que lee. En `hpack.rs`, el índice 1 es la entrada más
 reciente; una entrada que no cabe vacía la tabla (§4.4); el entero de longitud variable tiene tope
 de cinco septetos; el codificador no indexa. `hpack_tablas.rs` son tablas estáticas, tomadas de los apéndices A y B del RFC 7541 y no generadas por ningún guion; las respaldan la prueba de la suma de Kraft y los vectores del apéndice C.
