@@ -57,6 +57,7 @@ final class Http2Tests {
         Check.group("HTTP/2 · las tres puertas");
         porUpgrade();
         upgradeEnUnaEscritura();
+        sinCambio();
         porAlpn();
         apagado();
     }
@@ -154,6 +155,44 @@ final class Http2Tests {
                     "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", "abcde",
                     "H2-056: y también si llega troceado");
         }
+    }
+
+    private static void sinCambio() throws Exception {
+        ServerOptions opciones = ServerOptions.builder().host("127.0.0.1").port(0).build();
+        try (Server s = Server.start(opciones, Http2Tests::rutas, ErrorReporter.silent())) {
+            Check.that("H2-057: una petición HTTP/1.0 con Upgrade: h2c se atiende por HTTP/1.0",
+                    Fixture.raw(s.port(), pedirCambio("HTTP/1.0", "AAMAAABk")).endsWith("hola por HTTP/1.0"));
+            Check.that("H2-058: con un HTTP2-Settings que no es base64url se atiende por HTTP/1.1",
+                    Fixture.raw(s.port(), pedirCambio("HTTP/1.1", "AA*AAABk")).endsWith("hola por HTTP/1.1"));
+            Check.that("H2-058: ni con un último grupo de un solo carácter",
+                    Fixture.raw(s.port(), pedirCambio("HTTP/1.1", "AAMAAABkA")).endsWith("hola por HTTP/1.1"));
+            Check.that("H2-058: ni con una carga que no mide un múltiplo de seis",
+                    Fixture.raw(s.port(), pedirCambio("HTTP/1.1", "AAMAAA")).endsWith("hola por HTTP/1.1"));
+        }
+
+        ServerOptions conTls = ServerOptions.builder().host("127.0.0.1").port(0)
+                .tls(Tls.fromKeystore(Fixture.keystore(), "cerotest".toCharArray())).build();
+        try (Server s = Server.start(conTls, Http2Tests::rutas, ErrorReporter.silent());
+             var socket = (SSLSocket) Fixture.trustEverything().getSocketFactory()
+                     .createSocket("127.0.0.1", s.port())) {
+            socket.setSoTimeout(5_000);
+            SSLParameters p = socket.getSSLParameters();
+            p.setApplicationProtocols(new String[] { "http/1.1" });
+            socket.setSSLParameters(p);
+            socket.getOutputStream().write(pedirCambio("HTTP/1.1", "AAMAAABk").getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            String respuesta = new String(socket.getInputStream().readAllBytes(), StandardCharsets.US_ASCII);
+            Check.that("H2-059: sobre TLS, Upgrade: h2c se ignora y se atiende por HTTP/1.1",
+                    respuesta.startsWith("HTTP/1.1 200") && respuesta.endsWith("hola por HTTP/1.1"));
+        }
+    }
+
+    private static String pedirCambio(String version, String ajustes) {
+        return "GET / " + version + "\r\n"
+                + "Host: 127.0.0.1\r\n"
+                + "Connection: Upgrade, HTTP2-Settings, close\r\n"
+                + "Upgrade: h2c\r\n"
+                + "HTTP2-Settings: " + ajustes + "\r\n\r\n";
     }
 
     private static void ascenderJunto(int puerto, String inicio, String cuerpo, String esperado,
