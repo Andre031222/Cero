@@ -356,6 +356,7 @@ optional<string> base64url(string_view texto) {
             salida += static_cast<char>((acumulado >> bits) & 0xff);
         }
     }
+    if (bits == 6) return nullopt;
     return salida;
 }
 
