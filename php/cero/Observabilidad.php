@@ -85,8 +85,8 @@ final class Sumidero
             $destino = $archivo;
         } elseif (is_callable($destino)) {
             $destino = $destino(...);
-        } elseif ($destino !== null && !(is_resource($destino) && get_resource_type($destino) === 'stream')) {
-            throw new InvalidArgumentException('el destino tiene que ser un camino, un flujo abierto o una función, y es ' . get_debug_type($destino));
+        } elseif ($destino !== null && !(is_resource($destino) && get_resource_type($destino) === 'stream' && strpbrk(stream_get_meta_data($destino)['mode'], 'waxc+') !== false)) {
+            throw new InvalidArgumentException('el destino tiene que ser un camino, un flujo abierto para escribir o una función, y es ' . get_debug_type($destino));
         }
         $this->destino = $destino ?? $flujo;
     }
@@ -172,8 +172,8 @@ final class Salud
         public readonly float $reposo = 10,
         public readonly float $vigencia = 5,
     ) {
-        if (!($plazo > 0) || !($reposo > 0) || !($vigencia > 0)) {
-            throw new InvalidArgumentException('el plazo, el reposo y la vigencia de la salud tienen que ser mayores que 0');
+        if (!($plazo > 0) || !($reposo > 0) || !($vigencia > 0) || !is_finite($plazo + $reposo + $vigencia)) {
+            throw new InvalidArgumentException('el plazo, el reposo y la vigencia de la salud tienen que ser mayores que 0 y finitos');
         }
         $this->arranque = hrtime(true);
     }

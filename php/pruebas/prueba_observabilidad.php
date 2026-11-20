@@ -639,3 +639,15 @@ function prueba_observar_por_el_socket_salud_metricas_y_acceso(): void
         unlink($archivo);
     }
 }
+
+function prueba_obs_la_vigencia_infinita_y_un_flujo_de_solo_lectura_se_rechazan(): void
+{
+    lanza(InvalidArgumentException::class, fn() => new Cero\Salud(vigencia: INF), 'vigencia infinita');
+    lanza(InvalidArgumentException::class, fn() => new Cero\Salud(plazo: INF), 'plazo infinito');
+    $lectura = fopen(__FILE__, 'r');
+    try {
+        lanza(InvalidArgumentException::class, fn() => new Cero\Acceso($lectura), 'flujo de solo lectura');
+    } finally {
+        fclose($lectura);
+    }
+}
