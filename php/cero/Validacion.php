@@ -32,7 +32,7 @@ final class Campo
         $es = match ($this->tipo) {
             'string' => is_string($valor),
             'int' => is_int($valor),
-            'float' => is_int($valor) || is_float($valor),
+            'float' => is_int($valor) || (is_float($valor) && is_finite($valor)),
             'bool' => is_bool($valor),
         };
         if (!$es) {
@@ -61,7 +61,7 @@ function validado(array $esquema, callable $accion): Closure
         if ($peticion->tipo() !== 'application/json') {
             return Respuesta::texto('el cuerpo debe ser application/json', 415);
         }
-        $datos = $peticion->json();
+        $datos = leer_json($peticion->cuerpo, 0);
         if (!is_object($datos)) {
             return invalido('el cuerpo debe ser un objeto JSON', []);
         }

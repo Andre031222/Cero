@@ -42,6 +42,11 @@ final class Cors
         private readonly int $cache = 600,
     ) {
         $this->origenes = (array) $origenes;
+        foreach ($this->origenes as $origen) {
+            if ($origen !== '*' && !preg_match('~^[a-z][a-z0-9+.-]*://(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?\z~', $origen)) {
+                throw new InvalidArgumentException("un origen CORS es esquema://anfitrión[:puerto] en minúsculas, sin barra ni camino: '$origen'");
+            }
+        }
         $this->todos = in_array('*', $this->origenes, true);
         if ($credenciales && $this->todos) {
             throw new InvalidArgumentException('CORS con credenciales necesita una lista de orígenes, no el comodín');
@@ -99,18 +104,9 @@ final class Csrf
             return true;
         }
         $esperado = $peticion->sesion()?->leer(CSRF);
-        $dado = $peticion->cabecera('x-csrf-token') ?? campo_csrf($peticion);
+        $dado = $peticion->cabecera('x-csrf-token') ?? ($peticion->tipo() === FORMULARIO ? campo($peticion->cuerpo, '_csrf') : null);
         return $esperado !== null && $dado !== null && hash_equals($esperado, $dado);
     }
-}
-
-function campo_csrf(Peticion $peticion): ?string
-{
-    if ($peticion->tipo() !== FORMULARIO) {
-        return null;
-    }
-    parse_str($peticion->cuerpo, $campos);
-    return is_string($campos['_csrf'] ?? null) ? $campos['_csrf'] : null;
 }
 
 function token_csrf(Sesion $sesion): string
@@ -128,6 +124,7 @@ final class Limitador
     public const CUENTA = 128;
 
     private array $cuentas = [];
+    private int $desborde = 0;
     private float $fin = 0;
     private Servidor $servidor;
 
@@ -142,7 +139,15 @@ final class Limitador
 
     public function atar(Servidor $servidor): void
     {
+        if (!$servidor->reservar($this->maximo * self::CUENTA)) {
+            throw new InvalidArgumentException("las {$this->maximo} cuentas del limitador no caben en el presupuesto de memoria");
+        }
         $this->servidor = $servidor;
+    }
+
+    public function soltar(): void
+    {
+        $this->servidor->reservar(-$this->maximo * self::CUENTA);
     }
 
     public function cuantas(): int
@@ -154,32 +159,21 @@ final class Limitador
     {
         $ahora = reloj();
         if ($ahora >= $this->fin) {
-            $this->servidor->reservar(-count($this->cuentas) * self::CUENTA);
             $this->cuentas = [];
+            $this->desborde = 0;
             $this->fin = $ahora + $this->ventana;
         }
         $clave = clave_de_cliente($cliente ?? '');
-        if (isset($this->cuentas[$clave]) || $this->sitio()) {
-            $this->cuentas[$clave] = ($this->cuentas[$clave] ?? 0) + 1;
+        if (isset($this->cuentas[$clave]) || count($this->cuentas) < $this->maximo) {
+            $usadas = $this->cuentas[$clave] = ($this->cuentas[$clave] ?? 0) + 1;
+        } else {
+            $usadas = ++$this->desborde;
         }
-        $usadas = $this->cuentas[$clave] ?? 1;
         $cabeceras = [['X-RateLimit-Limit', (string) $this->cupo], ['X-RateLimit-Remaining', (string) max($this->cupo - $usadas, 0)]];
         if ($usadas <= $this->cupo) {
             return [true, $cabeceras];
         }
         return [false, [...$cabeceras, ['Retry-After', (string) max(1, (int) ceil($this->fin - $ahora))]]];
-    }
-
-    private function sitio(): bool
-    {
-        if (count($this->cuentas) < $this->maximo && $this->servidor->reservar(self::CUENTA)) {
-            return true;
-        }
-        if (!$this->cuentas) {
-            return false;
-        }
-        unset($this->cuentas[array_key_first($this->cuentas)]);
-        return true;
     }
 }
 
@@ -240,8 +234,14 @@ function sumar(Respuesta $respuesta, array $extra): Respuesta
         if ($i === null) {
             $cabeceras[] = [$nombre, $valor];
         } elseif (strcasecmp($nombre, 'Vary') === 0) {
-            $cabeceras[$i][1] .= ", $valor";
+            $cabeceras[$i][1] = vary($cabeceras[$i][1], $valor);
         }
     }
     return new Respuesta($respuesta->estado, $cabeceras, $respuesta->cuerpo);
+}
+
+function vary(string $actual, string $mas): string
+{
+    $tokens = array_map(fn($t) => strtolower(trim($t)), explode(',', $actual));
+    return in_array(strtolower($mas), $tokens, true) ? $actual : "$actual, $mas";
 }

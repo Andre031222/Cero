@@ -44,15 +44,13 @@ final class Respuesta
 
     public static function descarga(string $contenido, string $nombre, string $tipo = 'application/octet-stream'): self
     {
-        $nombre = basename(str_replace('\\', '/', $nombre));
-        $nombre = preg_replace('/[\x00-\x1f\x7f"\\;]|\p{Cc}|\p{Cf}/u', '', $nombre) ?? '';
-        $nombre = trim($nombre, " .") ?: 'descarga';
-        $ascii = preg_replace('/[^\x20-\x7e]/u', '_', $nombre);
+        $nombre = sanear_nombre($nombre, true);
+        $ascii = sanear_nombre($nombre);
         $disposicion = "attachment; filename=\"$ascii\"";
         if ($ascii !== $nombre) {
             $disposicion .= "; filename*=UTF-8''" . rawurlencode($nombre);
         }
-        return new self(200, [['Content-Type', $tipo], ['Content-Disposition', $disposicion], ['X-Content-Type-Options', 'nosniff']], $contenido);
+        return new self(200, [['Content-Type', $tipo], ['Content-Disposition', $disposicion]], $contenido);
     }
 
     public static function de(mixed $valor): self

@@ -59,9 +59,7 @@ final class Peticion
 
     public function parametro(string $nombre): ?string
     {
-        parse_str($this->consulta, $valores);
-        $valor = $valores[$nombre] ?? null;
-        return is_string($valor) ? $valor : null;
+        return campo($this->consulta, $nombre);
     }
 
     public function tipo(): string
@@ -109,4 +107,11 @@ final class Peticion
         $conexion = array_map(fn($t) => strtolower(trim($t)), explode(',', $this->cabecera('connection') ?? ''));
         return $this->version === 'HTTP/1.1' ? !in_array('close', $conexion, true) : in_array('keep-alive', $conexion, true);
     }
+}
+
+function campo(string $codificado, string $nombre): ?string
+{
+    parse_str($codificado, $valores);
+    $valor = $valores[$nombre] ?? null;
+    return is_string($valor) ? $valor : null;
 }

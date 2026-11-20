@@ -33,9 +33,10 @@ final class Par
     private string $resto = '';
     private Hpack $hpack;
 
-    public function __construct(?Servidor $servidor = null, string $ajustes = '')
+    public function __construct(?Servidor $servidor = null, string $ajustes = '', ?string $cliente = null)
     {
         $c = new Conexion($servidor ?? servidor_h2(), 0.0);
+        $c->cliente = $cliente;
         $c->recibir(Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0, $ajustes), 0.0);
         cierto($c->relevo !== null, 'el preámbulo releva la conexión a HTTP/2');
         $this->h = $c->relevo;

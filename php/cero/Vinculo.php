@@ -167,10 +167,10 @@ function valor(mixed $valor, ReflectionNamedType $tipo, string $donde, int $hond
     };
 }
 
-function leer_json(string $cuerpo): mixed
+function leer_json(string $cuerpo, int $opciones = JSON_BIGINT_AS_STRING): mixed
 {
     try {
-        return json_decode($cuerpo, false, PROFUNDIDAD, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+        return json_decode($cuerpo, false, PROFUNDIDAD, JSON_THROW_ON_ERROR | $opciones);
     } catch (JsonException) {
         throw new Rechazo(400, 'el cuerpo no es JSON válido');
     }

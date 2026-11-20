@@ -120,10 +120,12 @@ function prueba_rut_022_la_descarga_sanea_el_nombre(): void
         'informe.pdf' => 'attachment; filename="informe.pdf"',
         '../../etc/passwd' => 'attachment; filename="passwd"',
         "..\\secreto.txt" => 'attachment; filename="secreto.txt"',
-        "a\"b;c\r\nSet-Cookie: x.txt" => 'attachment; filename="abcSet-Cookie: x.txt"',
+        "a\"b;c\r\nSet-Cookie: x.txt" => 'attachment; filename="a_b_c_Set-Cookie_x.txt"',
         'año.csv' => "attachment; filename=\"a_o.csv\"; filename*=UTF-8''a%C3%B1o.csv",
-        "a\u{202E}fdp.exe" => 'attachment; filename="afdp.exe"',
-        '...' => 'attachment; filename="descarga"',
+        "a\u{202E}fdp.exe" => 'attachment; filename="a_fdp.exe"',
+        '...' => 'attachment; filename="archivo"',
+        'CON.txt' => 'attachment; filename="_CON.txt"',
+        'año informe.csv' => "attachment; filename=\"a_o_informe.csv\"; filename*=UTF-8''a%C3%B1o_informe.csv",
     ];
     foreach ($casos as $nombre => $esperado) {
         igual($esperado, cabecera(Respuesta::descarga('x', $nombre), 'Content-Disposition'), $nombre);

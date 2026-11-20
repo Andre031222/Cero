@@ -87,6 +87,9 @@ function prueba_seg_028_los_tipos_no_se_confunden(): void
     igual(['nombre' => 'debe tener como mucho 20 caracteres'], errores(enviar($servidor, ['nombre' => str_repeat('a', 21)])));
     igual(200, enviar($servidor, ['nombre' => str_repeat('ñ', 20)])->estado, 'se cuentan caracteres, no octetos');
     igual(['peso' => 'debe ser un número'], errores(enviar($servidor, ['nombre' => 'Ana', 'peso' => '1'])));
+    igual(['nombre' => 'debe ser texto'], errores(enviar($servidor, '{"nombre": 1' . str_repeat('0', 40) . '}')), 'un número grande es un número');
+    igual(['peso' => 'debe ser un número'], errores(enviar($servidor, '{"nombre": "Ana", "peso": 1e400}')), 'un número infinito no lo es');
+    igual(200, enviar($servidor, '{"nombre": "Ana", "peso": 1' . str_repeat('0', 40) . '}')->estado, 'un entero grande es un número');
 }
 
 function prueba_seg_028_un_json_que_no_es_objeto_es_422(): void

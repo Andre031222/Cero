@@ -173,6 +173,7 @@ final class Servidor
     public function limitador(?Limitador $limitador): self
     {
         $limitador?->atar($this);
+        $this->guardia->limitador?->soltar();
         $this->guardia->limitador = $limitador;
         return $this;
     }

@@ -98,8 +98,9 @@ Servidor::vacio()
   con defecto lo puede fijar el cliente: para la entrada conviene una clase aparte.
 - **Cabeceras:** `#[Cabecera('X-Nombre')]`; ausente queda en `null` (`RUT-018`).
 - **La petición:** un parámetro `Peticion` la recibe tal cual.
-- **Descargas:** `Respuesta::descarga($contenido, $nombre)` quita rutas, comillas, `;`, controles
-  y caracteres de formato del nombre, y pone `filename*` en UTF-8 si hace falta (`RUT-022`).
+- **Descargas:** `Respuesta::descarga($contenido, $nombre)` sanea el nombre con `sanear_nombre`,
+  la misma función del hito 4: en `filename*` se quedan las letras y las cifras de cualquier
+  alfabeto, y en `filename` va la versión ASCII (`RUT-022`).
   `Respuesta::redirigir` codifica lo que no es ASCII visible, así que no se puede inyectar una
   cabecera por `Location`.
 - **Middleware:** `usar(fn(Peticion $p, callable $siguiente))` envuelve en el orden en que se
@@ -789,7 +790,9 @@ Servidor::vacio()
 strict-origin-when-cross-origin` y `Permissions-Policy: camera=(), microphone=(), geolocation=()`
 van en lo que sale de `responder` —también el 404, el 405, el 500, el 429 y el `OPTIONS *`— y en lo
 que no pasa por ahí: los rechazos del parser (400, 408, 413, 417, 431, 505, 503 por memoria), el 500
-de una respuesta imposible de enviar y el 503 por conexiones. HSTS solo sale con
+de una respuesta imposible de enviar y el 503 por conexiones. En HTTP/2 es igual: `Enlace`, la base
+de las dos conexiones, arma con `rehusada()` el rechazo de un flujo (408, 413, 503) y esos 500 y 503,
+y `contestar()` pone `$peticion->cliente` para el limitador. HSTS solo sale con
 `$peticion->segura` (`SEG-005`), así que por el socket nunca, porque no hay TLS. No hay CSP salvo que
 se declare (`SEG-006`). `enmarcado: null` quita `X-Frame-Options` sin tocar lo demás (`SEG-007`), y
 `->cabeceras(null)` apaga todo. Una cabecera que la acción ya puso se respeta; `Vary` se suma.
@@ -800,14 +803,19 @@ recibe su respuesta sin permiso: no se bloquea, porque ya llegó y quien decide 
 (`SEG-010`). Un preflight —`OPTIONS` con `Origin` y `Access-Control-Request-Method`— de un origen
 ajeno, o que pide un método o una cabecera no anunciados, recibe 403 (`SEG-013`); uno admitido, 204
 con métodos, cabeceras y `Max-Age` (`SEG-012`). El comodín con credenciales no se deja construir
-(`SEG-014`). El 429 también lleva CORS: si no, el navegador no deja que la página lea el error.
+(`SEG-014`), ni un origen que no sea `esquema://anfitrión[:puerto]` en minúsculas: con
+`https://app.pe/` o `HTTPS://App.pe` en la lista, ningún navegador casaría, porque el `Origin` que
+mandan no lleva barra ni mayúsculas. El 429 también lleva CORS: si no, el navegador no deja que la página lea el error.
 
 **CSRF.** Los métodos que escriben necesitan el token en `X-CSRF-Token` o, en un formulario
 `application/x-www-form-urlencoded`, en el campo `_csrf`. `token_csrf($sesion)` lo crea —32 octetos
 de `random_bytes` en hexadecimal— y lo guarda en la sesión con la clave `cero_csrf`; así el token es
 de esa sesión y no de otra (`SEG-017`). Se compara con `hash_equals`. Repetir la cabecera, mandarla
-vacía o sin cookie es 403. La comprobación corre después del router, así que un 404 o un 405 siguen
-siendo lo que son, y antes de la acción, que no corre. **`rotar()` quita el token**: si no, quien
+vacía o sin cookie es 403. La comprobación corre después del router y del middleware, así que un 404
+o un 405 siguen siendo lo que son, y antes de la acción, que no corre: un middleware que escribe
+algo por su cuenta antes de llamar a `$siguiente` lo hace sin token. Un formulario
+`multipart/form-data` no puede llevar el token en `_csrf`, porque Cero no lee ese formato; ahí va en
+la cabecera. **`rotar()` quita el token**: si no, quien
 plantó una sesión antes del inicio de sesión conocería el token de después. Las exenciones casan
 por segmento completo con la misma función que las rutas ignoradas de las métricas: `/api/publico`
 exime `/api/publico/x` y no `/api/publicoSECRETO` (`SEG-019`); eximir la raíz no se deja construir.
@@ -821,14 +829,18 @@ ningún log. Las respuestas llevan `X-RateLimit-Limit` y `X-RateLimit-Remaining`
 pasarse, 429 con `Retry-After` hasta el final de la ventana (`SEG-020`).
 
 **Las cuentas tienen tope**, que es la prueba que `spec/seguridad.md` deja pendiente: como mucho
-`maximo` (100 000) y, cada una, 128 octetos del presupuesto del proceso (`topes(memoria:)`), el mismo
-que usan los cuerpos y las sesiones. Si no cabe una cuenta nueva, se echa la más vieja de la ventana;
-si no hay ninguna que echar, la petición pasa sin contarse: el limitador no tumba al servidor. Echar
-a la más vieja quiere decir que quien tiene muchas direcciones puede devolverle el cupo a otro
-cliente, no quitárselo. Medido en un Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10, con 100 000
-direcciones distintas: 8,4 MB de verdad con IPv4 (84 octetos por cuenta) y 9,2 MB con IPv6 (92),
-frente a los 12,8 MB que se apuntan en el presupuesto; 0,8–0,9 µs por petición; con 300 000
-direcciones, la tabla se queda en 100 000.
+`maximo` (100 000), y las 100 000 cuentan desde que se pone el limitador, 128 octetos cada una, en
+el presupuesto del proceso (`topes(memoria:)`), el mismo que usan los cuerpos y las sesiones. Si no
+caben, `->limitador()` lanza `InvalidArgumentException` y el servidor no arranca. Así el limitador
+nunca tiene que pedir memoria con el proceso lleno. Cuando la tabla está llena, los clientes que no
+tienen cuenta **comparten una sola**, que se limita igual: rotar direcciones no da cupo nuevo, ni a
+uno mismo ni a nadie. Nadie se queda sin contar. Una primera versión echaba la cuenta más vieja para
+hacer sitio y apuntaba cada cuenta al crearla: con el presupuesto lleno, tras vaciarse la ventana no
+cabía ninguna y todas las peticiones pasaban sin contarse, y antes de eso un atacante con tres
+direcciones contra un tope de dos se devolvía su propio cupo (60 de 60 atendidas). Medido en un Apple
+M1 Pro con macOS 26.6.2 y PHP 8.5.10, con 100 000 direcciones distintas: 8,4 MB de verdad con IPv4
+(84 octetos por cuenta) y 9,2 MB con IPv6 (92), frente a los 12,8 MB reservados; 0,8–0,9 µs por
+petición; con 300 000 direcciones, la tabla se queda en 100 000.
 
 **Saneado.** `sanear_html` es una **lista de lo permitido**: `p b i em strong a ul ol li br code pre
 blockquote div span`, y en `a` solo `href` y `title`. Un `href` se decodifica, se le quitan los
@@ -841,15 +853,23 @@ llevan contenido peligroso se quitan con todo lo que tienen dentro hasta su cier
 desconocida se quita y su texto se queda. Lo abierto se cierra en orden y al final, un cierre sin
 apertura se tira y el anidamiento no pasa de 100. `sanear_texto` hace lo mismo sin dejar ninguna
 etiqueta. `sanear_nombre` se queda con lo que va detrás del último `/` o `\`, cambia lo que no es
-`A-Za-z0-9._-` por `_`, quita puntos y `_` de los bordes, corta en 255, antepone `_` a los nombres
-reservados de Windows y nunca devuelve vacío: `archivo`.
+`A-Za-z0-9._-` por `_`, quita puntos y `_` de los bordes, antepone `_` a los nombres reservados de
+Windows, corta en 255 octetos y nunca devuelve vacío: `archivo`. Con `sanear_nombre($n, true)` se
+quedan también las letras, las marcas y las cifras de cualquier alfabeto, y el corte no parte un
+carácter; es lo que usa `Respuesta::descarga`. La descarga ya no pone su propio `nosniff`: lo pone
+`Cabeceras`, así que `->cabeceras(null)` también lo quita de las descargas.
 
-**El saneado es lineal.** Cada pieza se lee con una expresión anclada y posesiva que no vuelve atrás,
-una etiqueta sin `>` llega hasta el final de la entrada (como en el navegador, que la tira) en vez
-de reintentarse en cada `<`, y los comentarios y el contenido de `script` se saltan con `strpos`. Un
-cierre busca su apertura con una cuenta por etiqueta, así que cada una entra y sale de la pila una
-vez. Si aun así PCRE fallara, lo que queda se tira. Medido en la misma máquina, repitiendo cada
-forma hasta 128 KiB, 1 MiB y 4 MiB:
+**El saneado es lineal.** Cada pieza se lee con una expresión anclada y con cuantificadores
+posesivos, y una etiqueta sin `>` llega hasta el final de la entrada (como en el navegador, que la
+tira) en vez de reintentarse en cada `<`. Posesivo no quiere decir gratis: PCRE cuenta cada vuelta
+del grupo de atributos contra `pcre.backtrack_limit`, y una sola etiqueta con 500 000 atributos
+entre comillas lo agotaba y se llevaba el resto del documento. Por eso una etiqueta tiene como mucho
+64 tramos de atributos; la que tiene más sale como texto escapado, y si aun así `preg_match` falla,
+se salta hasta el `<` siguiente y se sigue. Los comentarios se saltan con `strpos`, y el contenido
+de `script` y los demás, hasta un `</script` seguido de espacio, `/` o `>`, como en el navegador:
+`</scriptx>` no cierra nada. Un cierre busca su apertura con una cuenta por etiqueta, así que cada
+una entra y sale de la pila una vez. Medido en la misma máquina, repitiendo cada forma hasta
+128 KiB, 1 MiB y 4 MiB:
 
 ```php
 $html = str_repeat('<p><b>', intdiv(1 << 20, 6));
@@ -860,23 +880,27 @@ printf("%.1f ms\n", (hrtime(true) - $t) / 1e6);
 
 | Entrada hostil | 128 KiB | 1 MiB | 4 MiB |
 |---|---|---|---|
-| `<div>` anidados y cerrados | 6,8 ms | 53 ms | 212 ms |
-| `<b>` abiertos y `</i>` cruzados | 10 ms | 82 ms | 331 ms |
-| `<p><b>` sin cerrar | 13 ms | 106 ms | 427 ms |
-| `<a<` sueltos | 0,1 ms | 0,9 ms | 4,3 ms |
-| `<a title="` sin cerrar | 0,1 ms | 1,1 ms | 4,4 ms |
+| `<div>` anidados y cerrados | 7,1 ms | 53 ms | 224 ms |
+| `<b>` abiertos y `</i>` cruzados | 10 ms | 83 ms | 330 ms |
+| `<p><b>` sin cerrar | 13 ms | 106 ms | 452 ms |
+| `<a<` sueltos | 0,1 ms | 1,2 ms | 4,0 ms |
+| `<a title="` repetido | 15 ms | 120 ms | 474 ms |
 | `<!--` sin cerrar | 0,6 ms | 5,0 ms | 20 ms |
 | `<script>` sin cerrar | 0,2 ms | 1,2 ms | 4,7 ms |
-| `<<b></b>script>` | 11 ms | 86 ms | 343 ms |
-| cierres de más | 6,0 ms | 48 ms | 194 ms |
-| enlaces con atributos | 5,3 ms | 42 ms | 168 ms |
+| `<<b></b>script>` | 11 ms | 86 ms | 348 ms |
+| `<script>` y `</scriptx` repetido | 1,3 ms | 9,9 ms | 40 ms |
+| `<b ` y `"a"` repetido | 0,7 ms | 5,8 ms | 23 ms |
+| cierres de más | 6,0 ms | 48 ms | 193 ms |
+| enlaces con atributos | 5,4 ms | 42 ms | 169 ms |
 
 Ocho veces más entrada, ocho veces más tiempo. La primera versión leía los comentarios con `.*?`:
 con 1 MiB de `<!--`, PCRE se quedaba sin pila, `preg_match` fallaba y el bucle no avanzaba nunca.
 Lo encontró esta medida, no las pruebas; ahora hay una con 4 MiB.
 
 **Validación.** `validado($esquema, $accion)` envuelve una acción. El cuerpo tiene que ser
-`application/json` (si no, 415) y JSON que se entienda (si no, 400, el mismo de `$p->json()`). Si se
+`application/json` (si no, 415) y JSON que se entienda (si no, 400, el mismo de `$p->json()`). Aquí
+un número que no cabe en 64 bits se lee como número, no como texto: no vale para un `string` ni para
+un `int`, sí para un `float`; `1e400`, que sale infinito, no vale para ninguno. Si se
 entiende pero no vale, 422 con todos los campos que fallan y por qué (`SEG-028`):
 
 ```json
@@ -897,9 +921,6 @@ cabeceras, CORS y limitador.
 **Lo que falta del hito:**
 
 - **HSTS por el socket**, que espera a TLS.
-- **HTTP/2:** sus respuestas pasan por `responder` y llevarán todo esto, pero sus rechazos propios y
-  la dirección del cliente (`$peticion->cliente`) los tiene que poner la conexión h2, como hace
-  `Conexion`; sin probar.
 - **Detrás de un proxy** todas las peticiones llegan de la misma dirección y comparten cupo. Leer
   `X-Forwarded-For` solo vale si el proxy es de confianza, y eso lo tiene que decir la aplicación:
   no está.

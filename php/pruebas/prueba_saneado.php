@@ -200,6 +200,25 @@ function prueba_seg_023_un_comentario_o_un_texto_enorme_no_agotan_pcre(): void
     cierto(str_ends_with(sanear_html('<a title="' . str_repeat('x', 4 << 20) . '">y'), 'xxx">y</a>'), 'un atributo de 4 MiB');
 }
 
+function prueba_seg_023_una_etiqueta_enorme_no_se_lleva_el_resto(): void
+{
+    $limpio = sanear_html('<p>antes</p><b ' . str_repeat('"a"', 500000) . '><p>después</p>');
+    cierto(str_starts_with($limpio, '<p>antes</p>'), 'lo de antes se queda');
+    cierto(str_contains($limpio, '<p>después</p>'), 'lo de después también');
+    cierto(!preg_match('/<(?!\/?(p|b)>)/', $limpio), "y no deja marcado: " . substr($limpio, 0, 80));
+}
+
+function prueba_seg_023_el_cierre_de_script_es_el_nombre_entero(): void
+{
+    igual('', sanear_html('<script>a</scriptx>evil()</script>'));
+    igual('b', sanear_html('<script>a</script >b'));
+    igual('b', sanear_html('<style>a</STYLE/>b'));
+    igual('', sanear_texto('<script>a</scriptx>evil()'));
+    $inicio = hrtime(true);
+    sanear_html('<script>' . str_repeat('</scriptx', 500000));
+    cierto((hrtime(true) - $inicio) / 1e9 < 1, 'buscar el cierre sigue siendo lineal');
+}
+
 function prueba_seg_025_quita_toda_etiqueta(): void
 {
     igual('hola mundo', sanear_texto('<p>hola <b>mundo</b></p>'));
@@ -249,6 +268,10 @@ function prueba_seg_026_limpia_lo_raro_y_deja_lo_normal(): void
     igual('bashrc', sanear_nombre('.bashrc'));
     igual('a_o.txt', sanear_nombre('año.txt'));
     igual(255, strlen(sanear_nombre(str_repeat('a', 1000) . '.pdf')));
+    igual('año_informe.csv', sanear_nombre('año informe.csv', true), 'con unicode se quedan las letras');
+    $largo = sanear_nombre(str_repeat('ñ', 300), true);
+    cierto(strlen($largo) <= 255 && preg_match('//u', $largo) === 1, 'el corte no parte un carácter');
+    igual('a_b.txt', sanear_nombre("a\xffb.txt", true), 'un nombre que no es UTF-8 cae a ASCII');
 }
 
 function prueba_seg_026_nombres_reservados_de_windows(): void
