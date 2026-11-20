@@ -6,8 +6,8 @@ vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje est
 responde.
 
 **Estado: hitos 1 a 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad. **23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 248 pruebas propias y
-123 requisitos citados en ellas.
+observabilidad, sobre HTTP/1.1 y HTTP/2. **23 de 23 vectores del banco**, 11 de 11 ataques, h2spec
+145 de 146, 344 pruebas propias y 177 requisitos citados en ellas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -764,7 +764,7 @@ como los demás.
 ## Hito 4: seguridad
 
 `SEG-001`–`SEG-028`, en `pruebas/prueba_seguridad.php`, `prueba_saneado.php` y
-`prueba_validacion.php`: 68 pruebas. El código está en `cero/Seguridad.php`, `cero/Saneado.php` y
+`prueba_validacion.php`: 75 pruebas. El código está en `cero/Seguridad.php`, `cero/Saneado.php` y
 `cero/Validacion.php`; `Servidor` y `Conexion` solo le pasan la respuesta a `Guardia`.
 
 ```php
