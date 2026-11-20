@@ -51,6 +51,9 @@ function fuente(ReflectionParameter $parametro, array $variables): Closure
         return fn(Peticion $p) => $p;
     }
     $nulo = $tipo === null || $tipo->allowsNull();
+    if ($clase === Sesion::class) {
+        return $nulo ? fn(Peticion $p) => $p->sesion() : fn(Peticion $p) => $p->abrirSesion();
+    }
     $defecto = fn() => $parametro->isDefaultValueAvailable() ? $parametro->getDefaultValue() : ($nulo ? null : throw new Rechazo(400, "falta $nombre"));
     if ($atributo = $parametro->getAttributes(Cabecera::class)) {
         $cabecera = $atributo[0]->newInstance()->nombre;

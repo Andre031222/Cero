@@ -5,13 +5,16 @@ código de otro lenguaje: la referencia son los requisitos numerados, y el juez 
 vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje está escrito quien
 responde.
 
-**Estado: hito 2.** HTTP/1.1, ruteo y despacho. **23 de 23 vectores del banco**, 3 de 3 ataques
-de HTTP/1.1, 96 pruebas propias y 58 requisitos citados en ellas.
+**Estado: hitos 1, 2, 3 y 5.** HTTP/1.1, ruteo y despacho, sesiones y observabilidad. **23 de 23
+vectores del banco**, 3 de 3 ataques de HTTP/1.1, 180 pruebas propias y 94 requisitos citados en
+ellas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 3 de 3 ataques · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Vinculación por tipo, descargas, middleware, manejadores de error, manejador por defecto y dependencias | `RUT-014`–`RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`, `RUT-035` |
+| 3 | Sesiones en memoria o en SQLite, rotación, caducidad y escrituras que no se pierden | `SES-001`–`SES-013` |
+| 5 | Salud, registro por niveles, métricas de Prometheus y acceso en CLF | `OBS-001`–`OBS-023` |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*). Ni
 Composer, ni PHPUnit, ni php-fpm, ni Apache, ni `php -S`: Cero trae su propio servidor, como en los
@@ -225,14 +228,115 @@ HTTP/2 como «n/a»: esta implementación no habla h2, y h2spec tampoco aplica.
 ## Lo que falta
 
 - **HTTP/2**, y con él `H2-001`–`H2-055`.
-- **Sesiones** (`SES-001`–`SES-013`), **seguridad transversal** (`SEG-001`–`SEG-028`) y
-  **observabilidad** (`OBS-001`–`OBS-023`).
-- **Del ruteo:** la conversión de variables al tipo de la acción y su 400 (`RUT-014`, `RUT-015`),
-  los defectos y las cabeceras vinculadas (`RUT-016`–`RUT-018`), el nombre de descarga saneado
-  (`RUT-022`), el manejador de error (`RUT-027`), el middleware y el manejador por defecto
-  (`RUT-028`–`RUT-031`) y el contenedor de dependencias (`RUT-032`–`RUT-037`).
+- **Seguridad transversal** (`SEG-001`–`SEG-028`).
 - **Más de un núcleo:** varios procesos con el mismo bucle, y medir si compensa.
 - **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.
+
+## Hito 3: sesiones
+
+`SES-001`–`SES-013`, en `pruebas/prueba_sesion.php`, que corre sola con `php pruebas/correr.php
+pruebas/prueba_sesion.php`. `SES-011` y `SES-013` se retiran del contrato por no poderse observar
+desde fuera; aquí se citan porque las pruebas sí los ven, como en Python.
+
+```php
+Servidor::vacio()
+    ->sesiones(new Tabla(__DIR__ . '/sesiones.db'))
+    ->post('/entrar', function (Sesion $s) {
+        $s->rotar();
+        $s->poner('usuario', 'ana');
+        return 'dentro';
+    })
+    ->get('/yo', fn(?Sesion $s) => $s?->leer('usuario') ?? 'nadie')
+    ->post('/salir', fn(?Sesion $s) => $s?->invalidar());
+```
+
+- **Pedirla.** Un parámetro `Sesion` la abre si no hay; `?Sesion` da la que trae la cookie o `null`.
+  Desde la petición: `$p->sesion()` y `$p->abrirSesion()`. Una petición que no la pide no toca el
+  almacén.
+- **Nace al guardarse con algo dentro.** Abrir una sesión no escribe nada: la fila aparece cuando la
+  respuesta sale y la sesión tiene al menos un atributo, y solo entonces va la cookie. Cien `GET`
+  que abren una sesión y no escriben nada no ocupan memoria ni filas.
+- **El identificador** son 32 octetos de `random_bytes` en hexadecimal, 64 caracteres. Se toma la
+  primera `cero_sid` con esa forma exacta, con comillas o sin ellas; una mal formada se salta y no
+  tapa a la siguiente, y nada más llega al almacén (`SES-001`, `SES-002`). Un choque se vuelve a
+  sortear al guardar (`SES-003`).
+- **Los atributos** son cadenas UTF-8: `poner`, `leer`, `quitar` y `todos`. Una clave o un valor que
+  no es UTF-8 válido lanza `InvalidArgumentException` en `poner`, antes de tocar nada; sin manejador
+  es un 500 normal y la sesión no se guarda. `todos()` devuelve un objeto, para que la clave `'1'`
+  siga siendo la cadena `"1"` y una sesión vacía salga como `{}`. Se guardan en JSON, nunca con
+  `serialize`.
+- **Invalidar** borra la fila en el acto; leer, escribir o rotar después lanza `SesionInvalidada`, y
+  otra vista que guarde más tarde no la resucita: se entera de que murió (`SES-004`, `SES-006`). La
+  respuesta lleva la cookie vacía con `Max-Age=0`, para que el navegador la olvide.
+- **Rotar** solo sortea el identificador nuevo. El cambio de fila ocurre al guardar, junto con los
+  atributos; en `Tabla`, dentro del mismo `BEGIN IMMEDIATE`. El viejo deja de abrir nada, también
+  para una vista que se guarde después, y la cookie se reemite una sola vez (`SES-005`). Si la acción
+  falla sin manejador, o si guardar falla, el cambio de identificador se pierde con lo demás y la
+  cookie que tiene el cliente sigue valiendo: un error no cierra la sesión de nadie. Rotar no alarga
+  la vida. Una vista vieja que guarda después de que otra petición, u otro proceso, rotó la sesión
+  pierde su escritura: la fila ya no está con ese identificador. No manda `Max-Age=0`, que en el
+  navegador borraría la cookie nueva; esa cookie solo sale tras un `invalidar()`.
+- **Caduca** por inactividad (30 min) y por vida máxima desde que nació (12 h), lo primero que
+  llegue: `new Memoria(inactividad: 1800, vida: 43200)`, igual en `Tabla`. Un plazo o un tope de 0,
+  negativo o `NAN` es `InvalidArgumentException`.
+- **La cookie** es `cero_sid=…; Path=/; HttpOnly; SameSite=Lax`, y `; Secure` cuando y solo cuando
+  `$peticion->segura` (`SES-009`). Este servidor todavía no habla TLS, así que por el socket nunca
+  es segura; la regla se prueba fijando `segura` a mano. Va en la respuesta que crea o rota la
+  sesión, no en las siguientes, y se añade sobre una copia: una `Respuesta` compartida no se ensucia
+  (`SES-008`). Pedirla la consume: una segunda consulta ya no la da (`SES-011`).
+
+**Un solo punto de salida (`SES-010`).** La sesión se guarda y la cookie se añade en
+`Servidor::responder`, después del middleware, del manejador de error y del manejador por defecto, y
+antes de que la respuesta llegue a ningún protocolo. Es la misma función por la que tiene que pasar
+HTTP/2, así que la cookie no depende de la versión. Probado con HTTP/1.0 y HTTP/1.1, por
+`responder` y por el socket; **sobre h2 no está probado**, porque h2 se está escribiendo aparte. Una
+acción que falla sin manejador (500) no guarda nada ni emite la cookie; un `Rechazo` o un error que
+un manejador atiende, sí, porque la acción terminó de decidir lo que respondía.
+
+**Escrituras a la vez (`SES-007`).** El almacén no guarda la sesión entera: guarda los cambios, clave
+por clave, sobre lo que haya en ese momento. Con `Memoria` no hay más: el bucle es un solo proceso y
+una acción corre entera antes de la siguiente, así que entre leer los atributos y fundir los cambios
+nadie más escribe; lo que sí puede pasar es que dos vistas de la misma sesión se guarden en otro
+orden, y eso es lo que se prueba, también con ocho conexiones canalizando a la vez. Con `Tabla` sí
+hay otros procesos: `guardar` abre `BEGIN IMMEDIATE`, relee la fila, funde y escribe, y la base está
+en WAL. La prueba lanza cuatro procesos que escriben cuarenta claves cada uno sobre la misma sesión
+a la vez y comprueba las 160; con un `guardar` que escribe la vista entera quedan 40.
+
+**`Memoria` y el presupuesto del proceso.** Las sesiones viven en el mismo proceso que los cuerpos,
+así que cuentan en el mismo presupuesto (`topes(memoria:)`, la mitad de `memory_limit` por omisión).
+Cada sesión cuenta 1 KiB fijo, y cada atributo 96 octetos más lo que miden su clave y su valor: más
+de lo que PHP 8.5 gasta de verdad (medido: 876 octetos una sesión con un atributo de 72). Las
+sesiones no pasan de la mitad del presupuesto: para entrar, una nueva echa a la menos usada. Si aun
+así no cabe, porque los cuerpos ocupan lo demás, esa petición recibe 503 y no se echa a nadie. Hay
+además un tope de 100 000 sesiones (`maximo:`), con la misma regla. Las vencidas por inactividad se
+barren por delante, a lo sumo una vez por segundo, y cada barrido cuesta lo que barre.
+
+El precio de echar a la menos usada en vez de rechazar: quien cree sesiones a gran ritmo empuja
+fuera a las inactivas de otros, que tendrán que volver a entrar. Rechazar era peor: llenar el tope
+costaba dos segundos, y después nadie nuevo podía entrar en media hora. Medido en esta máquina
+(macOS, PHP 8.5.10, `memory_limit` de 128 MiB): 100 000 `GET` canalizados sin cookie a una ruta que
+guarda 64 hexadecimales responden todos 200 en 2,4 s y el proceso queda en 23 MB; seis subidas de
+10 MiB a la vez después, tres se atienden y tres reciben 503, y el proceso sigue atendiendo. Antes de
+contar las sesiones, la misma secuencia lo mataba con «Allowed memory size exhausted».
+
+**`Tabla`** usa SQLite por PDO, que viene con PHP pero es una extensión: si falta `pdo_sqlite`, el
+constructor lo dice. Varias instancias sobre el mismo archivo se reconocen las sesiones (`SES-012`).
+El nombre de la tabla se configura (`SES-013`) y se valida con una expresión anclada, porque va
+dentro del SQL. Hay índices sobre `tocada` y `creada`. Al crear una sesión, a lo sumo una vez por
+minuto, se borran hasta mil vencidas y se cuentan las filas; si había más vencidas, la pasada
+siguiente llega al segundo. Entre pasadas, el proceso lleva la cuenta con lo que inserta y lo que
+borra, sin `count(*)`. El tope de filas (`maximo:`, un millón) es un tope: cada sesión nueva que no
+cabe echa, en la misma transacción que la inserta, justo las que sobran, de las de `tocada` más
+vieja. Con `maximo: 100` y doce mil sesiones nuevas por segundo durante 3 s, la tabla se queda en
+100 filas. Lo que este proceso no ve son las filas que insertan otros entre dos cuentas: con varios
+procesos, la tabla se puede pasar por lo que crean los demás en un minuto, hasta la cuenta
+siguiente. Medido con un millón de filas vencidas: una pasada tarda 43 ms y la escritura siguiente
+0,16 ms. Una espera por el candado de SQLite (hasta 10 s) detiene el bucle entero, como cualquier
+otra E/S de una acción.
+
+**Lo que falta del hito:** TLS, y con él una cookie `Secure` que salga por el socket; probar la
+cookie sobre h2 cuando exista; un almacén compartido entre máquinas, que con `Almacen` es una clase
+de tres métodos.
 
 ## Observabilidad
 

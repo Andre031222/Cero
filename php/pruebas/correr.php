@@ -41,6 +41,56 @@ function puerto_libre(): int
     return $puerto;
 }
 
+function arrancar(array $orden, array $cola = [], array $envoltura = []): array
+{
+    $puerto = puerto_libre();
+    $nulo = ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'];
+    $proceso = proc_open([...$envoltura, PHP_BINARY, ...$orden, (string) $puerto, ...$cola], [0 => ['pipe', 'r'], 1 => $nulo, 2 => $nulo], $tubos);
+    $limite = microtime(true) + 10;
+    while (($s = @stream_socket_client("tcp://127.0.0.1:$puerto", $e, $m, 0.2)) === false) {
+        if (microtime(true) > $limite || !proc_get_status($proceso)['running']) {
+            proc_terminate($proceso, 9);
+            throw new Fallo("el servidor no llegó a escuchar en $puerto");
+        }
+        usleep(50000);
+    }
+    fclose($s);
+    return [$proceso, $puerto];
+}
+
+function conforme(): array
+{
+    return arrancar([dirname(__DIR__) . '/conforme.php']);
+}
+
+function a_mano(string $codigo): array
+{
+    $cero = var_export(dirname(__DIR__) . '/cero.php', true);
+    return arrancar(['-r', "require $cero; $codigo", '--']);
+}
+
+function parar(array $servidor): void
+{
+    proc_terminate($servidor[0], 9);
+    proc_close($servidor[0]);
+}
+
+function conectar(int $puerto)
+{
+    $s = stream_socket_client("tcp://127.0.0.1:$puerto", $e, $m, 5);
+    stream_set_timeout($s, 5);
+    return $s;
+}
+
+function hablar(int $puerto, string $peticion): string
+{
+    $s = conectar($puerto);
+    fwrite($s, $peticion);
+    $respuesta = stream_get_contents($s);
+    fclose($s);
+    return $respuesta;
+}
+
 $antes = get_defined_functions()['user'];
 foreach (array_slice($argv, 1) ?: glob(__DIR__ . '/prueba_*.php') as $archivo) {
     require $archivo;

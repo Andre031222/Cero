@@ -18,6 +18,10 @@ final class Peticion
     public array $variables = [];
     public ?string $patron = null;
     public ?string $usuario = null;
+    public bool $segura = false;
+    public ?Almacen $almacen = null;
+    private ?Sesion $abierta = null;
+    private bool $buscada = false;
 
     public function __construct(
         public readonly string $verbo,
@@ -62,6 +66,36 @@ final class Peticion
     public function json(): mixed
     {
         return leer_json($this->cuerpo);
+    }
+
+    public function sesion(): ?Sesion
+    {
+        if (!$this->buscada && $this->almacen !== null) {
+            $this->buscada = true;
+            $id = id_de_cookie($this->todas('cookie'));
+            $this->abierta = $id === null ? null : $this->almacen->recuperar($id);
+        }
+        return $this->abierta;
+    }
+
+    public function abrirSesion(): Sesion
+    {
+        $actual = $this->sesion();
+        if ($actual !== null && $actual->viva()) {
+            return $actual;
+        }
+        if ($this->almacen === null) {
+            throw new RuntimeException('esta petición no tiene almacén de sesiones');
+        }
+        return $this->abierta = Sesion::nueva($this->almacen);
+    }
+
+    public function soltarSesion(): ?Sesion
+    {
+        $sesion = $this->abierta;
+        $this->abierta = null;
+        $this->buscada = true;
+        return $sesion;
     }
 
     public function persistente(): bool

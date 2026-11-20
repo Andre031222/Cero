@@ -29,6 +29,7 @@ final class Servidor
     private array $manejadores = [];
     private ?\Closure $porDefecto = null;
     private ?\Closure $cadena = null;
+    private ?Almacen $sesiones = null;
 
     public function __construct(private readonly Router $router = new Router())
     {
@@ -87,6 +88,15 @@ final class Servidor
         return $this;
     }
 
+    public function reservar(int $octetos): bool
+    {
+        if ($octetos > 0 && $this->enVuelo + $octetos > $this->presupuesto()) {
+            return false;
+        }
+        $this->enVuelo += $octetos;
+        return true;
+    }
+
     public function presupuesto(): int
     {
         if ($this->memoria !== null) {
@@ -112,6 +122,15 @@ final class Servidor
     public function manejar(string $clase, callable $manejador): self
     {
         $this->manejadores[] = [$clase, $manejador(...)];
+        return $this;
+    }
+
+    public function sesiones(Almacen $almacen): self
+    {
+        if ($almacen instanceof Memoria) {
+            $almacen->atar($this);
+        }
+        $this->sesiones = $almacen;
         return $this;
     }
 
@@ -151,11 +170,34 @@ final class Servidor
             return new Respuesta(200, [['Allow', implode(', ', Http::METODOS)]]);
         }
         $this->cadena ??= $this->armar();
-        try {
-            return Respuesta::de(($this->cadena)($peticion));
-        } catch (Throwable $fallo) {
-            return $this->recuperar($fallo, $peticion);
+        if ($this->sesiones === null) {
+            $this->sesiones(new Memoria());
         }
+        $peticion->almacen = $this->sesiones;
+        try {
+            $respuesta = Respuesta::de(($this->cadena)($peticion));
+        } catch (Throwable $fallo) {
+            $respuesta = $this->recuperar($fallo, $peticion);
+        }
+        return $this->conSesion($peticion, $respuesta);
+    }
+
+    private function conSesion(Peticion $peticion, Respuesta $respuesta): Respuesta
+    {
+        $sesion = $peticion->soltarSesion();
+        if ($sesion === null) {
+            return $respuesta;
+        }
+        try {
+            $sesion->guardar();
+        } catch (Rechazo $rechazo) {
+            return Respuesta::texto($rechazo->motivo, $rechazo->estado);
+        } catch (Throwable $fallo) {
+            $this->anotar("{$peticion->verbo} {$peticion->camino}: no se pudo guardar la sesión", $fallo);
+            return Respuesta::texto('error interno al guardar la sesión', 500);
+        }
+        $galleta = $sesion->galleta($peticion->segura);
+        return $galleta === null ? $respuesta : $respuesta->con('Set-Cookie', $galleta);
     }
 
     private function armar(): \Closure
@@ -198,11 +240,13 @@ final class Servidor
                 try {
                     return Respuesta::de($manejador($fallo, $peticion));
                 } catch (Throwable $otro) {
+                    $peticion->soltarSesion();
                     $this->anotar("$ruta: el manejador de " . $fallo::class . ' falló', $otro);
                     return Respuesta::texto("error interno en $ruta", 500);
                 }
             }
         }
+        $peticion->soltarSesion();
         $this->anotar("$ruta falló", $fallo);
         return Respuesta::texto("error interno en $ruta", 500);
     }
