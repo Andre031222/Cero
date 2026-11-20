@@ -23,6 +23,10 @@ final class Servidor
     private bool $parado = false;
     private float $pausa = 0;
     private ?\Closure $registro = null;
+    private array $capas = [];
+    private array $manejadores = [];
+    private ?\Closure $porDefecto = null;
+    private ?\Closure $cadena = null;
 
     public function __construct(private readonly Router $router = new Router())
     {
@@ -90,6 +94,25 @@ final class Servidor
         return $limite > 0 ? intdiv($limite, 2) : 512 * 1024 * 1024;
     }
 
+    public function usar(callable $capa): self
+    {
+        $this->capas[] = $capa(...);
+        $this->cadena = null;
+        return $this;
+    }
+
+    public function porDefecto(callable $accion): self
+    {
+        $this->porDefecto = vincular($accion, []);
+        return $this;
+    }
+
+    public function manejar(string $clase, callable $manejador): self
+    {
+        $this->manejadores[] = [$clase, $manejador(...)];
+        return $this;
+    }
+
     public function registro(callable $registro): self
     {
         $this->registro = $registro(...);
@@ -107,23 +130,61 @@ final class Servidor
         if ($peticion->destino === '*') {
             return new Respuesta(200, [['Allow', implode(', ', Http::METODOS)]]);
         }
-        $resultado = $this->router->resolver($peticion->verbo, $peticion->camino);
-        if ($resultado === null) {
-            return Respuesta::texto('no encontrado', 404);
+        $this->cadena ??= $this->armar();
+        try {
+            return Respuesta::de(($this->cadena)($peticion));
+        } catch (Throwable $fallo) {
+            return $this->recuperar($fallo, $peticion);
         }
+    }
+
+    private function armar(): \Closure
+    {
+        $siguiente = $this->despachar(...);
+        foreach (array_reverse($this->capas) as $capa) {
+            $interior = $siguiente;
+            $siguiente = fn(Peticion $p) => Respuesta::de($capa($p, $interior));
+        }
+        return $siguiente;
+    }
+
+    private function despachar(Peticion $peticion): Respuesta
+    {
+        $resultado = $this->router->resolver($peticion->verbo, $peticion->camino);
         if ($resultado instanceof NoPermitido) {
             return Respuesta::texto('método no permitido', 405, [['Allow', implode(', ', $resultado->verbos)]]);
         }
-        $peticion->variables = $resultado->variables;
-        $peticion->patron = $resultado->patron;
-        try {
-            return Respuesta::de(($resultado->accion)($peticion));
-        } catch (Rechazo $rechazo) {
-            return Respuesta::texto($rechazo->motivo, $rechazo->estado);
-        } catch (Throwable $fallo) {
-            $this->anotar("{$peticion->verbo} {$peticion->camino} falló", $fallo);
-            return Respuesta::texto("error interno en {$peticion->verbo} {$peticion->camino}", 500);
+        if ($resultado === null && $this->porDefecto === null) {
+            return Respuesta::texto('no encontrado', 404);
         }
+        $accion = $resultado?->accion ?? $this->porDefecto;
+        $peticion->variables = $resultado?->variables ?? [];
+        $peticion->patron = $resultado?->patron;
+        try {
+            return Respuesta::de($accion($peticion));
+        } catch (Throwable $fallo) {
+            return $this->recuperar($fallo, $peticion);
+        }
+    }
+
+    private function recuperar(Throwable $fallo, Peticion $peticion): Respuesta
+    {
+        if ($fallo instanceof Rechazo) {
+            return Respuesta::texto($fallo->motivo, $fallo->estado);
+        }
+        $ruta = "{$peticion->verbo} {$peticion->camino}";
+        foreach ($this->manejadores as [$clase, $manejador]) {
+            if ($fallo instanceof $clase) {
+                try {
+                    return Respuesta::de($manejador($fallo, $peticion));
+                } catch (Throwable $otro) {
+                    $this->anotar("$ruta: el manejador de " . $fallo::class . ' falló', $otro);
+                    return Respuesta::texto("error interno en $ruta", 500);
+                }
+            }
+        }
+        $this->anotar("$ruta falló", $fallo);
+        return Respuesta::texto("error interno en $ruta", 500);
     }
 
     public function anotar(string $mensaje, Throwable $fallo): void

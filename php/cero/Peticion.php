@@ -2,7 +2,6 @@
 
 namespace Cero;
 
-use JsonException;
 use RuntimeException;
 
 final class Rechazo extends RuntimeException
@@ -61,11 +60,7 @@ final class Peticion
 
     public function json(): mixed
     {
-        try {
-            return json_decode($this->cuerpo, false, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            throw new Rechazo(400, 'el cuerpo no es JSON válido');
-        }
+        return leer_json($this->cuerpo);
     }
 
     public function persistente(): bool

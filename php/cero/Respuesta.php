@@ -38,7 +38,21 @@ final class Respuesta
 
     public static function redirigir(string $destino, int $estado = 302): self
     {
-        return new self($estado, [['Location', $destino]]);
+        $codificado = preg_replace_callback('/%(?![0-9A-Fa-f]{2})|[^\x21-\x7e]/', fn($m) => rawurlencode($m[0]), $destino);
+        return new self($estado, [['Location', $codificado]]);
+    }
+
+    public static function descarga(string $contenido, string $nombre, string $tipo = 'application/octet-stream'): self
+    {
+        $nombre = basename(str_replace('\\', '/', $nombre));
+        $nombre = preg_replace('/[\x00-\x1f\x7f"\\;]|\p{Cc}|\p{Cf}/u', '', $nombre) ?? '';
+        $nombre = trim($nombre, " .") ?: 'descarga';
+        $ascii = preg_replace('/[^\x20-\x7e]/u', '_', $nombre);
+        $disposicion = "attachment; filename=\"$ascii\"";
+        if ($ascii !== $nombre) {
+            $disposicion .= "; filename*=UTF-8''" . rawurlencode($nombre);
+        }
+        return new self(200, [['Content-Type', $tipo], ['Content-Disposition', $disposicion], ['X-Content-Type-Options', 'nosniff']], $contenido);
     }
 
     public static function de(mixed $valor): self

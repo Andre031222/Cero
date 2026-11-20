@@ -77,6 +77,11 @@ final class Patron
         return $variables;
     }
 
+    public function nombres(): array
+    {
+        return array_map(fn($s) => substr($s, 1, -1), array_values(array_filter($this->segmentos, fn($s) => $s[0] === '{')));
+    }
+
     public function peso(): array
     {
         return array_map(fn($s) => $s === '*' ? 2 : ($s[0] === '{' ? 1 : 0), $this->segmentos);
@@ -112,7 +117,7 @@ final class Router
                 throw new InvalidArgumentException("ruta duplicada: $verbo {$patron->texto}");
             }
         }
-        $this->rutas[] = [$verbo, $patron, $accion(...)];
+        $this->rutas[] = [$verbo, $patron, vincular($accion, $patron->nombres())];
         return $this;
     }
 

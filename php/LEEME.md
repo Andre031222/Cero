@@ -5,12 +5,13 @@ código de otro lenguaje: la referencia son los requisitos numerados, y el juez 
 vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje está escrito quien
 responde.
 
-**Estado: hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1,
-79 pruebas propias y 46 requisitos citados en ellas.
+**Estado: hito 2.** HTTP/1.1, ruteo y despacho. **23 de 23 vectores del banco**, 3 de 3 ataques
+de HTTP/1.1, 96 pruebas propias y 58 requisitos citados en ellas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 3 de 3 ataques · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 2 | Vinculación por tipo, descargas, middleware, manejadores de error, manejador por defecto y dependencias | `RUT-014`–`RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`, `RUT-035` |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*). Ni
 Composer, ni PHPUnit, ni php-fpm, ni Apache, ni `php -S`: Cero trae su propio servidor, como en los
@@ -18,7 +19,7 @@ otros lenguajes.
 
 ## Empezar en PHP
 
-Con el repositorio clonado, la carpeta `php/` es todo el framework. `cero.php` carga sus seis
+Con el repositorio clonado, la carpeta `php/` es todo el framework. `cero.php` carga sus ocho
 archivos:
 
 ```php
@@ -64,6 +65,49 @@ con ese mensaje (`RUT-026`). Cualquier otra excepción responde 500 con `error i
 
 `escuchar` atiende solo en `127.0.0.1` salvo que se pida otra cosa con `->direccion('0.0.0.0')`.
 Un puerto ocupado es una `RuntimeException` que lo dice.
+
+## Despacho: tipos, middleware y errores
+
+Una acción declara lo que necesita y Cero se lo da. La vinculación se arma una sola vez, al
+registrar la ruta, con reflexión; un tipo que no se puede vincular falla ahí, no en cada petición.
+
+```php
+Servidor::vacio()
+    ->usar(fn(Peticion $p, callable $siguiente) => $siguiente($p)->con('X-Capa', 'si'))
+    ->get('/usuarios/{id}', fn(int $id, int $pagina = 1) => ['id' => $id, 'pagina' => $pagina])
+    ->get('/yo', fn(#[Cabecera('X-Cuenta')] ?string $cuenta) => ['cuenta' => $cuenta])
+    ->post('/altas', fn(Alta $alta) => ['nombre' => $alta->nombre])
+    ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => Respuesta::json(['error' => $e->getMessage()], 404))
+    ->porDefecto(fn(Peticion $p) => Respuesta::texto('la aplicación de una sola página'));
+```
+
+- **Variables de ruta** (`{id}`): se convierten al tipo declarado, `int`, `float`, `bool` o
+  `string`. Lo que no convierte —`abc`, `1.5` para un `int`, `1e999`, cifras de ancho completo— es
+  400 (`RUT-014`, `RUT-015`).
+- **Consulta:** un parámetro escalar que no es variable de ruta se lee de la consulta. Ausente toma
+  su defecto; ausente y sin defecto es 400, salvo que admita `null`. `?filtro=` llega como cadena
+  vacía, distinta de ausente (`RUT-016`).
+- **Cuerpo JSON:** un parámetro de una clase se construye con el JSON del cuerpo, por los nombres
+  del constructor. Los tipos se comprueban: un `int` no acepta `"30"` ni `true`, un campo que no
+  admite `null` no lo acepta, un `float` acepta enteros. Falta un campo sin defecto, un tipo que no
+  cuadra o un anidamiento de más de 64 niveles: 400 con el nombre del campo (`RUT-017`). Un campo
+  con defecto lo puede fijar el cliente: para la entrada conviene una clase aparte.
+- **Cabeceras:** `#[Cabecera('X-Nombre')]`; ausente queda en `null` (`RUT-018`).
+- **La petición:** un parámetro `Peticion` la recibe tal cual.
+- **Descargas:** `Respuesta::descarga($contenido, $nombre)` quita rutas, comillas, `;`, controles
+  y caracteres de formato del nombre, y pone `filename*` en UTF-8 si hace falta (`RUT-022`).
+  `Respuesta::redirigir` codifica lo que no es ASCII visible, así que no se puede inyectar una
+  cabecera por `Location`.
+- **Middleware:** `usar(fn(Peticion $p, callable $siguiente))` envuelve en el orden en que se
+  declara, también los 404 (`RUT-028`, `RUT-029`). Un `Rechazo` lanzado ahí conserva su estado.
+- **Errores:** `manejar(Clase::class, $manejador)` fija estado y cuerpo para esa excepción y sus
+  hijas (`RUT-027`). Un manejador corre a lo sumo una vez; si falla, 500 sin su mensaje.
+- **Por defecto:** `porDefecto` atiende lo no enrutado y pasa por el middleware, pero un verbo no
+  admitido sigue siendo 405 (`RUT-030`, `RUT-031`).
+- **Dependencias:** `Dependencias` registra fábricas, da una sola instancia por tipo, resuelve
+  también por un contrato que el tipo implemente y detecta un ciclo con la cadena entera
+  (`RUT-035`). De `RUT-032` a `RUT-034`, `RUT-036` y `RUT-037` no se citan: se retiran del contrato
+  por no poderse observar desde fuera, igual que en C++ y Python.
 
 ## La decisión de concurrencia: un proceso, un bucle y `stream_select`
 
@@ -164,7 +208,7 @@ aparecen en `pruebas/`.
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 79 pruebas propias
+php pruebas/correr.php                       # las 96 pruebas propias
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py --solo-http1 php conforme.php
