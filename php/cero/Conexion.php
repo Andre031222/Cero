@@ -15,6 +15,7 @@ final class Conexion
     public float $limiteEscritura = INF;
     public ?string $cliente = null;
     private int $inicio = 0;
+    public ?Http2 $relevo = null;
     private array $cola = [];
     private int $enviado = 0;
     private int $pendientes = 0;
@@ -148,6 +149,12 @@ final class Conexion
                     if ($this->pendiente() || $this->entrada === '') {
                         return;
                     }
+                    if (str_starts_with(Http2::PREAMBULO, substr($this->entrada, 0, strlen(Http2::PREAMBULO)))) {
+                        if (strlen($this->entrada) >= strlen(Http2::PREAMBULO)) {
+                            $this->relevar(new Http2($this->servidor, $ahora, $this->entrada));
+                        }
+                        return;
+                    }
                     $this->fase = 'cabecera';
                     $this->inicio = hrtime(true);
                     $this->limiteLectura = $ahora + $this->servidor->plazoCabecera;
@@ -250,6 +257,14 @@ final class Conexion
             $this->cerrando = true;
             $this->entrada = '';
         }
+    }
+
+    private function relevar(Http2 $relevo): void
+    {
+        $this->relevo = $relevo;
+        $this->cerrando = true;
+        $this->entrada = '';
+        $this->soltar();
     }
 
     private function rechazar(Rechazo $rechazo, float $ahora): void

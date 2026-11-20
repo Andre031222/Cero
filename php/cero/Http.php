@@ -82,7 +82,7 @@ final class Http
         return [$peticion, $fin + 4];
     }
 
-    private static function destino(string $verbo, string $destino): array
+    public static function destino(string $verbo, string $destino): array
     {
         if ($destino === '*') {
             if ($verbo !== 'OPTIONS') {

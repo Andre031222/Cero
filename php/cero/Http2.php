@@ -87,6 +87,7 @@ final class Http2
     private int $hito = 0;
     private int $cuenta = 0;
     private string $entrada = '';
+    private int $leido = 0;
     private bool $preambulo = true;
     private Hpack $hpack;
     private array $flujos = [];
@@ -272,7 +273,7 @@ final class Http2
 
     public function ocupado(): int
     {
-        return strlen($this->salida) + strlen($this->entrada) + $this->retenido + $this->recibido
+        return strlen($this->salida) + strlen($this->entrada) - $this->leido + $this->retenido + $this->recibido
             + strlen($this->bloque[2] ?? '') + $this->hpack->ocupado;
     }
 
@@ -318,6 +319,7 @@ final class Http2
         }
         $this->cerrando = true;
         $this->entrada = '';
+        $this->leido = 0;
         $this->bloque = null;
         $this->limiteLectura = $this->ahora + 1;
     }
@@ -335,21 +337,22 @@ final class Http2
             $this->entrada = substr($this->entrada, strlen(self::PREAMBULO));
             $this->preambulo = false;
         }
-        $desde = 0;
+        $this->leido = 0;
         $largo = strlen($this->entrada);
-        while (!$this->cerrando && $largo - $desde >= 9) {
-            $cabeza = unpack('Nlargo/Ctipo/Cbanderas/Nflujo', "\0" . substr($this->entrada, $desde, 9));
+        while (!$this->cerrando && $largo - $this->leido >= 9) {
+            $cabeza = unpack('Nlargo/Ctipo/Cbanderas/Nflujo', "\0" . substr($this->entrada, $this->leido, 9));
             if ($cabeza['largo'] > self::TRAMA) {
                 throw new FalloH2(self::TAMANO, 'trama mayor que el máximo anunciado');
             }
-            if ($largo - $desde < 9 + $cabeza['largo']) {
+            if ($largo - $this->leido < 9 + $cabeza['largo']) {
                 break;
             }
-            $carga = substr($this->entrada, $desde + 9, $cabeza['largo']);
-            $desde += 9 + $cabeza['largo'];
+            $carga = substr($this->entrada, $this->leido + 9, $cabeza['largo']);
+            $this->leido += 9 + $cabeza['largo'];
             $this->procesar($cabeza['tipo'], $cabeza['banderas'], $cabeza['flujo'] & self::MAXIMA, $carga);
         }
-        $this->entrada = $this->cerrando ? '' : substr($this->entrada, $desde);
+        $this->entrada = $this->cerrando ? '' : substr($this->entrada, $this->leido);
+        $this->leido = 0;
     }
 
     private function procesar(int $tipo, int $banderas, int $flujo, string $carga): void

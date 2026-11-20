@@ -16,6 +16,7 @@ final class Servidor
     public float $inactividad = 10;
     public int $limiteCuerpo = Http::CUERPO;
     public int $maximoConexiones = 256;
+    public int $respuestasEnVuelo = 32 << 20;
     public ?int $memoria = null;
     public int $enVuelo = 0;
     public ?int $puerto = null;
@@ -262,6 +263,7 @@ final class Servidor
             'espera' => $this->espera, 'inactividad' => $this->inactividad, 'plazoCabecera' => $this->plazoCabecera,
             'plazoCuerpo' => $this->plazoCuerpo, 'limiteCuerpo' => $this->limiteCuerpo,
             'maximoConexiones' => $this->maximoConexiones, 'presupuesto' => $this->presupuesto(),
+            'respuestasEnVuelo' => $this->respuestasEnVuelo,
         ];
         foreach ($ajustes as $nombre => $valor) {
             if (!($valor > 0) || !is_finite($valor)) {
@@ -340,6 +342,7 @@ final class Servidor
                 $this->anotar('fallo al atender una conexión', $fallo);
                 $sigue = false;
             }
+            $abiertas[$id][1] = $conexion;
             if (!$sigue) {
                 $this->cerrar($abiertas, $id);
             }
@@ -364,7 +367,7 @@ final class Servidor
         unset($abiertas[$id]);
     }
 
-    private function atender($socket, Conexion $conexion, bool $escribible, bool $legible, float $ahora): bool
+    private function atender($socket, Conexion|Http2 &$conexion, bool $escribible, bool $legible, float $ahora): bool
     {
         if ($escribible) {
             $n = @fwrite($socket, $conexion->porcion(self::PORCION));
@@ -376,6 +379,9 @@ final class Servidor
         if ($legible && $conexion->leyendo()) {
             $datos = @fread($socket, 65536);
             $datos === false || $datos === '' ? $conexion->fin($ahora) : $conexion->recibir($datos, $ahora);
+        }
+        if ($conexion instanceof Conexion && $conexion->relevo !== null) {
+            $conexion = $conexion->relevo;
         }
         if ($conexion->terminada() || $conexion->vencida($ahora)) {
             return false;
