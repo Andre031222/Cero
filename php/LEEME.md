@@ -184,12 +184,15 @@ guardar los octetos crudos, y la memoria crece con lo que llega, no con lo que s
 
 La memoria del **proceso** necesita su propio tope, porque todas las conexiones viven en uno solo y
 PHP lo mata sin remedio al pasar `memory_limit` (128 MiB por defecto en la línea de órdenes). Cada
-conexión lleva la cuenta de lo que ocupa —lo que lleva leído, el cuerpo que anunció y lo que le
-falta enviar— y un cuerpo que no cabe en el presupuesto recibe 503 en vez de tumbar a todos. El
+conexión lleva la cuenta de lo que ocupa —lo que lleva leído, el cuerpo que anunció y la respuesta
+entera hasta que termina de salir— y un cuerpo o una respuesta que no caben en el presupuesto
+reciben 503 en vez de tumbar a todos; la respuesta, además, con cierre. El presupuesto mira también
+el montón real, que tiene que quedar por debajo de ¾ de `memory_limit`: ver [HTTP/2](#http2). El
 cuerpo anunciado cuenta desde que se anuncia, aunque no haya llegado: así el presupuesto no se puede
 desbordar, a cambio de que un cliente que anuncia y no manda ocupe su parte hasta `plazoCuerpo`.
 Medido con 16 subidas de 10 MiB a la vez y `memory_limit` de 128 MiB: 6 se atienden, 10 reciben
-503, el proceso queda en 91 MB y sigue respondiendo; antes de este tope moría a la décima.
+503, el proceso queda en 91 MB y sigue respondiendo; antes de este tope moría a la décima. Esa
+cifra es de antes de contar las respuestas y el montón real.
 
 La respuesta se escribe por partes, sin copiar el cuerpo junto a la cabecera. `espera` vuelve a
 empezar cada 16 KiB enviados, no en cada escritura, así que un cliente que lee muy despacio sí puede
@@ -600,38 +603,46 @@ curl --http2 127.0.0.1:8777/rut/a/7                     # x=7, tras un 101
 
 ### Las dos puertas
 
-- **Conocimiento previo.** `Conexion` mira los primeros 24 octetos antes de leer una línea de
-  petición. Si son el preámbulo, se releva en un `Http2` con lo que ya llevaba leído; si son el
+- **Conocimiento previo.** `Conexion` mira los primeros 24 octetos de la conexión, y solo esos:
+  a mitad de una conexión HTTP/1.1, `PRI * HTTP/2.0` es una petición más y recibe 505 (RFC 9113
+  §3.4). Si son el preámbulo, se releva en un `Http2` con lo que ya llevaba leído; si son el
   principio del preámbulo, espera al resto, porque `PRI * HTTP/2.0` también es una línea de
   petición HTTP/1.1 bien escrita; si se apartan, sigue en HTTP/1.1 (`H2-001`).
 - **`Upgrade: h2c`.** Solo desde `HTTP/1.1`, con `Upgrade` que nombra `h2c`, `Connection` con
   `Upgrade` y `HTTP2-Settings`, y **un solo** `HTTP2-Settings` en base64url que decodifica a un
   múltiplo de seis con valores admisibles. Si falta algo, se repite la cabecera o un ajuste es
   imposible (`ENABLE_PUSH` 2, una ventana inicial de más de 2^31-1, un `MAX_FRAME_SIZE` fuera de
-  rango), no hay ascenso: la petición se atiende en HTTP/1.1, como pide el RFC 7540 §3.2.1. El cuerpo se lee entero en HTTP/1.1, con `Content-Length` o por trozos, antes de
-  cambiar, y la petición pasa a ser el flujo 1, ya cerrado por el cliente, sin `Connection`,
+  rango), no hay ascenso: la petición se atiende en HTTP/1.1, como pide el RFC 7540 §3.2.1. El
+  cuerpo se lee entero en HTTP/1.1, con `Content-Length` o por trozos, antes de cambiar, y la petición pasa a ser el flujo 1, ya cerrado por el cliente, sin `Connection`,
   `Upgrade`, `HTTP2-Settings` ni `Transfer-Encoding`. Sale `101`, los `SETTINGS` del servidor y la
   respuesta del flujo 1; después se espera el preámbulo, y uno malo recibe GOAWAY `PROTOCOL_ERROR`.
   Tampoco hay ascenso si la conexión tiene algo pendiente de mandar, que solo pasa con un
   `100 Continue` que el cliente aún no ha leído.
 - **ALPN sobre TLS** no está: este servidor no habla TLS.
 
-El contrato no tiene requisitos numerados para el ascenso (no hay `H2-056` ni siguientes), así que
-sus pruebas, en `prueba_h2c.php`, no citan ninguno.
+El contrato no tiene todavía requisitos numerados para el ascenso, así que sus pruebas, en
+`prueba_h2c.php`, no citan ninguno; cada regla tiene la suya (`solo_se_asciende_desde_http11`,
+`hace_falta_un_solo_http2_settings_valido`, `el_cuerpo_se_lee_entero_antes_de_ascender`) para
+poder citarla cuando exista.
 
 ### Cómo está hecho
 
-Dos archivos nuevos y unas líneas en los de antes:
+Tres archivos nuevos y unas líneas en los de antes:
 
 - **`Hpack.php`**: la tabla estática, la dinámica con su desalojo y Huffman en las dos
   direcciones. La tabla de Huffman es la del apéndice B del RFC 7541, la misma que la de Rust;
   la respaldan la suma de Kraft, que vale exactamente 1, y los vectores del apéndice C.
-  Decodificar recorre un árbol bit a bit; codificar no usa la tabla dinámica, como en los otros
+  Decodificar va octeto a octeto con una tabla de saltos sacada del árbol la primera vez que hace
+  falta (16 ms y 3,5 MB por proceso); codificar no usa la tabla dinámica, como en los otros
   lenguajes, y comprime con Huffman solo lo que sale más corto. Cualquier error de HPACK es de
   conexión, porque la tabla es estado compartido.
+- **`Enlace.php`**: lo que comparten `Conexion` y `Http2`. La cuenta de memoria en el presupuesto
+  del proceso, el plazo de escritura que se reinicia cada 16 KiB y el camino de una respuesta:
+  `Servidor::responder`, la validación de estado y cabeceras (`Respuesta::campos`, la misma que
+  arma la cabeza de HTTP/1.1), el presupuesto y la observación, una línea de acceso y sus métricas
+  por petición, sea HTTP/1.1 o un flujo de HTTP/2.
 - **`Http2.php`**: la conexión entera, una máquina de estados como `Conexion`. Recibe octetos y una
-  hora, deja en cola lo que hay que mandar y expone lo mismo que `Conexion` (`leyendo`,
-  `pendiente`, `porcion`, `escrito`, `vencida`, `ocupado`, `soltar`). Se prueba igual, sin socket:
+  hora, deja en cola lo que hay que mandar y expone lo mismo que `Conexion`. Se prueba igual, sin socket:
   `prueba_http2.php` le habla con un cliente pequeño y una hora inventada, y una prueba de
   `prueba_socket.php` entra por las dos puertas contra `conforme.php` de verdad.
 - **`Conexion`** deja el relevo en `$relevo` y **`Servidor::atender`** lo pone en su lugar en el
@@ -685,37 +696,49 @@ medir todavía.
 | bloque abierto | `plazoCabecera`, 10 s | GOAWAY `ENHANCE_YOUR_CALM`: un CONTINUATION por goteo no lo alarga |
 | flujos vivos | 128, también los que esperan respuesta | RST `REFUSED_STREAM`, con su bloque decodificado igual para no descolocar HPACK (`H2-046`) |
 | RST_STREAM recibidos | 200 por conexión | GOAWAY `ENHANCE_YOUR_CALM` (`H2-037`) |
-| control sin abrir flujos | 1 000 SETTINGS, PING, PRIORITY o WINDOW_UPDATE sin ningún flujo vivo | GOAWAY `ENHANCE_YOUR_CALM` (`H2-038`) |
+| control sin abrir flujos | 1 000 SETTINGS, PING, PRIORITY o WINDOW_UPDATE sin ningún flujo vivo; un flujo rechazado no reinicia la cuenta | GOAWAY `ENHANCE_YOUR_CALM` (`H2-038`) |
 | tramas vacías | 100 DATA, HEADERS o CONTINUATION sin carga ni fin | GOAWAY `ENHANCE_YOUR_CALM` |
-| RST que mandamos | 1 000 por conexión, sin contar los `REFUSED_STREAM` ni los plazos | GOAWAY `ENHANCE_YOUR_CALM` |
+| RST que mandamos | 1 000 por conexión, también los `REFUSED_STREAM`; sin contar los plazos | GOAWAY `ENHANCE_YOUR_CALM` |
 | una trama DATA sin salir | `espera`, por trama de hasta 16 KiB, no por octeto | RST `CANCEL` (`H2-052`) |
 | inactividad | `inactividad`; solo HEADERS, CONTINUATION y DATA la reinician, y no corre mientras haya una respuesta en marcha | GOAWAY `NO_ERROR` (`H2-053`) |
 | respuestas en vuelo | `respuestasEnVuelo`, 32 MiB por conexión; una sola respuesta lo puede pasar | GOAWAY `ENHANCE_YOUR_CALM` (`H2-054`) |
 | cuerpo | `limiteCuerpo`, 10 MiB | 413 y RST `NO_ERROR`, antes de la acción si se anuncia (`H2-055`) |
 | cuerpo a medias | `plazoCuerpo`, 60 s | 408 y RST `NO_ERROR` |
-| memoria del proceso | `presupuesto()` | 503 y RST `NO_ERROR` al cuerpo que no cabe |
+| memoria del proceso | `presupuesto()`, y el montón real por debajo de ¾ de `memory_limit` | 503 y RST `NO_ERROR` al cuerpo que no cabe; 503 a la respuesta que no cabe, y en HTTP/1.1 además cierre |
 
-Los ajustes del cliente no mueven ninguno: valen para lo que él recibe (`H2-042`). El presupuesto
+Los ajustes del cliente no mueven ninguno: valen para lo que él recibe (`H2-042`). Un SETTINGS
+con el mismo ajuste repetido vale por el último y mueve las ventanas una sola vez: aplicarlos
+uno a uno dejaba a 2 730 entradas por trama recorrer 128 flujos cada una. El presupuesto
 de respuestas se cambia con `$servidor->respuestasEnVuelo = 64 << 20;` y se valida en `escuchar`
 como los demás.
 
 ### Memoria y CPU
 
-- **La memoria cuenta en el mismo presupuesto del proceso** que HTTP/1.1: lo que queda por leer
-  de la entrada, el bloque de cabeceras a medias, la tabla de HPACK, los cuerpos que se van
-  recibiendo, los cuerpos de respuesta que esperan crédito y la cola del socket. Al cerrar, se
-  suelta todo.
-- **Una respuesta está entera en memoria** mientras sale, como en HTTP/1.1: no hay respuestas por
-  partes. 128 flujos con la ventana a 0 pidiendo 1 MiB cada uno se cortan en el que pasa de
-  32 MiB; sin ese tope, quedaban todos construidos.
-- **Un cuerpo de subida también**: 128 flujos de hasta 10 MiB son 1,28 GB anunciables por una sola
-  conexión, y lo que los para es el presupuesto del proceso, con 503, no un tope por conexión.
+- **La memoria cuenta en el mismo presupuesto del proceso** que HTTP/1.1 y las sesiones: lo que
+  queda por leer de la entrada, el bloque de cabeceras a medias, la tabla de HPACK, los cuerpos que
+  se van recibiendo, cada cuerpo de respuesta entero mientras no termina de salir y la cola del
+  socket. Al cerrar, se suelta todo.
+- **Una respuesta se cuenta antes de guardarla**, en los dos protocolos: si no cabe, sale 503 en
+  su lugar. La excepción de `H2-054` —una respuesta sola puede pasar los 32 MiB de la conexión—
+  vale solo si cabe en el proceso. Antes de este tope, dos conexiones con la ventana a 0 y 31
+  `GET /grande` cada una, o 120 clientes HTTP/1.1 que no leían `/grande`, tumbaban el proceso.
+- **El presupuesto lógico no basta.** El asignador de PHP pone cada cadena de algo más de 1 MiB en
+  un bloque propio de 2 MiB, así que 62 MiB contados eran 124 MiB de verdad y el proceso moría
+  igual. Por eso, además del presupuesto, el montón real (`memory_get_usage(true)`) tiene que quedar
+  por debajo de ¾ de `memory_limit`: con 120 clientes lentos que retienen `/grande`, una petición
+  nueva recibe 503 en vez de tumbar a todos.
+- **Un cuerpo de subida también** está entero en memoria: 128 flujos de hasta 10 MiB son 1,28 GB
+  anunciables por una sola conexión, y lo que los para es el presupuesto del proceso, con 503.
+- **La acción construye la respuesta antes de que se pueda contar.** El tope decide si se guarda,
+  no si se crea: una acción que pide 32 MiB con el proceso casi lleno todavía puede pasar de
+  `memory_limit`. El cuarto que queda libre por encima del montón está para eso.
 - **Medido** en un Apple M1 Pro con macOS 26.6 y PHP 8.5.10, `curl` 8.7.1 por `127.0.0.1`, con
   `conforme.php`: descargar 32 MiB tarda 15 ms en h2 y 14 ms en HTTP/1.1 (tres corridas de cada,
   `curl -o /dev/null -w %{time_total}`); subir 8 MiB a `/eco` en h2, 17 ms; el proceso queda en
-  29 MB de RSS después de esas descargas y de 100 peticiones en paralelo por una conexión. Huffman
-  se decodifica bit a bit en PHP: un bloque de 16 KiB son unas 130 000 vueltas, acotadas por el tope
-  de bloque.
+  29 MB de RSS después de esas descargas y de 100 peticiones en paralelo por una conexión.
+  Decodificar un bloque Huffman de 60 KB tarda 2,5 ms con la tabla de saltos y 13,8 ms bit a bit,
+  y un flujo rechazado cuenta contra los 1 000 RST, así que una conexión no puede pedir más de
+  unos 2,5 s de decodificación antes del GOAWAY.
 
 ### Lo que no está
 
