@@ -20,6 +20,7 @@ final class Flujo
     public ?int $por = Http2::PROTOCOLO;
     public ?int $declarado = null;
     public array $campos = [];
+    public int $peso = 0;
     public string $cuerpo = '';
     public ?string $respuesta = null;
     public int $desde = 0;
@@ -82,6 +83,7 @@ final class Http2 extends Enlace
     public const CONTROL = 1000;
     public const CORTES = 1000;
     public const VACIAS = 100;
+    public const COSTE_CAMPO = 448;
     private const MAXIMA = 0x7fffffff;
     private const RECUERDO = 256;
     private const LLENO = 131072;
@@ -105,7 +107,7 @@ final class Http2 extends Enlace
     private int $inicial = self::VENTANA;
     private int $maxTrama = self::TRAMA;
     private int $retenido = 0;
-    private int $recibido = 0;
+    private int $guardado = 0;
     private int $anulados = 0;
     private int $control = 0;
     private int $cortes = 0;
@@ -268,7 +270,7 @@ final class Http2 extends Enlace
 
     public function ocupado(): int
     {
-        return strlen($this->salida) + strlen($this->entrada) - $this->leido + $this->retenido + $this->recibido
+        return strlen($this->salida) + strlen($this->entrada) - $this->leido + $this->retenido + $this->guardado
             + strlen($this->bloque?->fragmento ?? '') + $this->hpack->ocupado;
     }
 
@@ -644,7 +646,14 @@ final class Http2 extends Enlace
             return;
         }
         $flujo->cabeceras = true;
+        $peso = array_sum(array_map(fn($c) => strlen($c[0]) + strlen($c[1]) + self::COSTE_CAMPO, $campos));
+        if (!$this->cabe($peso)) {
+            $this->cortar($id, self::RECHAZADO);
+            return;
+        }
         $flujo->campos = $campos;
+        $flujo->peso = $peso;
+        $this->guardado += $peso;
         $flujo->declarado = $declarado;
         if ($fin) {
             $this->completo($id, $flujo);
@@ -744,7 +753,7 @@ final class Http2 extends Enlace
             return;
         }
         $flujo->cuerpo .= $datos;
-        $this->recibido += strlen($datos);
+        $this->guardado += strlen($datos);
         if ($fin) {
             $this->completo($id, $flujo);
         } elseif ($flujo->entrada < self::VENTANA / 2) {
@@ -762,8 +771,10 @@ final class Http2 extends Enlace
             return;
         }
         $peticion = $this->peticion($flujo);
-        $this->recibido -= strlen($flujo->cuerpo);
+        $this->guardado -= strlen($flujo->cuerpo) + $flujo->peso;
         $flujo->cuerpo = '';
+        $flujo->campos = [];
+        $flujo->peso = 0;
         $this->atender($id, $peticion);
     }
 
@@ -865,7 +876,7 @@ final class Http2 extends Enlace
         $flujo = $this->flujos[$id] ?? null;
         if ($flujo !== null) {
             $this->retenido -= strlen($flujo->respuesta ?? '');
-            $this->recibido -= strlen($flujo->cuerpo);
+            $this->guardado -= strlen($flujo->cuerpo) + $flujo->peso;
             unset($this->flujos[$id]);
         }
         $this->cerrados[$id] = $nuestro;

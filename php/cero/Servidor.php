@@ -19,6 +19,7 @@ final class Servidor
     public int $respuestasEnVuelo = 32 << 20;
     public ?int $memoria = null;
     public int $enVuelo = 0;
+    private int $recogido = 0;
     public ?int $puerto = null;
     private string $direccion = '127.0.0.1';
     private bool $parado = false;
@@ -107,10 +108,18 @@ final class Servidor
         return $limite > 0 ? intdiv($limite, 2) : 512 * 1024 * 1024;
     }
 
-    public function holgura(int $octetos): bool
+    public function holgura(): bool
     {
-        $limite = octetos((string) ini_get('memory_limit'));
-        return $limite <= 0 || memory_get_usage(true) + $octetos <= intdiv($limite * 3, 4);
+        $techo = intdiv(octetos((string) ini_get('memory_limit')) * 3, 4);
+        if ($techo <= 0 || memory_get_usage(true) <= $techo) {
+            return true;
+        }
+        if (hrtime(true) < $this->recogido + 100_000_000) {
+            return false;
+        }
+        gc_mem_caches();
+        $this->recogido = hrtime(true);
+        return memory_get_usage(true) <= $techo;
     }
 
     public function usar(callable $capa): self

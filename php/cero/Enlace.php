@@ -45,7 +45,7 @@ abstract class Enlace
     protected function cabe(int $mas = 0): bool
     {
         return $this->servidor->enVuelo - $this->cuenta + $this->ocupado() + $mas <= $this->servidor->presupuesto()
-            && $this->servidor->holgura($mas);
+            && $this->servidor->holgura();
     }
 
     protected function encolar(float $ahora): void

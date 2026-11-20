@@ -802,6 +802,41 @@ function prueba_h2_cada_flujo_se_observa_como_en_http1(): void
     cierto(str_contains($expuesto, "cero_all_requests_total 2\n") && str_contains($expuesto, "cero_all_request_errors_total 1\n"), 'y sus métricas');
 }
 
+function con_memoria(string $limite, string $codigo): string
+{
+    $cero = var_export(dirname(__DIR__) . '/cero.php', true);
+    $previo = "require $cero; use Cero\\Conexion; use Cero\\Servidor; function estado(Servidor \$s, string \$camino): string { \$c = new Conexion(\$s, 0.0); \$c->recibir(\"GET \$camino HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n\", 0.0); return substr(\$c->porcion(100), 9, 3); }";
+    return (string) shell_exec(escapeshellarg(PHP_BINARY) . " -d memory_limit=$limite -r " . escapeshellarg("$previo $codigo") . ' 2>&1');
+}
+
+function prueba_h2_la_memoria_que_se_suelta_vuelve_a_servir(): void
+{
+    $salida = con_memoria('128M', '$s = Servidor::vacio()->get("/", fn() => "ok"); $muchas = []; for ($i = 0; $i < 450000; $i++) { $muchas[] = str_repeat("a", 200) . $i; } unset($muchas); echo estado($s, "/");');
+    igual('200', $salida, 'los bloques pequeños que PHP guarda tras soltarlos no dejan el servidor en 503');
+}
+
+function prueba_h2_la_respuesta_ya_construida_no_se_cuenta_dos_veces_en_el_monton(): void
+{
+    $salida = con_memoria('64M', '$s = Servidor::vacio()->get("/m", fn() => str_repeat("x", 30 << 20)); echo estado($s, "/m");');
+    igual('200', $salida, '30 MiB con un presupuesto de 32 MiB y el montón en 31 MiB caben');
+}
+
+function prueba_h2_las_listas_de_cabeceras_cuentan_en_el_presupuesto(): void
+{
+    $campos = array_map(fn($j) => [sprintf('x%03d', $j), str_repeat('v', 28)], range(0, 249));
+    $servidor = servidor_h2()->topes(memoria: 1 << 20);
+    $par = new Par($servidor);
+    $par->mandar(cab(1, bloque('/eco', 'POST', $campos), Http2::FIN_CABECERAS));
+    cierto($par->h->ocupado() >= 250 * 448, 'una lista de 250 campos que espera su cuerpo ocupa lo que ocupa en PHP: ' . $par->h->ocupado());
+    for ($flujo = 3; $flujo < 2 * Http2::FLUJOS && corte($par->vistas, $flujo - 2) === null; $flujo += 2) {
+        $par->mandar(cab($flujo, bloque('/eco', 'POST', $campos), Http2::FIN_CABECERAS));
+    }
+    igual(Http2::RECHAZADO, corte($par->vistas, $flujo - 2), 'el flujo cuya lista no cabe se rechaza');
+    cierto($flujo < 20 && $servidor->enVuelo <= $servidor->presupuesto(), "y el proceso no pasa de su presupuesto: $flujo flujos");
+    $par->mandar(datos(1, 'hola', true));
+    igual('hola', $par->respuesta(1)['cuerpo'], 'los que ya estaban siguen');
+}
+
 function prueba_h2_el_preambulo_se_ve_tambien_en_la_conexion(): void
 {
     $c = new Conexion(servidor_h2(), 0.0);

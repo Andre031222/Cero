@@ -726,7 +726,17 @@ como los demás.
   un bloque propio de 2 MiB, así que 62 MiB contados eran 124 MiB de verdad y el proceso moría
   igual. Por eso, además del presupuesto, el montón real (`memory_get_usage(true)`) tiene que quedar
   por debajo de ¾ de `memory_limit`: con 120 clientes lentos que retienen `/grande`, una petición
-  nueva recibe 503 en vez de tumbar a todos.
+  nueva recibe 503 en vez de tumbar a todos. La lectura es la de ese momento: la respuesta que se
+  está mirando ya está dentro y no se suma otra vez, así que una de 60 MiB con 128 MiB de límite
+  sale. PHP no devuelve al sistema los bloques pequeños que se sueltan, así que el montón se
+  quedaba alto después de una carga de muchas cabeceras y todo recibía 503 con cero conexiones
+  abiertas; cuando la lectura pasa del techo se llama a `gc_mem_caches()`, a lo sumo cada 100 ms,
+  y se vuelve a mirar.
+- **Cada lista de cabeceras decodificada cuenta** mientras su flujo espera el cuerpo: sus octetos
+  más 448 por campo, que es lo que cuesta en PHP 8.5 el par de cadenas dentro de su array (medido:
+  480 B por campo en una lista de 250 campos de 32 octetos). Un flujo cuya lista no cabe se
+  rechaza con `REFUSED_STREAM`. Antes, 13 conexiones con 128 flujos de 250 campos sin cuerpo
+  tumbaban el proceso.
 - **Un cuerpo de subida también** está entero en memoria: 128 flujos de hasta 10 MiB son 1,28 GB
   anunciables por una sola conexión, y lo que los para es el presupuesto del proceso, con 503.
 - **La acción construye la respuesta antes de que se pueda contar.** El tope decide si se guarda,
