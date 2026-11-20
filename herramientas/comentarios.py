@@ -133,6 +133,17 @@ def quitar_familia_c(s, lenguaje):
             linea += trozo.count("\n")
             i = fin
             continue
+        if lenguaje == "php" and (c == "`" or s.startswith("?>", i)):
+            if c == "`":
+                fin = fin_de_cadena(s, i, "`", True) or i + 1
+            else:
+                abre = re.compile(r"<\?(php|=)").search(s, i + 2)
+                fin = n if abre is None else abre.end()
+            trozo = s[i:fin]
+            salida.append(trozo)
+            linea += trozo.count("\n")
+            i = fin
+            continue
         if lenguaje == "php" and c == "#" and not s.startswith("#[", i) and not (i == 0 and s.startswith("#!")):
             fin = fin_de_comentario_de_linea(s, i, lenguaje)
             encontrados.append(linea)

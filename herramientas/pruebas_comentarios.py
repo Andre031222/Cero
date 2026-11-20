@@ -127,6 +127,23 @@ class PruebasComentarios(unittest.TestCase):
         )
         self.assertEqual(quitar(entrada, ".php"), esperado)
 
+    def test_php_comillas_invertidas_y_html_tras_cierre(self):
+        entrada = (
+            "<?php\n"
+            "$a = `ls // no`; # c\n"
+            "?>\n"
+            "<p>don't // no # no</p>\n"
+            "<?php $b = 1; // d\n"
+        )
+        esperado = (
+            "<?php\n"
+            "$a = `ls // no`;\n"
+            "?>\n"
+            "<p>don't // no # no</p>\n"
+            "<?php $b = 1;\n"
+        )
+        self.assertEqual(quitar(entrada, ".php"), esperado)
+
     def test_byte_nulo_en_cadena_se_conserva(self):
         entrada = 'String s = "a\x00b"; // fin\n'
         self.assertEqual(quitar(entrada, ".java"), 'String s = "a\x00b";\n')
