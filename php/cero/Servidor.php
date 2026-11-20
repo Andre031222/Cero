@@ -22,7 +22,9 @@ final class Servidor
     private string $direccion = '127.0.0.1';
     private bool $parado = false;
     private float $pausa = 0;
-    private ?\Closure $registro = null;
+    private ?Registro $registro = null;
+    private ?Metricas $metricas = null;
+    private ?Acceso $acceso = null;
     private array $capas = [];
     private array $manejadores = [];
     private ?\Closure $porDefecto = null;
@@ -113,10 +115,28 @@ final class Servidor
         return $this;
     }
 
-    public function registro(callable $registro): self
+    public function registro(callable|Registro $registro): self
     {
-        $this->registro = $registro(...);
+        $this->registro = $registro instanceof Registro ? $registro : new Registro($registro(...));
         return $this;
+    }
+
+    public function metricas(Metricas $metricas): self
+    {
+        $this->metricas = $metricas;
+        return $this;
+    }
+
+    public function acceso(Acceso $acceso): self
+    {
+        $this->acceso = $acceso;
+        return $this;
+    }
+
+    public function observar(Peticion $peticion, int $estado, int $octetos, int $inicio, ?string $cliente): void
+    {
+        $this->metricas?->anotar($peticion->patron, $peticion->camino, $estado, (hrtime(true) - $inicio) / 1e6);
+        $this->acceso?->anotar($peticion, $estado, $octetos, $cliente);
     }
 
     public function direccion(string $direccion): self
@@ -189,8 +209,7 @@ final class Servidor
 
     public function anotar(string $mensaje, Throwable $fallo): void
     {
-        $linea = sprintf("cero: %s: %s: %s\n", $mensaje, $fallo::class, $fallo->getMessage());
-        $this->registro === null ? fwrite(STDERR, $linea) : ($this->registro)($linea);
+        ($this->registro ??= new Registro())->escribir('ERROR', 'cero', $mensaje, [], $fallo);
     }
 
     public function validar(): void
@@ -281,6 +300,7 @@ final class Servidor
                 $this->cerrar($abiertas, $id);
             }
         }
+        $this->acceso?->vaciar();
     }
 
     private function depurar(array &$abiertas, float $ahora): void
@@ -337,7 +357,11 @@ final class Servidor
             stream_set_blocking($socket, false);
             stream_set_write_buffer($socket, 0);
             stream_set_read_buffer($socket, 0);
-            $abiertas[(int) $socket] = [$socket, new Conexion($this, $ahora)];
+            $conexion = new Conexion($this, $ahora);
+            if ($this->acceso?->cliente) {
+                $conexion->cliente = preg_replace('/^\[?(.*?)\]?:\d+$/', '$1', (string) @stream_socket_get_name($socket, true));
+            }
+            $abiertas[(int) $socket] = [$socket, $conexion];
         }
         if ($aceptadas === 0) {
             $this->pausa = $ahora + 0.1;

@@ -17,6 +17,7 @@ final class Peticion
     public string $cuerpo = '';
     public array $variables = [];
     public ?string $patron = null;
+    public ?string $usuario = null;
 
     public function __construct(
         public readonly string $verbo,

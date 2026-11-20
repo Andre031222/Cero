@@ -13,6 +13,8 @@ final class Conexion
     public bool $finLectura = false;
     public float $limiteLectura;
     public float $limiteEscritura = INF;
+    public ?string $cliente = null;
+    private int $inicio = 0;
     private array $cola = [];
     private int $enviado = 0;
     private int $pendientes = 0;
@@ -169,6 +171,7 @@ final class Conexion
             return false;
         }
         [$this->peticion, $usados] = $leida;
+        $this->inicio = hrtime(true);
         $this->entrada = substr($this->entrada, $usados);
         $this->forma = Http::encuadre($this->peticion, $this->servidor->limiteCuerpo);
         $this->trozos = $this->forma === 'chunked' ? new Trozos($this->servidor->limiteCuerpo) : null;
@@ -237,6 +240,7 @@ final class Conexion
             $sinCuerpo = false;
             $seguir = false;
         }
+        $this->servidor->observar($peticion, $respuesta->estado, $sinCuerpo ? 0 : strlen($respuesta->cuerpo), $this->inicio, $this->cliente);
         $this->poner($cabeza, $ahora);
         if (!$sinCuerpo) {
             $this->poner($respuesta->cuerpo, $ahora);
@@ -249,6 +253,9 @@ final class Conexion
 
     private function rechazar(Rechazo $rechazo, float $ahora): void
     {
+        if ($this->peticion !== null) {
+            $this->servidor->observar($this->peticion, $rechazo->estado, strlen($rechazo->motivo), $this->inicio, $this->cliente);
+        }
         $this->poner(Respuesta::texto($rechazo->motivo, $rechazo->estado)->serializar(false, 'close'), $ahora);
         $this->cerrando = true;
         $this->entrada = '';

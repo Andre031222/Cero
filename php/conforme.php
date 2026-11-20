@@ -2,17 +2,56 @@
 
 require __DIR__ . '/cero.php';
 
+use Cero\Acceso;
+use Cero\Metricas;
 use Cero\Peticion;
+use Cero\Rechazo;
+use Cero\Registro;
 use Cero\Respuesta;
+use Cero\Salud;
 use Cero\Servidor;
 
+const IGNORADAS = ['/salud', '/metricas', '/control'];
+
+$entorno = fn(string $nombre) => getenv($nombre) ?: null;
+$registro = new Registro($entorno('CERO_CONF_LOG'), $entorno('CERO_CONF_NIVEL') ?? 'INFO');
+$interruptores = ['uno' => 'bien', 'dos' => 'bien'];
+$salud = new Salud(publico: $entorno('CERO_CONF_SALUD_PUBLICA') === '1');
+foreach (array_keys($interruptores) as $nombre) {
+    $salud->comprobacion($nombre, function () use (&$interruptores, $nombre) {
+        if ($interruptores[$nombre] === 'lanza') {
+            throw new RuntimeException("la comprobación $nombre no responde");
+        }
+        return $interruptores[$nombre] === 'bien';
+    });
+}
+$metricas = new Metricas(ignoradas: IGNORADAS);
 $eco = fn(Peticion $p) => new Respuesta(200, [['Content-Type', 'application/octet-stream']], $p->cuerpo);
 $servidor = Servidor::vacio()
+    ->registro($registro)
+    ->metricas($metricas)
+    ->acceso(new Acceso($entorno('CERO_CONF_ACCESO'), ignoradas: IGNORADAS))
     ->get('/', fn() => 'ok')
     ->get('/eco', $eco)
     ->post('/eco', $eco)
+    ->get('/texto', fn() => 'texto')
     ->get('/rut/a/{x}', fn(Peticion $p) => 'x=' . $p->variable('x'))
-    ->get('/falla/excepcion', fn() => throw new RuntimeException('SECRETO-7f3'));
+    ->get('/falla/excepcion', fn() => throw new RuntimeException('SECRETO-7f3'))
+    ->get('/falla/vista', fn() => new Respuesta(200, [['X-Vista', "\n"]]))
+    ->get('/salud/vida', $salud->vivo(...))
+    ->get('/salud/lista', $salud->listo(...))
+    ->post('/control/salud/{n}', function (string $n, string $estado = 'bien') use (&$interruptores) {
+        if (!isset($interruptores[$n])) {
+            throw new Rechazo(404, 'no existe esa comprobación');
+        }
+        $interruptores[$n] = $estado;
+        return null;
+    })
+    ->get('/metricas', $metricas->exponer(...))
+    ->get('/registrar', function (string $nivel = 'INFO', string $valor = '') use ($registro) {
+        $registro->escribir($nivel, 'conforme', 'valor={} y {}', [$valor]);
+        return null;
+    });
 if (isset($argv[2])) {
     $plazo = (int) $argv[2] / 1000;
     $servidor->plazos(espera: $plazo, inactividad: 2 * $plazo);

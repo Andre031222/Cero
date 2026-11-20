@@ -233,3 +233,195 @@ HTTP/2 como «n/a»: esta implementación no habla h2, y h2spec tampoco aplica.
   (`RUT-028`–`RUT-031`) y el contenedor de dependencias (`RUT-032`–`RUT-037`).
 - **Más de un núcleo:** varios procesos con el mismo bucle, y medir si compensa.
 - **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.
+
+## Observabilidad
+
+`spec/observabilidad.md` pide salud, un log con niveles, métricas y un log de acceso
+(`OBS-001`–`OBS-023`), y deja el formato libre. Como en Python, aquí el formato no es libre: las
+métricas van en **texto de Prometheus 0.0.4**, el acceso en el **Common Log Format de NCSA**, y los
+nombres de las series son los de Python, para que un mismo juez lea los dos. Todo está en
+`cero/Observabilidad.php`; `Servidor` y `Conexion` solo llaman a `observar()` con la respuesta que
+sale. Son 39 pruebas en `pruebas/prueba_observabilidad.php`, que citan los 23 requisitos.
+
+```php
+$salud = (new Salud(publico: false, plazo: 2, reposo: 10))->comprobacion('bd', fn(float $plazo) => $bd->ping($plazo));
+$metricas = new Metricas(ignoradas: ['/salud', '/metricas']);
+Servidor::vacio()
+    ->get('/salud/vida', $salud->vivo(...))
+    ->get('/salud/lista', $salud->listo(...))
+    ->get('/metricas', $metricas->exponer(...))
+    ->metricas($metricas)
+    ->acceso(new Acceso('acceso.log', ignoradas: ['/salud']))
+    ->registro(new Registro('app.log', 'AVISO'));
+```
+
+| Pieza | Por defecto | Requisitos |
+|---|---|---|
+| `Salud` | la monta la aplicación, en las rutas que quiera | `OBS-001`–`OBS-007` |
+| `Registro` | encendido: `STDERR`, nivel `INFO` | `OBS-008`–`OBS-011` |
+| `Metricas` | apagadas | `OBS-013`–`OBS-018` |
+| `Acceso` | apagado; `new Acceso()` sin destino escribe en `STDOUT` | `OBS-019`–`OBS-023` |
+| el estado que se anota | el que sale, en `Conexion::despachar` | `OBS-012` |
+
+`Registro` y `Acceso` reciben como destino un camino de archivo (se abre una vez, en modo `a`; si no
+se puede, `RuntimeException` al construir), un recurso abierto, una `Closure` que recibe la línea, o
+nada. `->registro(fn(string $linea) => ...)` sigue valiendo y envuelve la función en un `Registro`.
+`conforme.php` toma los destinos del entorno, como el de Python: `CERO_CONF_ACCESO` (si no está,
+`STDOUT`), `CERO_CONF_LOG` (si no, `STDERR`), `CERO_CONF_NIVEL` y `CERO_CONF_SALUD_PUBLICA=1`, y
+monta `/salud/vida`, `/salud/lista`, `/metricas`, `/registrar` y
+`POST /control/salud/{n}?estado=mal|lanza|bien` para mover sus dos comprobaciones de juguete.
+
+**Salud.** `vivo()` responde `{"estado":"vivo","activo_ms":…}` con `hrtime`; no conoce las
+comprobaciones, así que no puede fallar por ellas (`OBS-001`, `OBS-003`). `listo()` las corre en
+orden y responde 200 o 503 con `{"estado":…,"comprobaciones":{"bd":"bien","disco":"mal: …"}}`
+(`OBS-002`, `OBS-004`). Devolver algo falso, olvidar el `return` o lanzar cualquier `Throwable`,
+también un `TypeError`, es «mal» y da 503, nunca 500 (`OBS-005`). En modo público el cuerpo es solo
+`{"estado":"listo"}` o `{"estado":"no listo"}` (`OBS-006`, `OBS-007`).
+
+**El plazo de la salud, en un solo proceso.** Aquí no hay hilo al que mandar una comprobación lenta:
+corre dentro del bucle, y mientras corre **nadie más es atendido, tampoco `vivo`**. Una base de
+datos colgada convertiría un `listo` lento en un `vivo` sin respuesta, y el supervisor reiniciaría
+por lo que solo era la base de datos, que es justo lo que el contrato quiere evitar. PHP no puede
+interrumpir una llamada bloqueante sin matar el proceso, así que lo que se hace es acotar el daño:
+
+- Cada comprobación **recibe los segundos que le quedan** de `plazo` (2 s por defecto), y es ella
+  quien se los tiene que pasar a su cliente: `PDO::ATTR_TIMEOUT`, `stream_set_timeout`,
+  `default_socket_timeout`. Una comprobación sin plazo propio puede colgar el proceso entero, y
+  Cero no lo puede impedir.
+- La que vuelve después del plazo cuenta como `mal: tardó 3.1 s, más que el plazo de 2 s`, aunque
+  haya dicho que sí; las que quedan sin tiempo no se corren y cuentan como mal.
+- La que se pasó del plazo **reposa** `reposo` segundos (10 por defecto): las sondas siguientes la
+  dan por mal sin volver a correrla. Una base de datos que tarda 30 s en cada intento bloquea el
+  bucle una vez cada `reposo` segundos, no en cada sonda.
+
+El peor caso es `plazo` más lo que se pase la comprobación que no respeta el suyo, una vez cada
+`reposo`. Para sondas frecuentes contra dependencias lentas, la salida es la de varios procesos, que
+sigue en «Lo que falta».
+
+**Registro.** `$registro->escribir('AVISO', 'pagos', 'cobro {} de {}', [42, 'ana'], $fallo)` da
+`2026-11-20T21:02:04.123+00:00 AVISO pagos cobro 42 de ana | DomainException: sin saldo en
+pagos.php:12` (`OBS-008`, `OBS-010`). Los niveles son `TRAZA`, `DEPURA`, `INFO`, `AVISO`, `ERROR` y
+`NADA`, que calla todo; uno que no está en la lista es `InvalidArgumentException`, no un silencio
+(`OBS-009`). `interpolar` parte la plantilla por `{}` antes de sustituir: con valores de menos queda
+el marcador, los de más se ignoran, y un valor que contiene `{}` no se vuelve a interpolar. Nunca
+lanza: un `__toString` que lanza deja `<Clase ilegible>`, un objeto sin él `<Clase>`, un array va
+como JSON y uno que no se puede codificar, como `<array>` (`OBS-011`). Todo carácter de control se
+escribe `\xNN`, para que un valor con un salto de línea no fabrique una línea `ERROR` falsa ni un
+`ESC` mande secuencias a la terminal de quien lee. Las excepciones no controladas y las respuestas
+imposibles de enviar van a este registro con nivel `ERROR` y origen `cero`; la línea ya no empieza
+por `cero:` como en el hito 2.
+
+**Métricas.** `cero_requests_total`, `cero_request_errors_total` y `cero_request_duration_ms` (un
+`summary` con cuantiles 0.5, 0.95 y 0.99, `_sum` y `_count`) van por `ruta`; los totales, en
+`cero_all_requests_total` y `cero_all_request_errors_total`, y además `cero_uptime_ms`. Error es todo
+4xx o 5xx, el 404 incluido (`OBS-013`, `OBS-016`, `OBS-018`).
+
+La etiqueta `ruta` es el **patrón** que casó, no el camino (`OBS-014`). Todo lo que no casó —un 404
+a cualquier camino, un 405, `OPTIONS *`, lo que atiende `porDefecto`, lo que un middleware corta
+antes del router, un rechazo del parser— va a **una sola serie**, `ruta="(sin ruta)"`. Java tuvo
+aquí un fallo: usaba el camino cuando no había ruta, y cada 404 distinto creaba una serie. La prueba
+manda 50 caminos inexistentes, un 405 y un `OPTIONS *` y exige una sola serie. El número de series
+lo fija la aplicación al declarar sus rutas, no quien manda peticiones.
+
+Los cuantiles son de las **últimas 1024 duraciones** de cada ruta, por rango más cercano y con
+enteros; `_sum` y `_count` son de toda la vida del proceso (`OBS-015`). La memoria es 1024 números
+por patrón. La duración va desde que se leyó la cabecera hasta que la cabeza de la respuesta está
+serializada, con `hrtime`: incluye el cuerpo de la petición, el middleware y la acción, no el envío.
+
+Las rutas ignoradas (`OBS-017`, `OBS-023`) se declaran por prefijo y casan **por segmento
+completo**, con la misma función que parte los caminos del router: ignorar `/salud` ignora
+`/salud/vida` y no `/saludable`. Se compilan a una sola expresión regular al construir; ignorar la
+raíz no se deja construir.
+
+**El log de acceso.**
+
+```
+- - - [20/Nov/2026:21:02:04 +0000] "GET /rut/a/9?k=v HTTP/1.1" 200 3
+```
+
+Una línea por petición con verbo, destino y estado (`OBS-019`), los octetos del cuerpo o `-` si no
+hubo (un `HEAD`, un 204), la fecha en UTC con los meses en inglés, y las comillas, las barras y todo
+octeto fuera de lo imprimible escapados como hace Apache. Se anotan los errores, las excepciones
+(`OBS-022`) y los rechazos del parser cuando la línea de petición ya se leyó (400 de encuadre, 408 en
+el cuerpo, 413, 417, 503 por memoria); un rechazo de la propia línea o el 503 por falta de cupo no
+tienen petición que anotar.
+
+**Datos personales.** El contrato y `CONTRIBUIR.md` tiran en dos direcciones; donde el contrato
+habla, se sigue el contrato:
+
+- **La consulta** se guarda, porque `OBS-020` lo exige con un DEBE.
+- **El usuario** se guarda si la aplicación lo pone en `$peticion->usuario` (Cero no tiene
+  autenticación); si no, `-` (`OBS-021`).
+- **La IP del cliente no se guarda por defecto.** El contrato no la menciona y es dato personal
+  (Ley 29733, RGPD), así que `%h` es `-` salvo con `new Acceso(cliente: true)`. CLF admite `-` en
+  cualquier campo, y la IP solo se le pide al sistema cuando la opción está puesta. En esto PHP se
+  aparta de Python, que sí la guarda.
+- `new Acceso(personales: false)` quita la consulta y el usuario: la línea lleva el camino y `-`.
+
+Python llegó a la misma lectura y la dejó anotada: se espera que `OBS-020` y `OBS-021` cambien a
+«ocultos por defecto», y entonces cambia el defecto de `personales` y nada más.
+
+**`OBS-012`: el estado que sale.** Una acción que devuelve `new Respuesta(200, [['X-Vista', "a\nb"]])`
+no se puede enviar, y `Conexion` la cambia por un 500. `observar()` se llama **después** de ese
+cambio, con la respuesta que de verdad sale, así que el acceso y las métricas dicen 500.
+
+**Observar nunca rompe lo observado.** Si el destino falla —una función que lanza, un recurso
+cerrado, el disco lleno— la línea se pierde y nada más: `Sumidero` atrapa `Throwable` y calla los
+avisos. La prueba lo hace con una función que lanza y con un recurso ya cerrado, como registro y
+como acceso a la vez, y exige el 200 y el 500 de siempre con su cuerpo. Antes de este hito una
+función de registro que lanzaba salía de `responder`, y el bucle, al anotar ese fallo con la misma
+función, la volvía a lanzar fuera de `escuchar`: se llevaba el proceso entero.
+
+Lo que esto **no** cubre: un destino que **bloquea**. Si `STDOUT` es una tubería cuyo lector se
+detuvo, `fwrite` espera, y con él todo el bucle. Un archivo o una terminal no bloquean así; si el
+log va a otro proceso, que sea uno que lea siempre, o mejor un archivo.
+
+**El acceso se escribe al final de cada vuelta del bucle**, no línea a línea: las líneas de todas
+las conexiones atendidas en una vuelta salen en un solo `fwrite` (o antes, si pasan de 64 KiB). La
+respuesta se manda a partir de la vuelta siguiente, así que cuando el cliente la tiene, la línea ya
+está en el archivo. Las del `Registro` sí se escriben una por una: son pocas, y una línea de error no
+debe quedarse en un búfer si el proceso muere. Un destino que es una `Closure` recibe cada línea en
+el momento.
+
+**Lo que cuesta.** Medido en un Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10: el `conforme.php` de
+antes de este hito contra el de ahora, con métricas y acceso a un archivo encendidos, en cuatro
+rondas alternadas.
+
+```bash
+ab -q -k -c 32 -n 100000 http://127.0.0.1:<puerto>/rut/a/7
+```
+
+| | ronda 1 | ronda 2 | ronda 3 | ronda 4 | media |
+|---|---|---|---|---|---|
+| antes | 44 416 | 46 006 | 41 181 | 41 282 | 43 221 pet/s |
+| métricas y acceso a archivo | 41 178 | 39 879 | 36 842 | 37 130 | 38 757 pet/s |
+
+Un 10 % menos con todo encendido. Sin socket, dándole a una `Conexion` 200 000 peticiones
+`GET /rut/a/7` seguidas, el coste por petición es 7,0 µs sin nada configurado frente a 6,9–7,4 µs
+antes (los ganchos vacíos no se distinguen del ruido), +0,4 µs con métricas y +1,0 µs con acceso a
+archivo:
+
+```php
+$s = Cero\Servidor::vacio()->get('/rut/a/{x}', fn(string $x) => "x=$x")->metricas(new Cero\Metricas())->acceso(new Cero\Acceso('/tmp/a.log'));
+$c = new Cero\Conexion($s, 0.0);
+$t = hrtime(true);
+for ($i = 0; $i < 200000; $i++) {
+    $c->recibir("GET /rut/a/7 HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    while ($c->pendiente()) {
+        $c->escrito(strlen($c->porcion(PHP_INT_MAX)), 0.0);
+    }
+}
+printf("%.2f µs/petición\n", (hrtime(true) - $t) / 1e3 / 200000);
+```
+
+La primera versión escribía cada línea con su propio `fwrite` y formateaba la fecha en cada una:
+costaba +4,5 µs y un 25 % de caudal bajo `ab`. Juntar las líneas por vuelta, guardar la fecha por
+segundo, compilar las rutas ignoradas a una expresión y no pasar por `preg_replace_callback` cuando
+no hay nada que escapar lo dejó en lo de arriba.
+
+**Lo que no está:**
+
+- **Identificador de petición.** El contrato no lo pide, y `CONTRIBUIR.md` manda escribir el
+  requisito antes que el código; queda propuesto para `spec/observabilidad.md`.
+- **Trazado distribuido**, que el contrato deja para otro bloque.
+- **Las métricas son de un proceso.** Con varios procesos, cada uno tendrá las suyas.
