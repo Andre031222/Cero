@@ -85,7 +85,7 @@ function prueba_h2c_los_ajustes_del_ascenso_son_del_cliente(): void
     igual(20, strlen(del_flujo($resto, 1, Http2::DATA)), 'y el crédito siguiente completa la respuesta');
 }
 
-function prueba_h2c_el_cuerpo_del_ascenso_llega_entero(): void
+function prueba_h2c_el_cuerpo_se_lee_entero_antes_de_ascender(): void
 {
     [$h, , $tramas] = ascender(pide_h2c('POST', '/eco', cuerpo: 'hola'));
     cierto($h !== null, 'se asciende con cuerpo');
@@ -104,22 +104,27 @@ function prueba_h2c_lo_que_sigue_al_ascenso_es_http2(): void
     cierto($h->cerrando, 'el flujo 1 ya está usado');
 }
 
-function prueba_h2c_sin_ascenso_se_atiende_en_http1(): void
+function sin_ascenso(string $peticion, string $que): void
 {
-    $casos = [
-        'HTTP/1.0' => pide_h2c(version: 'HTTP/1.0'),
-        'dos HTTP2-Settings' => pide_h2c(extra: ['HTTP2-Settings: AAMAAABk']),
-        'HTTP2-Settings que no es base64url' => str_replace('HTTP2-Settings: ', 'HTTP2-Settings: ***', pide_h2c()),
-        'HTTP2-Settings que no es múltiplo de seis' => pide_h2c(ajustes: 'abcd'),
-        'HTTP2-Settings con un ajuste imposible' => pide_h2c(ajustes: pack('nN', 2, 7)),
-        'sin HTTP2-Settings en Connection' => str_replace('Upgrade, HTTP2-Settings', 'Upgrade', pide_h2c()),
-        'otro protocolo' => str_replace('Upgrade: h2c', 'Upgrade: websocket', pide_h2c()),
-    ];
-    foreach ($casos as $que => $peticion) {
-        [$h, $salida] = ascender($peticion);
-        igual(null, $h, $que);
-        cierto(str_starts_with($salida, 'HTTP/1.1 200 OK'), "$que: se responde en HTTP/1.1");
-    }
+    [$h, $salida] = ascender($peticion);
+    igual(null, $h, $que);
+    cierto(str_starts_with($salida, 'HTTP/1.1 200 OK'), "$que: se responde en HTTP/1.1");
+}
+
+function prueba_h2c_solo_se_asciende_desde_http11(): void
+{
+    sin_ascenso(pide_h2c(version: 'HTTP/1.0'), 'HTTP/1.0');
+    sin_ascenso(str_replace('Upgrade: h2c', 'Upgrade: websocket', pide_h2c()), 'otro protocolo');
+    sin_ascenso(str_replace('Upgrade, HTTP2-Settings', 'Upgrade', pide_h2c()), 'sin HTTP2-Settings en Connection');
+}
+
+function prueba_h2c_hace_falta_un_solo_http2_settings_valido(): void
+{
+    sin_ascenso(pide_h2c(extra: ['HTTP2-Settings: AAMAAABk']), 'dos HTTP2-Settings');
+    sin_ascenso(str_replace('HTTP2-Settings: ', 'HTTP2-Settings: ***', pide_h2c()), 'HTTP2-Settings que no es base64url');
+    sin_ascenso(pide_h2c(ajustes: 'abcd'), 'HTTP2-Settings que no es múltiplo de seis');
+    sin_ascenso(pide_h2c(ajustes: pack('nN', 2, 7)), 'HTTP2-Settings con un ajuste imposible');
+    sin_ascenso(preg_replace('/HTTP2-Settings: [^\r]*\r\n/', '', pide_h2c()), 'sin HTTP2-Settings');
     [$h] = ascender(pide_h2c(ajustes: ''));
     cierto($h !== null, 'unos ajustes vacíos sí valen');
 }
