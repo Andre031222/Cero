@@ -241,10 +241,10 @@ HTTP/2 como «n/a»: esta implementación no habla h2, y h2spec tampoco aplica.
 métricas van en **texto de Prometheus 0.0.4**, el acceso en el **Common Log Format de NCSA**, y los
 nombres de las series son los de Python, para que un mismo juez lea los dos. Todo está en
 `cero/Observabilidad.php`; `Servidor` y `Conexion` solo llaman a `observar()` con la respuesta que
-sale. Son 39 pruebas en `pruebas/prueba_observabilidad.php`, que citan los 23 requisitos.
+sale. Son 46 pruebas en `pruebas/prueba_observabilidad.php`, que citan los 23 requisitos.
 
 ```php
-$salud = (new Salud(publico: false, plazo: 2, reposo: 10))->comprobacion('bd', fn(float $plazo) => $bd->ping($plazo));
+$salud = (new Salud(plazo: 2, reposo: 10, vigencia: 5))->comprobacion('bd', fn(float $plazo) => $bd->ping($plazo));
 $metricas = new Metricas(ignoradas: ['/salud', '/metricas']);
 Servidor::vacio()
     ->get('/salud/vida', $salud->vivo(...))
@@ -257,26 +257,35 @@ Servidor::vacio()
 
 | Pieza | Por defecto | Requisitos |
 |---|---|---|
-| `Salud` | la monta la aplicación, en las rutas que quiera | `OBS-001`–`OBS-007` |
+| `Salud` | la monta la aplicación, en las rutas que quiera; pública | `OBS-001`–`OBS-007` |
 | `Registro` | encendido: `STDERR`, nivel `INFO` | `OBS-008`–`OBS-011` |
 | `Metricas` | apagadas | `OBS-013`–`OBS-018` |
 | `Acceso` | apagado; `new Acceso()` sin destino escribe en `STDOUT` | `OBS-019`–`OBS-023` |
 | el estado que se anota | el que sale, en `Conexion::despachar` | `OBS-012` |
 
 `Registro` y `Acceso` reciben como destino un camino de archivo (se abre una vez, en modo `a`; si no
-se puede, `RuntimeException` al construir), un recurso abierto, una `Closure` que recibe la línea, o
-nada. `->registro(fn(string $linea) => ...)` sigue valiendo y envuelve la función en un `Registro`.
+se puede, `RuntimeException` al construir), un flujo abierto, una función que recibe la línea, o
+nada; cualquier otra cosa —un número, un array, un objeto que no se puede llamar, un flujo ya
+cerrado— es `InvalidArgumentException` al construir, no un registro mudo. `->registro(fn(string $linea) => ...)` sigue valiendo y envuelve la función en un `Registro`.
 `conforme.php` toma los destinos del entorno, como el de Python: `CERO_CONF_ACCESO` (si no está,
-`STDOUT`), `CERO_CONF_LOG` (si no, `STDERR`), `CERO_CONF_NIVEL` y `CERO_CONF_SALUD_PUBLICA=1`, y
-monta `/salud/vida`, `/salud/lista`, `/metricas`, `/registrar` y
+`STDOUT`), `CERO_CONF_LOG` (si no, `STDERR`), `CERO_CONF_NIVEL` y `CERO_CONF_SALUD_PUBLICA=1`; su
+salud es privada salvo con esa variable, porque el banco tiene que ver el detalle y escucha solo en
+`127.0.0.1`. Monta
+`/salud/vida`, `/salud/lista`, `/metricas`, `/registrar` y
 `POST /control/salud/{n}?estado=mal|lanza|bien` para mover sus dos comprobaciones de juguete.
 
 **Salud.** `vivo()` responde `{"estado":"vivo","activo_ms":…}` con `hrtime`; no conoce las
 comprobaciones, así que no puede fallar por ellas (`OBS-001`, `OBS-003`). `listo()` las corre en
-orden y responde 200 o 503 con `{"estado":…,"comprobaciones":{"bd":"bien","disco":"mal: …"}}`
-(`OBS-002`, `OBS-004`). Devolver algo falso, olvidar el `return` o lanzar cualquier `Throwable`,
-también un `TypeError`, es «mal» y da 503, nunca 500 (`OBS-005`). En modo público el cuerpo es solo
-`{"estado":"listo"}` o `{"estado":"no listo"}` (`OBS-006`, `OBS-007`).
+orden y responde 200 o 503. Devolver algo falso, olvidar el `return` o lanzar cualquier `Throwable`,
+también un `TypeError`, es «mal» y da 503, nunca 500 (`OBS-005`).
+
+**La salud es pública por defecto.** El cuerpo es solo `{"estado":"listo"}` o
+`{"estado":"no listo"}`, con el mismo código, sin el mensaje del fallo, sin el nombre de la
+comprobación y sin la lista (`OBS-006`, `OBS-007`). El endpoint escucha en el mismo puerto que la
+aplicación, y el mensaje de una excepción de la base de datos suele llevar su dirección interna: es
+el riesgo que `OBS-006` nombra. El detalle, `{"estado":…,"comprobaciones":{"bd":"bien","disco":"mal:
+RuntimeException: …"}}` (`OBS-002`, `OBS-004`), se pide a sabiendas con `new Salud(publico: false)`,
+para un puerto o una red que solo vea el supervisor.
 
 **El plazo de la salud, en un solo proceso.** Aquí no hay hilo al que mandar una comprobación lenta:
 corre dentro del bucle, y mientras corre **nadie más es atendido, tampoco `vivo`**. Una base de
@@ -290,13 +299,25 @@ interrumpir una llamada bloqueante sin matar el proceso, así que lo que se hace
   Cero no lo puede impedir.
 - La que vuelve después del plazo cuenta como `mal: tardó 3.1 s, más que el plazo de 2 s`, aunque
   haya dicho que sí; las que quedan sin tiempo no se corren y cuentan como mal.
-- La que se pasó del plazo **reposa** `reposo` segundos (10 por defecto): las sondas siguientes la
-  dan por mal sin volver a correrla. Una base de datos que tarda 30 s en cada intento bloquea el
-  bucle una vez cada `reposo` segundos, no en cada sonda.
+- **El resultado vale `vigencia` segundos** (5 por defecto), salga bien o mal: las sondas que
+  llegan dentro de ese tiempo reciben la misma respuesta sin correr nada. Sin esto, cualquier
+  cliente retenía el bucle a voluntad: con una comprobación de 1,9 s, dentro del plazo, cinco
+  `/salud/lista` a la vez hacían esperar 9,5 s a un `vivo`; ahora la espera es la de una sola
+  pasada, 1,9 s (abajo, cómo se midió).
+- La que se pasó del plazo **reposa** `reposo` segundos (10 por defecto): pasada la vigencia, las
+  sondas la siguen dando por mal sin volver a correrla.
 
-El peor caso es `plazo` más lo que se pase la comprobación que no respeta el suyo, una vez cada
-`reposo`. Para sondas frecuentes contra dependencias lentas, la salida es la de varios procesos, que
-sigue en «Lo que falta».
+Así, una pasada por las comprobaciones dura como mucho `plazo` más lo que se pase la que no respeta
+el suyo, y hay **a lo sumo una pasada cada `vigencia` segundos**, la manden uno o mil clientes. Esa
+pasada sí bloquea el bucle entero, `vivo` incluido; para sondas frecuentes contra dependencias
+lentas, la salida es la de varios procesos, que sigue en «Lo que falta».
+
+```bash
+php -r 'require "php/cero.php"; $s = (new Cero\Salud())->comprobacion("bd", function () { usleep(1900000); return true; }); Cero\Servidor::vacio()->get("/vida", $s->vivo(...))->get("/lista", $s->listo(...))->escuchar(18950);' &
+```
+
+Un cliente abre cinco conexiones con `GET /lista`, espera 50 ms y mide `GET /vida`: 9,47 s antes de
+la vigencia y 1,85 s con ella, en el Apple M1 Pro de abajo.
 
 **Registro.** `$registro->escribir('AVISO', 'pagos', 'cobro {} de {}', [42, 'ana'], $fallo)` da
 `2026-11-20T21:02:04.123+00:00 AVISO pagos cobro 42 de ana | DomainException: sin saldo en
@@ -305,9 +326,15 @@ pagos.php:12` (`OBS-008`, `OBS-010`). Los niveles son `TRAZA`, `DEPURA`, `INFO`,
 (`OBS-009`). `interpolar` parte la plantilla por `{}` antes de sustituir: con valores de menos queda
 el marcador, los de más se ignoran, y un valor que contiene `{}` no se vuelve a interpolar. Nunca
 lanza: un `__toString` que lanza deja `<Clase ilegible>`, un objeto sin él `<Clase>`, un array va
-como JSON y uno que no se puede codificar, como `<array>` (`OBS-011`). Todo carácter de control se
-escribe `\xNN`, para que un valor con un salto de línea no fabrique una línea `ERROR` falsa ni un
-`ESC` mande secuencias a la terminal de quien lee. Las excepciones no controladas y las respuestas
+como JSON y uno que no se puede codificar, como `<array>` (`OBS-011`).
+
+La línea se escapa entera antes de escribirse: la barra `\` sale como `\\`, y cada octeto de un
+carácter de control (C0, `DEL` y C1, de U+0080 a U+009F), de formato (`\p{Cf}`: U+202E, que da la
+vuelta al texto, U+200B, U+FEFF…), de separador de línea o de párrafo (U+2028, U+2029) o de UTF-8
+mal formado sale como `\xNN`. Así un valor no puede fabricar una línea `ERROR` falsa con un salto
+de línea, ni mandar secuencias a la terminal con un `ESC`, ni disfrazar el texto con un carácter
+bidireccional, y un `\x0a` escrito tal cual se lee `\\x0a`, distinto del salto escapado. El resto
+del UTF-8 válido —`ñ`, `é`, los acentos— sale como está. Las excepciones no controladas y las respuestas
 imposibles de enviar van a este registro con nivel `ERROR` y origen `cero`; la línea ya no empieza
 por `cero:` como en el hito 2.
 
@@ -318,7 +345,7 @@ por `cero:` como en el hito 2.
 
 La etiqueta `ruta` es el **patrón** que casó, no el camino (`OBS-014`). Todo lo que no casó —un 404
 a cualquier camino, un 405, `OPTIONS *`, lo que atiende `porDefecto`, lo que un middleware corta
-antes del router, un rechazo del parser— va a **una sola serie**, `ruta="(sin ruta)"`. Java tuvo
+antes del router, un rechazo del parser, también al leer la cabeza— va a **una sola serie**, `ruta="(sin ruta)"`. Java tuvo
 aquí un fallo: usaba el camino cuando no había ruta, y cada 404 distinto creaba una serie. La prueba
 manda 50 caminos inexistentes, un 405 y un `OPTIONS *` y exige una sola serie. El número de series
 lo fija la aplicación al declarar sus rutas, no quien manda peticiones.
@@ -342,9 +369,21 @@ raíz no se deja construir.
 Una línea por petición con verbo, destino y estado (`OBS-019`), los octetos del cuerpo o `-` si no
 hubo (un `HEAD`, un 204), la fecha en UTC con los meses en inglés, y las comillas, las barras y todo
 octeto fuera de lo imprimible escapados como hace Apache. Se anotan los errores, las excepciones
-(`OBS-022`) y los rechazos del parser cuando la línea de petición ya se leyó (400 de encuadre, 408 en
-el cuerpo, 413, 417, 503 por memoria); un rechazo de la propia línea o el 503 por falta de cupo no
-tienen petición que anotar.
+y **todo rechazo del parser** (`OBS-022`). Si la cabeza ya se había leído entera (400 de encuadre,
+408 en el cuerpo, 413, 417, 503 por memoria) la línea lleva la petición. Si el rechazo llegó
+leyéndola —sin `Host`, una cabecera plegada, una cabeza de 70 KB (431), una versión desconocida
+(505), una cabeza que vence con 408— la petición no existe todavía y la línea lleva `"-"`, como hace
+Apache, con el estado que salió:
+
+```
+- - - [20/Nov/2026:21:02:04 +0000] "-" 431 24
+```
+
+No se copia nada de la cabeza rechazada: ni su línea ni sus cabeceras llegan al log, que es lo que
+un atacante querría meter ahí. Cuesta lo mismo que una petición normal, una línea y una cuenta en
+`(sin ruta)`, y cada rechazo cierra la conexión, así que inundar el log con rechazos cuesta una
+conexión por línea. Lo único que no se anota es el 503 por falta de cupo al aceptar, que llega antes
+de que haya una conexión que lo cuente.
 
 **Datos personales.** El contrato y `CONTRIBUIR.md` tiran en dos direcciones; donde el contrato
 habla, se sigue el contrato:

@@ -2,6 +2,7 @@
 
 namespace Cero;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -12,6 +13,20 @@ use Throwable;
 const NIVELES = ['TRAZA', 'DEPURA', 'INFO', 'AVISO', 'ERROR', 'NADA'];
 const SIN_RUTA = '(sin ruta)';
 const MUESTRAS = 1024;
+const ESCAPABLE = '/\\\\|[\x00-\x1f\x7f]|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}|[\x80-\xff]/';
+
+function escapar(string $linea): string
+{
+    return preg_replace_callback(ESCAPABLE, function (array $m) {
+        if ($m[0] === '\\') {
+            return '\\\\';
+        }
+        if (strlen($m[0]) > 1 && !preg_match('/^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]$/u', $m[0])) {
+            return $m[0];
+        }
+        return implode('', array_map(fn($octeto) => sprintf('\x%02x', ord($octeto)), str_split($m[0])));
+    }, $linea);
+}
 
 function texto(mixed $valor): string
 {
@@ -68,13 +83,17 @@ final class Sumidero
                 throw new RuntimeException("no se puede abrir $destino para escribir el registro");
             }
             $destino = $archivo;
+        } elseif (is_callable($destino)) {
+            $destino = $destino(...);
+        } elseif ($destino !== null && !(is_resource($destino) && get_resource_type($destino) === 'stream')) {
+            throw new InvalidArgumentException('el destino tiene que ser un camino, un flujo abierto o una función, y es ' . get_debug_type($destino));
         }
         $this->destino = $destino ?? $flujo;
     }
 
     public function __invoke(string $linea): void
     {
-        if (!is_callable($this->destino)) {
+        if (!$this->destino instanceof Closure) {
             $this->bufer .= "$linea\n";
             if (!$this->diferido || strlen($this->bufer) > 65536) {
                 $this->vaciar();
@@ -126,7 +145,7 @@ final class Registro
         if ($fallo !== null) {
             $linea .= ' | ' . $fallo::class . ': ' . $fallo->getMessage() . ' en ' . basename($fallo->getFile()) . ':' . $fallo->getLine();
         }
-        ($this->sumidero)(preg_replace_callback('/[\x00-\x1f\x7f]/', fn($m) => sprintf('\x%02x', ord($m[0])), $linea));
+        ($this->sumidero)(escapar($linea));
     }
 }
 
@@ -143,12 +162,18 @@ final class Salud
 {
     private array $comprobaciones = [];
     private array $reposos = [];
+    private ?Respuesta $ultima = null;
+    private float $hasta = 0;
     private readonly int $arranque;
 
-    public function __construct(public readonly bool $publico = false, public readonly float $plazo = 2, public readonly float $reposo = 10)
-    {
-        if (!($plazo > 0) || !($reposo > 0)) {
-            throw new InvalidArgumentException('el plazo y el reposo de la salud tienen que ser mayores que 0');
+    public function __construct(
+        public readonly bool $publico = true,
+        public readonly float $plazo = 2,
+        public readonly float $reposo = 10,
+        public readonly float $vigencia = 5,
+    ) {
+        if (!($plazo > 0) || !($reposo > 0) || !($vigencia > 0)) {
+            throw new InvalidArgumentException('el plazo, el reposo y la vigencia de la salud tienen que ser mayores que 0');
         }
         $this->arranque = hrtime(true);
     }
@@ -166,6 +191,9 @@ final class Salud
 
     public function listo(): Respuesta
     {
+        if ($this->ultima !== null && reloj() < $this->hasta) {
+            return $this->ultima;
+        }
         $limite = reloj() + $this->plazo;
         $detalle = [];
         foreach ($this->comprobaciones as $nombre => $funcion) {
@@ -176,10 +204,11 @@ final class Salud
         if (!$this->publico) {
             $cuerpo['comprobaciones'] = $detalle;
         }
-        return Respuesta::json($cuerpo, $listo ? 200 : 503);
+        $this->hasta = reloj() + $this->vigencia;
+        return $this->ultima = Respuesta::json($cuerpo, $listo ? 200 : 503);
     }
 
-    private function probar(string $nombre, \Closure $funcion, float $limite): string
+    private function probar(string $nombre, Closure $funcion, float $limite): string
     {
         $antes = reloj();
         if (($this->reposos[$nombre] ?? 0) > $antes) {
@@ -295,15 +324,15 @@ final class Acceso
         $this->sumidero->vaciar();
     }
 
-    public function anotar(Peticion $peticion, int $estado, int $octetos, ?string $cliente): void
+    public function anotar(?Peticion $peticion, int $estado, int $octetos, ?string $cliente): void
     {
-        if ($this->ignoradas !== null && preg_match($this->ignoradas, $peticion->camino)) {
+        if ($peticion !== null && $this->ignoradas !== null && preg_match($this->ignoradas, $peticion->camino)) {
             return;
         }
-        $destino = $this->personales ? $peticion->destino : $peticion->camino;
-        $usuario = $this->personales && $peticion->usuario !== null && $peticion->usuario !== '' ? clf($peticion->usuario) : '-';
+        $destino = $this->personales ? $peticion?->destino : $peticion?->camino;
+        $usuario = $this->personales && $peticion?->usuario !== null && $peticion->usuario !== '' ? clf($peticion->usuario) : '-';
         $host = $this->cliente && $cliente !== null ? clf($cliente) : '-';
-        $linea = clf("{$peticion->verbo} $destino {$peticion->version}", true);
+        $linea = $peticion === null ? '-' : clf("{$peticion->verbo} $destino {$peticion->version}", true);
         if ($this->segundo !== ($ahora = time())) {
             $this->segundo = $ahora;
             $this->fecha = gmdate('d/M/Y:H:i:s', $ahora) . ' +0000';

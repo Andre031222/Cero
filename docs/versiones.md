@@ -168,6 +168,15 @@ hacía eso en cada lectura, y subir un cuerpo grande iba entonces un 27 % más l
 (3690-4571 MB/s con `Subida`, frente a 5550-6023 MB/s de e850977 en la misma sesión); por eso
 ahora solo se hace entre peticiones.
 
+### PHP: el registro tiene formato propio
+
+`Servidor::registro(fn(string $linea) => ...)` sigue aceptando una función, pero la línea que
+recibe cambió. Antes era `cero: GET /x falló: RuntimeException: mensaje\n`; ahora es la de
+`Registro`, con fecha, nivel y origen, el archivo y la línea donde saltó, los caracteres de control
+escapados y **sin el `\n` final**: `2026-11-20T21:02:04.123+00:00 ERROR cero GET /x falló |
+RuntimeException: mensaje en app.php:12`. Quien la partía o la volvía a escribir tal cual tiene que
+añadir el salto de línea. `->registro()` acepta también un `Registro`.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026

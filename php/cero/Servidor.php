@@ -133,9 +133,9 @@ final class Servidor
         return $this;
     }
 
-    public function observar(Peticion $peticion, int $estado, int $octetos, int $inicio, ?string $cliente): void
+    public function observar(?Peticion $peticion, int $estado, int $octetos, int $inicio, ?string $cliente): void
     {
-        $this->metricas?->anotar($peticion->patron, $peticion->camino, $estado, (hrtime(true) - $inicio) / 1e6);
+        $this->metricas?->anotar($peticion?->patron, $peticion?->camino ?? '', $estado, (hrtime(true) - $inicio) / 1e6);
         $this->acceso?->anotar($peticion, $estado, $octetos, $cliente);
     }
 

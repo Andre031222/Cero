@@ -149,6 +149,7 @@ final class Conexion
                         return;
                     }
                     $this->fase = 'cabecera';
+                    $this->inicio = hrtime(true);
                     $this->limiteLectura = $ahora + $this->servidor->plazoCabecera;
                 }
                 if (($this->fase === 'cabecera' && !$this->cabecera($ahora)) || !$this->cuerpo()) {
@@ -253,9 +254,7 @@ final class Conexion
 
     private function rechazar(Rechazo $rechazo, float $ahora): void
     {
-        if ($this->peticion !== null) {
-            $this->servidor->observar($this->peticion, $rechazo->estado, strlen($rechazo->motivo), $this->inicio, $this->cliente);
-        }
+        $this->servidor->observar($this->peticion, $rechazo->estado, strlen($rechazo->motivo), $this->inicio, $this->cliente);
         $this->poner(Respuesta::texto($rechazo->motivo, $rechazo->estado)->serializar(false, 'close'), $ahora);
         $this->cerrando = true;
         $this->entrada = '';

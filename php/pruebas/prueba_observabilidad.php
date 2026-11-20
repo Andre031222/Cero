@@ -40,7 +40,7 @@ final class Ilegible
 function salud(bool $publico = false): array
 {
     $bd = new Interruptor();
-    $salud = (new Salud(publico: $publico))->comprobacion('bd', $bd)->comprobacion('disco', fn() => true);
+    $salud = (new Salud(publico: $publico, vigencia: 0.001))->comprobacion('bd', $bd)->comprobacion('disco', fn() => true);
     return [$salud, $bd];
 }
 
@@ -150,9 +150,9 @@ function prueba_obs_005_una_comprobacion_que_lanza_da_503_y_no_500(): void
     $respuesta = $salud->listo();
     igual(503, $respuesta->estado);
     igual('mal: RuntimeException: jdbc://10.0.0.7:5432/interna', cuerpo($respuesta)['comprobaciones']['bd']);
-    $rota = (new Salud())->comprobacion('tipo', fn() => strlen([]));
+    $rota = (new Salud(publico: false))->comprobacion('tipo', fn() => strlen([]));
     igual(503, $rota->listo()->estado, 'un Error también es fallar');
-    igual(503, (new Salud())->comprobacion('nada', fn() => null)->listo()->estado, 'sin return está mal');
+    igual(503, (new Salud(publico: false))->comprobacion('nada', fn() => null)->listo()->estado, 'sin return está mal');
 }
 
 function prueba_obs_006_en_modo_publico_el_503_no_revela_nada(): void
@@ -160,10 +160,17 @@ function prueba_obs_006_en_modo_publico_el_503_no_revela_nada(): void
     [$salud, $bd] = salud(publico: true);
     foreach (['mal', 'lanza'] as $estado) {
         $bd->estado = $estado;
+        usleep(2000);
         $respuesta = $salud->listo();
         igual(503, $respuesta->estado);
         igual('{"estado":"no listo"}', $respuesta->cuerpo);
     }
+}
+
+function prueba_obs_006_por_defecto_la_salud_es_publica(): void
+{
+    $salud = (new Salud())->comprobacion('bd', fn() => throw new RuntimeException('jdbc://10.0.0.7:5432/interna'));
+    igual('{"estado":"no listo"}', $salud->listo()->cuerpo);
 }
 
 function prueba_obs_007_en_modo_publico_y_en_verde_solo_dice_listo(): void
@@ -185,7 +192,7 @@ function prueba_salud_la_comprobacion_que_pasa_el_plazo_cuenta_mal_y_reposa(): v
 {
     $lenta = new Interruptor();
     $otra = new Interruptor();
-    $salud = (new Salud(plazo: 0.05, reposo: 0.3))
+    $salud = (new Salud(publico: false, plazo: 0.05, reposo: 0.3, vigencia: 0.001))
         ->comprobacion('lenta', function (float $plazo) use ($lenta) {
             usleep(80000);
             return $lenta($plazo);
@@ -196,6 +203,7 @@ function prueba_salud_la_comprobacion_que_pasa_el_plazo_cuenta_mal_y_reposa(): v
     cierto(str_contains($primera['comprobaciones']['lenta'], 'plazo'), $primera['comprobaciones']['lenta']);
     cierto(str_starts_with($primera['comprobaciones']['otra'], 'mal'), 'sin plazo restante la siguiente no corre');
     igual(0, $otra->llamadas);
+    usleep(2000);
     $antes = hrtime(true);
     $segunda = cuerpo($salud->listo());
     cierto((hrtime(true) - $antes) / 1e6 < 40, 'en reposo no vuelve a bloquear el bucle');
@@ -210,6 +218,38 @@ function prueba_salud_plazo_y_reposo_a_cero_no_se_construyen(): void
 {
     lanza(InvalidArgumentException::class, fn() => new Salud(plazo: 0));
     lanza(InvalidArgumentException::class, fn() => new Salud(reposo: -1));
+    lanza(InvalidArgumentException::class, fn() => new Salud(vigencia: 0));
+}
+
+function prueba_salud_las_sondas_dentro_de_la_vigencia_reciben_el_mismo_resultado(): void
+{
+    $bd = new Interruptor();
+    $salud = (new Salud(publico: false, vigencia: 0.2))->comprobacion('bd', $bd);
+    igual(200, $salud->listo()->estado);
+    $bd->estado = 'mal';
+    for ($i = 0; $i < 5; $i++) {
+        igual(200, $salud->listo()->estado, 'dentro de la vigencia no se vuelve a probar');
+    }
+    igual(1, $bd->llamadas);
+    usleep(220000);
+    igual(503, $salud->listo()->estado);
+    $bd->estado = 'bien';
+    igual(503, $salud->listo()->estado, 'el fallo también se guarda');
+    igual(2, $bd->llamadas);
+}
+
+function prueba_salud_una_comprobacion_lenta_no_retiene_el_bucle_en_cada_sonda(): void
+{
+    $salud = (new Salud(vigencia: 5))->comprobacion('lenta', function () {
+        usleep(50000);
+        return true;
+    });
+    $antes = hrtime(true);
+    for ($i = 0; $i < 5; $i++) {
+        $salud->listo();
+    }
+    $ms = (hrtime(true) - $antes) / 1e6;
+    cierto($ms < 90, "cinco sondas bloquean una sola vez: $ms ms");
 }
 
 function prueba_obs_008_la_linea_lleva_nivel_origen_y_valores(): void
@@ -273,6 +313,14 @@ function prueba_registro_escapa_los_controles_para_no_fabricar_lineas(): void
     (new Registro($destino))->escribir('INFO', 'o', 'v={}', ["x\n2026-01-01 ERROR falso\e[31m"]);
     igual(1, count($lineas));
     cierto(str_ends_with($lineas[0], 'v=x\x0a2026-01-01 ERROR falso\x1b[31m'), $lineas[0]);
+}
+
+function prueba_registro_escapa_la_barra_c1_formato_y_utf8_roto(): void
+{
+    [$lineas, $destino] = lineas();
+    (new Registro($destino))->escribir('INFO', 'o', 'v={}', ["a\\x0a b\u{202E}c d\u{85}e f\xffg ñ\u{200B}\u{2028}"]);
+    $fin = substr($lineas[0], strpos($lineas[0], 'v='));
+    igual('v=a\\\\x0a b\xe2\x80\xaec d\xc2\x85e f\xffg ñ\xe2\x80\x8b\xe2\x80\xa8', $fin);
 }
 
 function prueba_obs_012_se_registra_el_estado_que_de_verdad_sale(): void
@@ -482,6 +530,43 @@ function prueba_obs_023_las_rutas_ignoradas_no_se_registran(): void
     cierto(str_contains($lineas[0], '/saludable'), $lineas[0]);
 }
 
+function prueba_obs_022_los_rechazos_al_leer_la_cabeza_tambien_se_registran(): void
+{
+    [$servidor, $metricas, $lineas] = observado();
+    hablarle($servidor, "GET / HTTP/1.1\r\n\r\n");
+    hablarle($servidor, "GET / HTTP/1.1\r\nHost: x\r\n plegada\r\n\r\n");
+    hablarle($servidor, "GET / HTTP/1.1\r\nHost: x\r\nX: " . str_repeat('a', 70000) . "\r\n\r\n");
+    hablarle($servidor, "GET /\"x HTTP/9.9\r\nHost: x\r\n\r\n");
+    igual(4, count($lineas));
+    foreach ([400, 400, 431, 505] as $i => $estado) {
+        cierto((bool) preg_match(CLF, $lineas[$i], $m), $lineas[$i]);
+        igual(['-', (string) $estado], [$m[4], $m[5]], $lineas[$i]);
+    }
+    $muestras = series($metricas->exponer()->cuerpo);
+    igual(4.0, $muestras['cero_request_errors_total{ruta="(sin ruta)"}']);
+}
+
+function prueba_obs_022_la_cabeza_que_vence_se_registra_con_408(): void
+{
+    [$servidor, , $lineas] = observado();
+    $c = new Conexion($servidor, 0.0);
+    $c->recibir("GET / HTTP/1.1\r\nHo", 0.0);
+    $c->vencida(100.0);
+    cierto((bool) preg_match(CLF, $lineas[0] ?? '', $m), $lineas[0] ?? 'sin línea');
+    igual('408', $m[5]);
+}
+
+function prueba_acceso_y_registro_rechazan_un_destino_que_no_sirve(): void
+{
+    foreach ([42, [], new stdClass(), 1.5, true] as $malo) {
+        lanza(InvalidArgumentException::class, fn() => new Acceso($malo), get_debug_type($malo));
+        lanza(InvalidArgumentException::class, fn() => new Registro($malo), get_debug_type($malo));
+    }
+    $cerrado = fopen('php://memory', 'w');
+    fclose($cerrado);
+    lanza(InvalidArgumentException::class, fn() => new Acceso($cerrado), 'un recurso cerrado');
+}
+
 function prueba_acceso_escapa_comillas_y_controles(): void
 {
     $lineas = new ArrayObject();
@@ -495,10 +580,14 @@ function prueba_acceso_escapa_comillas_y_controles(): void
 function prueba_observar_un_destino_que_falla_no_cambia_la_respuesta(): void
 {
     $roto = fn() => throw new RuntimeException('disco lleno');
-    $cerrado = fopen('php://memory', 'w');
-    fclose($cerrado);
-    foreach ([$roto, $cerrado] as $destino) {
-        $servidor = Servidor::vacio()->registro(new Registro($destino))->acceso(new Acceso($destino))->metricas(new Metricas())
+    foreach (['funcion', 'cerrado'] as $caso) {
+        $destino = $caso === 'funcion' ? $roto : fopen('php://memory', 'w');
+        $registro = new Registro($destino);
+        $acceso = new Acceso($destino);
+        if ($caso === 'cerrado') {
+            fclose($destino);
+        }
+        $servidor = Servidor::vacio()->registro($registro)->acceso($acceso)->metricas(new Metricas())
             ->get('/', fn() => 'ok')
             ->get('/falla', fn() => throw new RuntimeException('x'));
         cierto(str_starts_with(pide($servidor, 'GET', '/'), 'HTTP/1.1 200'), 'el 200 sigue siendo 200');
