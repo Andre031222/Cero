@@ -322,6 +322,9 @@ final class Servidor
                 throw new InvalidArgumentException("$nombre tiene que ser mayor que 0, y es $valor");
             }
         }
+        if ($this->enVuelo > $this->presupuesto()) {
+            throw new InvalidArgumentException("lo reservado al configurar ({$this->enVuelo} octetos) no cabe en el presupuesto de memoria ({$this->presupuesto()})");
+        }
         if ($this->maximoConexiones > 1000) {
             throw new InvalidArgumentException("maximoConexiones no puede pasar de 1000: stream_select usa select(), que no ve más allá de 1024 descriptores");
         }

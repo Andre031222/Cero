@@ -104,7 +104,7 @@ final class Csrf
             return true;
         }
         $esperado = $peticion->sesion()?->leer(CSRF);
-        $dado = $peticion->cabecera('x-csrf-token') ?? ($peticion->tipo() === FORMULARIO ? campo($peticion->cuerpo, '_csrf') : null);
+        $dado = $peticion->cabecera('x-csrf-token') ?? ($peticion->tipo() === FORMULARIO ? de_formulario($peticion->cuerpo, '_csrf') : null);
         return $esperado !== null && $dado !== null && hash_equals($esperado, $dado);
     }
 }
@@ -122,9 +122,10 @@ function token_csrf(Sesion $sesion): string
 final class Limitador
 {
     public const CUENTA = 128;
+    public const RANURAS = 256;
 
     private array $cuentas = [];
-    private int $desborde = 0;
+    private array $desbordes = [];
     private float $fin = 0;
     private Servidor $servidor;
 
@@ -139,7 +140,10 @@ final class Limitador
 
     public function atar(Servidor $servidor): void
     {
-        if (!$servidor->reservar($this->maximo * self::CUENTA)) {
+        if (isset($this->servidor)) {
+            throw new InvalidArgumentException('un limitador es de un solo servidor');
+        }
+        if (!$servidor->reservar($this->reserva())) {
             throw new InvalidArgumentException("las {$this->maximo} cuentas del limitador no caben en el presupuesto de memoria");
         }
         $this->servidor = $servidor;
@@ -147,7 +151,12 @@ final class Limitador
 
     public function soltar(): void
     {
-        $this->servidor->reservar(-$this->maximo * self::CUENTA);
+        $this->servidor->reservar(-$this->reserva());
+    }
+
+    private function reserva(): int
+    {
+        return ($this->maximo + self::RANURAS) * self::CUENTA;
     }
 
     public function cuantas(): int
@@ -159,15 +168,15 @@ final class Limitador
     {
         $ahora = reloj();
         if ($ahora >= $this->fin) {
-            $this->cuentas = [];
-            $this->desborde = 0;
+            $this->cuentas = $this->desbordes = [];
             $this->fin = $ahora + $this->ventana;
         }
         $clave = clave_de_cliente($cliente ?? '');
         if (isset($this->cuentas[$clave]) || count($this->cuentas) < $this->maximo) {
             $usadas = $this->cuentas[$clave] = ($this->cuentas[$clave] ?? 0) + 1;
         } else {
-            $usadas = ++$this->desborde;
+            $ranura = crc32(substr($clave, 0, strlen($clave) === 4 ? 2 : 6)) % self::RANURAS;
+            $usadas = $this->desbordes[$ranura] = ($this->desbordes[$ranura] ?? 0) + 1;
         }
         $cabeceras = [['X-RateLimit-Limit', (string) $this->cupo], ['X-RateLimit-Remaining', (string) max($this->cupo - $usadas, 0)]];
         if ($usadas <= $this->cupo) {

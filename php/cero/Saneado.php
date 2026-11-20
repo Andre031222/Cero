@@ -7,8 +7,8 @@ const DE_ENLACE = ['href', 'title'];
 const ESQUEMAS = ['http', 'https', 'mailto'];
 const CON_CONTENIDO = ['script', 'style', 'template', 'iframe', 'frameset', 'object', 'applet', 'svg', 'math', 'noscript', 'noembed', 'noframes', 'xmp', 'plaintext', 'textarea', 'select', 'title'];
 const HONDURA = 100;
-const PIEZA = '~\G(?:<!--|<(/?)([a-zA-Z][^\s/>]*+)((?:[^>"\']++|"[^"]*+"?|\'[^\']*+\'?){0,64}+)(>|\z)|<[!?/][^>]*+>?|[^<]++|<)~s';
-const ATRIBUTO = '~([^\s"\'>/=]++)(?:\s*+=\s*+(?:"([^"]*+)"?|\'([^\']*+)\'?|([^\s>]++)))?~';
+const PIEZA = '~\G(?:<!--|<(/?)([a-zA-Z][^\s/>]*+)((?:[\s/]*+[^\s/>][^\s/>=]*+(?:\s*+=\s*+(?:"[^"]*+"?|\'[^\']*+\'?|[^\s>]*+))?){0,64}+[\s/]*+)(>|\z)|<[a-zA-Z][^>]*+>?|<[!?/][^>]*+>?|[^<]++|<)~s';
+const ATRIBUTO = '~([^\s/>][^\s/>=]*+)(?:\s*+=\s*+(?:"([^"]*+)"?|\'([^\']*+)\'?|([^\s>]*+)))?~';
 const RESERVADOS = ['con', 'prn', 'aux', 'nul', 'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9', 'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'];
 
 function sanear_html(string $html): string
@@ -25,7 +25,8 @@ function sanear_nombre(string $nombre, bool $unicode = false): string
 {
     $base = substr(strrchr('/' . strtr($nombre, '\\', '/'), '/'), 1);
     $patron = $unicode && preg_match('//u', $base) ? '/[^\p{L}\p{M}\p{N}._-]+/u' : '/[^A-Za-z0-9._-]+/';
-    $limpio = trim(preg_replace($patron, '_', $base), '._');
+    $limpio = preg_replace('/^_+(?=\.[A-Za-z0-9]+$)/', 'archivo', preg_replace($patron, '_', $base));
+    $limpio = trim($limpio, '._');
     if ($limpio === '') {
         return 'archivo';
     }

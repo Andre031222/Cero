@@ -59,7 +59,7 @@ final class Peticion
 
     public function parametro(string $nombre): ?string
     {
-        return campo($this->consulta, $nombre);
+        return de_formulario($this->consulta, $nombre);
     }
 
     public function tipo(): string
@@ -109,7 +109,7 @@ final class Peticion
     }
 }
 
-function campo(string $codificado, string $nombre): ?string
+function de_formulario(string $codificado, string $nombre): ?string
 {
     parse_str($codificado, $valores);
     $valor = $valores[$nombre] ?? null;

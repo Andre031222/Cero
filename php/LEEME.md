@@ -7,7 +7,7 @@ responde.
 
 **Estado: hitos 1 a 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y
 observabilidad, sobre HTTP/1.1 y HTTP/2. **23 de 23 vectores del banco**, 11 de 11 ataques, h2spec
-145 de 146, 344 pruebas propias y 177 requisitos citados en ellas.
+145 de 146, 349 pruebas propias y 177 requisitos citados en ellas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -764,7 +764,7 @@ como los demás.
 ## Hito 4: seguridad
 
 `SEG-001`–`SEG-028`, en `pruebas/prueba_seguridad.php`, `prueba_saneado.php` y
-`prueba_validacion.php`: 75 pruebas. El código está en `cero/Seguridad.php`, `cero/Saneado.php` y
+`prueba_validacion.php`: 80 pruebas. El código está en `cero/Seguridad.php`, `cero/Saneado.php` y
 `cero/Validacion.php`; `Servidor` y `Conexion` solo le pasan la respuesta a `Guardia`.
 
 ```php
@@ -829,18 +829,29 @@ ningún log. Las respuestas llevan `X-RateLimit-Limit` y `X-RateLimit-Remaining`
 pasarse, 429 con `Retry-After` hasta el final de la ventana (`SEG-020`).
 
 **Las cuentas tienen tope**, que es la prueba que `spec/seguridad.md` deja pendiente: como mucho
-`maximo` (100 000), y las 100 000 cuentan desde que se pone el limitador, 128 octetos cada una, en
-el presupuesto del proceso (`topes(memoria:)`), el mismo que usan los cuerpos y las sesiones. Si no
-caben, `->limitador()` lanza `InvalidArgumentException` y el servidor no arranca. Así el limitador
-nunca tiene que pedir memoria con el proceso lleno. Cuando la tabla está llena, los clientes que no
-tienen cuenta **comparten una sola**, que se limita igual: rotar direcciones no da cupo nuevo, ni a
-uno mismo ni a nadie. Nadie se queda sin contar. Una primera versión echaba la cuenta más vieja para
-hacer sitio y apuntaba cada cuenta al crearla: con el presupuesto lleno, tras vaciarse la ventana no
-cabía ninguna y todas las peticiones pasaban sin contarse, y antes de eso un atacante con tres
-direcciones contra un tope de dos se devolvía su propio cupo (60 de 60 atendidas). Medido en un Apple
-M1 Pro con macOS 26.6.2 y PHP 8.5.10, con 100 000 direcciones distintas: 8,4 MB de verdad con IPv4
-(84 octetos por cuenta) y 9,2 MB con IPv6 (92), frente a los 12,8 MB reservados; 0,8–0,9 µs por
-petición; con 300 000 direcciones, la tabla se queda en 100 000.
+`maximo` (100 000) cuentas por dirección y 256 compartidas, y todas cuentan desde que se pone el
+limitador, 128 octetos cada una, en el presupuesto del proceso (`topes(memoria:)`), el mismo que usan
+los cuerpos y las sesiones: 12,8 MB con los valores por omisión. Si no caben, `->limitador()` lanza
+`InvalidArgumentException`; si un `topes(memoria:)` posterior deja el presupuesto por debajo de lo
+reservado, lo dice `validar()` y `escuchar` no arranca. Así el limitador nunca pide memoria con el
+proceso lleno. Un limitador es de un solo servidor: atarlo a otro lanza.
+
+Cuando la tabla está llena, un cliente sin cuenta va a una de las **256 compartidas**, la que toca a
+su red gruesa (la /16 en IPv4, la /48 en IPv6) por `crc32`, y esa se limita igual: rotar
+direcciones no da cupo nuevo, ni a uno mismo ni a nadie, y nadie se queda sin contar. Lo que queda:
+quien llena la tabla y sigue llegando comparte cuenta con los recién llegados de **su misma /16 o
+/48**, y con los de otra red que caigan en la misma de las 256 (una de cada 256). Si la tabla la
+llenan muchas redes gruesas distintas, se llenan muchas compartidas. Probado con 2 000 direcciones de
+dos /48 contra un tope de 100 y 50 clientes nuevos de 50 /16 distintas: los 50 tienen
+su cupo entero; con una sola compartida, ninguno.
+
+Una primera versión echaba la cuenta más vieja para hacer sitio y apuntaba cada cuenta al crearla:
+con el presupuesto lleno, tras vaciarse la ventana no cabía ninguna y todas las peticiones pasaban
+sin contarse, y antes de eso un atacante con tres direcciones contra un tope de dos se devolvía su
+propio cupo (60 de 60 atendidas). Medido en un Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10, con
+100 000 direcciones distintas: 8,4 MB de verdad con IPv4 (84 octetos por cuenta) y 9,2 MB con IPv6
+(92), frente a los 12,8 MB reservados; 0,8–0,9 µs por petición; con 300 000 direcciones, la tabla
+se queda en 100 000.
 
 **Saneado.** `sanear_html` es una **lista de lo permitido**: `p b i em strong a ul ol li br code pre
 blockquote div span`, y en `a` solo `href` y `title`. Un `href` se decodifica, se le quitan los
@@ -854,22 +865,26 @@ desconocida se quita y su texto se queda. Lo abierto se cierra en orden y al fin
 apertura se tira y el anidamiento no pasa de 100. `sanear_texto` hace lo mismo sin dejar ninguna
 etiqueta. `sanear_nombre` se queda con lo que va detrás del último `/` o `\`, cambia lo que no es
 `A-Za-z0-9._-` por `_`, quita puntos y `_` de los bordes, antepone `_` a los nombres reservados de
-Windows, corta en 255 octetos y nunca devuelve vacío: `archivo`. Con `sanear_nombre($n, true)` se
+Windows, corta en 255 octetos y nunca devuelve vacío: `archivo`, o `archivo.pdf` si de
+`日本語.pdf` solo queda la extensión. Con `sanear_nombre($n, true)` se
 quedan también las letras, las marcas y las cifras de cualquier alfabeto, y el corte no parte un
 carácter; es lo que usa `Respuesta::descarga`. La descarga ya no pone su propio `nosniff`: lo pone
 `Cabeceras`, así que `->cabeceras(null)` también lo quita de las descargas.
 
 **El saneado es lineal.** Cada pieza se lee con una expresión anclada y con cuantificadores
 posesivos, y una etiqueta sin `>` llega hasta el final de la entrada (como en el navegador, que la
-tira) en vez de reintentarse en cada `<`. Posesivo no quiere decir gratis: PCRE cuenta cada vuelta
-del grupo de atributos contra `pcre.backtrack_limit`, y una sola etiqueta con 500 000 atributos
-entre comillas lo agotaba y se llevaba el resto del documento. Por eso una etiqueta tiene como mucho
-64 tramos de atributos; la que tiene más sale como texto escapado, y si aun así `preg_match` falla,
-se salta hasta el `<` siguiente y se sigue. Los comentarios se saltan con `strpos`, y el contenido
-de `script` y los demás, hasta un `</script` seguido de espacio, `/` o `>`, como en el navegador:
-`</scriptx>` no cierra nada. Un cierre busca su apertura con una cuenta por etiqueta, así que cada
-una entra y sale de la pila una vez. Medido en la misma máquina, repitiendo cada forma hasta
-128 KiB, 1 MiB y 4 MiB:
+tira) en vez de reintentarse en cada `<`. Dentro de la etiqueta, una comilla solo abre un valor
+detrás de `=`; un valor sin comillas acaba en un espacio o en `>`, así que `href=/o'neil` es un
+valor y `class=x"y` otro, y lo que sigue se lee bien. La primera versión abría un valor en cualquier
+comilla, y una suelta se llevaba el resto del documento. Posesivo no quiere decir gratis: PCRE cuenta
+cada vuelta del grupo de atributos contra `pcre.backtrack_limit`, y una sola etiqueta con 500 000
+atributos lo agotaba. Por eso una etiqueta tiene como mucho 64 atributos; la que tiene más se tira
+hasta su `>`, con lo que tenga dentro, y su texto se queda. Si aun así `preg_match` falla, se salta
+hasta el `<` siguiente y se sigue. Los comentarios se saltan con `strpos`, y el contenido de `script`
+y los demás, hasta un `</script` seguido de espacio, `/` o `>`, como en el navegador: `</scriptx>`
+no cierra nada. Un cierre busca su apertura con una cuenta por etiqueta, así que cada una entra y
+sale de la pila una vez. Medido en la misma máquina, repitiendo cada forma hasta 128 KiB, 1 MiB y
+4 MiB:
 
 ```php
 $html = str_repeat('<p><b>', intdiv(1 << 20, 6));
@@ -880,18 +895,20 @@ printf("%.1f ms\n", (hrtime(true) - $t) / 1e6);
 
 | Entrada hostil | 128 KiB | 1 MiB | 4 MiB |
 |---|---|---|---|
-| `<div>` anidados y cerrados | 7,1 ms | 53 ms | 224 ms |
-| `<b>` abiertos y `</i>` cruzados | 10 ms | 83 ms | 330 ms |
-| `<p><b>` sin cerrar | 13 ms | 106 ms | 452 ms |
-| `<a<` sueltos | 0,1 ms | 1,2 ms | 4,0 ms |
-| `<a title="` repetido | 15 ms | 120 ms | 474 ms |
-| `<!--` sin cerrar | 0,6 ms | 5,0 ms | 20 ms |
+| `<div>` anidados y cerrados | 7,3 ms | 54 ms | 216 ms |
+| `<b>` abiertos y `</i>` cruzados | 10 ms | 83 ms | 333 ms |
+| `<p><b>` sin cerrar | 13 ms | 107 ms | 427 ms |
+| `<a<` sueltos | 0,1 ms | 1,0 ms | 3,9 ms |
+| `<a title="` repetido | 0,1 ms | 0,5 ms | 2,0 ms |
+| `<!--` sin cerrar | 0,6 ms | 4,9 ms | 20 ms |
 | `<script>` sin cerrar | 0,2 ms | 1,2 ms | 4,7 ms |
-| `<<b></b>script>` | 11 ms | 86 ms | 348 ms |
-| `<script>` y `</scriptx` repetido | 1,3 ms | 9,9 ms | 40 ms |
-| `<b ` y `"a"` repetido | 0,7 ms | 5,8 ms | 23 ms |
-| cierres de más | 6,0 ms | 48 ms | 193 ms |
-| enlaces con atributos | 5,4 ms | 42 ms | 169 ms |
+| `<<b></b>script>` | 11 ms | 86 ms | 347 ms |
+| `<script>` y `</scriptx` repetido | 1,2 ms | 9,8 ms | 40 ms |
+| `<b ` y `"a"` repetido | 0,1 ms | 0,9 ms | 3,7 ms |
+| etiquetas de 70 atributos | 0,8 ms | 5,9 ms | 24 ms |
+| `<a x=y ` repetido | 0,1 ms | 0,5 ms | 2,0 ms |
+| cierres de más | 6,1 ms | 49 ms | 194 ms |
+| enlaces con atributos | 5,4 ms | 42 ms | 172 ms |
 
 Ocho veces más entrada, ocho veces más tiempo. La primera versión leía los comentarios con `.*?`:
 con 1 MiB de `<!--`, PCRE se quedaba sin pila, `preg_match` fallaba y el bucle no avanzaba nunca.

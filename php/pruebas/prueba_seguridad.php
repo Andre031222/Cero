@@ -465,12 +465,12 @@ function prueba_seg_022_otra_conexion_del_mismo_cliente_no_da_cupo_nuevo(): void
 function prueba_seg_022_las_cuentas_se_reservan_enteras_al_poner_el_limitador(): void
 {
     $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador($limitador = new Limitador(5, 30, maximo: 100));
-    igual(100 * Limitador::CUENTA, $servidor->enVuelo, 'el tope entero cuenta desde el principio');
+    igual((100 + Limitador::RANURAS) * Limitador::CUENTA, $servidor->enVuelo, 'el tope entero cuenta desde el principio');
     for ($i = 0; $i < 1000; $i++) {
         solicitar($servidor, 'GET', '/', cliente: '10.1.' . intdiv($i, 256) . '.' . $i % 256);
     }
     igual(100, $limitador->cuantas(), 'no pasa del tope');
-    igual(100 * Limitador::CUENTA, $servidor->enVuelo, 'y no crece');
+    igual((100 + Limitador::RANURAS) * Limitador::CUENTA, $servidor->enVuelo, 'y no crece');
     $servidor->limitador(null);
     igual(0, $servidor->enVuelo, 'quitarlo lo suelta');
     lanza(InvalidArgumentException::class, fn() => Servidor::vacio()->topes(memoria: 10 * Limitador::CUENTA)->limitador(new Limitador(5, 30, maximo: 100)), 'si no cabe, no arranca');
@@ -486,9 +486,40 @@ function prueba_seg_022_quien_no_cabe_comparte_una_cuenta_que_tambien_se_limita(
     igual(30, $admitidas, 'tres direcciones que rotan no se devuelven el cupo');
     $otras = 0;
     for ($i = 0; $i < 100; $i++) {
-        $otras += solicitar($servidor, 'GET', '/', cliente: "10.5.0.$i")->estado === 200 ? 1 : 0;
+        $otras += solicitar($servidor, 'GET', '/', cliente: "10.4.1.$i")->estado === 200 ? 1 : 0;
     }
-    igual(0, $otras, 'cien direcciones nuevas tampoco: la cuenta compartida ya está llena');
+    igual(0, $otras, 'cien direcciones nuevas de la misma /16 tampoco: su cuenta compartida ya está llena');
+}
+
+function prueba_seg_022_quien_llena_la_tabla_no_comparte_cuenta_con_todos_los_demas(): void
+{
+    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador(new Limitador(5, 30, maximo: 100));
+    for ($i = 0; $i < 2000; $i++) {
+        solicitar($servidor, 'GET', '/', cliente: sprintf('2001:db8:%x:%x::1', $i & 1, $i));
+    }
+    igual(429, solicitar($servidor, 'GET', '/', cliente: '2001:db8:1:ffff::1')->estado, 'el atacante sigue limitado');
+    $completos = 0;
+    for ($c = 0; $c < 50; $c++) {
+        $estados = [];
+        for ($r = 0; $r < 5; $r++) {
+            $estados[] = solicitar($servidor, 'GET', '/', cliente: "10.$c.0.1")->estado;
+        }
+        $completos += $estados === [200, 200, 200, 200, 200] ? 1 : 0;
+    }
+    cierto($completos >= 40, "de 50 clientes nuevos de otras redes, $completos tienen su cupo entero");
+}
+
+function prueba_seg_022_un_limitador_es_de_un_solo_servidor(): void
+{
+    $limitador = new Limitador(5, 30, maximo: 10);
+    Servidor::vacio()->limitador($limitador);
+    lanza(InvalidArgumentException::class, fn() => Servidor::vacio()->limitador($limitador), 'atarlo a otro');
+}
+
+function prueba_seg_022_el_limitador_tiene_que_caber_en_el_presupuesto_al_arrancar(): void
+{
+    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador(new Limitador(5, 30))->topes(memoria: 1 << 20);
+    lanza(InvalidArgumentException::class, fn() => $servidor->validar(), 'un presupuesto menor que lo reservado');
 }
 
 function prueba_seg_022_al_pasar_la_ventana_se_vacia_y_sigue_limitando(): void
@@ -500,7 +531,7 @@ function prueba_seg_022_al_pasar_la_ventana_se_vacia_y_sigue_limitando(): void
     usleep(80000);
     igual(200, solicitar($servidor, 'GET', '/', cliente: '10.3.1.1')->estado);
     igual(1, $limitador->cuantas());
-    igual(4 * Limitador::CUENTA, $servidor->enVuelo);
+    igual((4 + Limitador::RANURAS) * Limitador::CUENTA, $servidor->enVuelo);
     $estados = [];
     for ($i = 0; $i < 3; $i++) {
         $estados[] = solicitar($servidor, 'GET', '/', cliente: '10.3.1.1')->estado;

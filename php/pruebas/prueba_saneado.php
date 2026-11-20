@@ -128,6 +128,22 @@ function prueba_seg_024_los_enlaces_seguros_se_quedan(): void
     }
 }
 
+function prueba_seg_024_una_comilla_suelta_no_se_lleva_el_resto(): void
+{
+    igual('<a href="/o&apos;neil">link</a> <p>resto</p>', sanear_html("<a href=/o'neil>link</a> <p>resto</p>"));
+    igual('<p>Hola</p><p>mundo</p>', sanear_html('<p class=x"y>Hola</p><p>mundo</p>'));
+    igual('<b>x</b>y', sanear_html('<b "a" \'b\'>x</b>y'));
+}
+
+function prueba_seg_024_una_etiqueta_con_demasiados_atributos_se_quita_y_su_texto_se_queda(): void
+{
+    $atributos = fn(int $n) => implode(' ', array_map(fn($i) => "data-a$i=\"v\"", range(1, $n)));
+    igual('<div>32</div>', sanear_html('<div ' . $atributos(32) . '>32</div>'));
+    igual('100<p>sigue</p>', sanear_html('<div ' . $atributos(100) . '>100</div><p>sigue</p>'));
+    $limpio = sanear_html('<b ' . str_repeat('"a" ', 70) . '><script>alert(1)</script>x</b>');
+    cierto(!str_contains($limpio, 'a&quot;') && !str_contains($limpio, '"a"') && !str_contains($limpio, 'alert'), "sin rastro de la etiqueta: $limpio");
+}
+
 function prueba_seg_024_de_la_etiqueta_peligrosa_solo_quita_lo_peligroso(): void
 {
     igual('<p>hola</p>', sanear_html('<p onclick="x()" class="c">hola</p>'));
@@ -272,6 +288,8 @@ function prueba_seg_026_limpia_lo_raro_y_deja_lo_normal(): void
     $largo = sanear_nombre(str_repeat('ñ', 300), true);
     cierto(strlen($largo) <= 255 && preg_match('//u', $largo) === 1, 'el corte no parte un carácter');
     igual('a_b.txt', sanear_nombre("a\xffb.txt", true), 'un nombre que no es UTF-8 cae a ASCII');
+    igual('archivo.pdf', sanear_nombre('日本語.pdf'), 'sin nada en ASCII queda la extensión');
+    igual('日本語.pdf', sanear_nombre('日本語.pdf', true));
 }
 
 function prueba_seg_026_nombres_reservados_de_windows(): void
