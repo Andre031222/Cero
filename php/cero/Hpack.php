@@ -109,7 +109,7 @@ final class Hpack
         21, 21, 26, 26, 28, 27, 27, 27, 20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
         26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26, 30,
     ];
-    private static ?array $arbol = null;
+    private static ?array $huffman = null;
     private static ?array $exactos = null;
     private static ?array $nombres = null;
 
@@ -240,41 +240,25 @@ final class Hpack
 
     public static function descomprimir(string $datos): string
     {
-        $arbol = self::$arbol ??= self::plantar();
+        [$destinos, $textos, $finales] = self::$huffman ??= self::tabular();
         $salida = '';
         $nodo = 0;
-        $bits = 0;
-        $unos = true;
         $largo = strlen($datos);
         for ($i = 0; $i < $largo; $i++) {
-            $octeto = ord($datos[$i]);
-            for ($b = 7; $b >= 0; $b--) {
-                $bit = ($octeto >> $b) & 1;
-                $siguiente = $arbol[$nodo][$bit];
-                $bits++;
-                $unos = $unos && $bit === 1;
-                if ($siguiente > 0) {
-                    $nodo = $siguiente;
-                    continue;
-                }
-                if ($siguiente === 0 || $siguiente === -257) {
-                    throw new FalloH2(Http2::COMPRESION, 'EOS dentro de una cadena Huffman');
-                }
-                $salida .= chr(-$siguiente - 1);
-                $nodo = $bits = 0;
-                $unos = true;
+            $salto = $nodo << 8 | ord($datos[$i]);
+            $nodo = $destinos[$salto];
+            if ($nodo < 0) {
+                throw new FalloH2(Http2::COMPRESION, 'EOS dentro de una cadena Huffman');
             }
+            $salida .= $textos[$salto];
         }
-        if ($bits > 7) {
-            throw new FalloH2(Http2::COMPRESION, 'relleno Huffman de ocho bits o más');
-        }
-        if (!$unos) {
-            throw new FalloH2(Http2::COMPRESION, 'relleno Huffman que no son unos');
+        if (!isset($finales[$nodo])) {
+            throw new FalloH2(Http2::COMPRESION, 'relleno Huffman de ocho bits o más, o que no son unos');
         }
         return $salida;
     }
 
-    private static function plantar(): array
+    private static function tabular(): array
     {
         $arbol = [[0, 0]];
         foreach (self::CODIGO as $simbolo => $codigo) {
@@ -289,7 +273,31 @@ final class Hpack
             }
             $arbol[$nodo][$codigo & 1] = -$simbolo - 1;
         }
-        return $arbol;
+        $finales = [0 => true];
+        for ($nodo = 0, $bits = 0; $bits < 7 && $arbol[$nodo][1] > 0; $bits++) {
+            $finales[$nodo = $arbol[$nodo][1]] = true;
+        }
+        $destinos = $textos = [];
+        foreach (array_keys($arbol) as $desde) {
+            for ($octeto = 0; $octeto < 256; $octeto++) {
+                $nodo = $desde;
+                $texto = '';
+                for ($b = 7; $b >= 0 && $nodo >= 0; $b--) {
+                    $siguiente = $arbol[$nodo][($octeto >> $b) & 1];
+                    if ($siguiente > 0) {
+                        $nodo = $siguiente;
+                    } elseif ($siguiente === -257) {
+                        $nodo = -1;
+                    } else {
+                        $texto .= chr(-$siguiente - 1);
+                        $nodo = 0;
+                    }
+                }
+                $destinos[] = $nodo;
+                $textos[] = $texto;
+            }
+        }
+        return [$destinos, $textos, $finales];
     }
 
     public static function comprimir(string $datos): string
