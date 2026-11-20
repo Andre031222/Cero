@@ -6,13 +6,19 @@ use InvalidArgumentException;
 
 final class Conexion
 {
-    public string $salida = '';
-    public int $enviado = 0;
+    private const TRAMO = 16384;
+
     public bool $cerrando = false;
     public bool $cortada = false;
     public bool $finLectura = false;
     public float $limiteLectura;
     public float $limiteEscritura = INF;
+    private array $cola = [];
+    private int $enviado = 0;
+    private int $pendientes = 0;
+    private int $hito = 0;
+    private int $cuenta = 0;
+    private int $reserva = 0;
     private string $entrada = '';
     private string $fase = 'espera';
     private ?Peticion $peticion = null;
@@ -26,7 +32,12 @@ final class Conexion
 
     public function pendiente(): bool
     {
-        return $this->enviado < strlen($this->salida);
+        return $this->pendientes > 0;
+    }
+
+    public function porcion(int $maximo): string
+    {
+        return substr($this->cola[0], $this->enviado, $maximo);
     }
 
     public function leyendo(): bool
@@ -47,35 +58,42 @@ final class Conexion
 
     public function recibir(string $datos, float $ahora): void
     {
-        if ($this->cerrando) {
-            return;
+        if (!$this->cerrando) {
+            $this->entrada .= $datos;
+            $this->avanzar($ahora);
         }
-        $this->entrada .= $datos;
-        $this->avanzar($ahora);
+        $this->cuadrar();
     }
 
     public function fin(float $ahora): void
     {
         $this->finLectura = true;
         $this->avanzar($ahora);
+        $this->cuadrar();
     }
 
     public function escrito(int $octetos, float $ahora): void
     {
+        $this->pendientes -= $octetos;
+        $this->hito -= $octetos;
         $this->enviado += $octetos;
-        $this->limiteEscritura = $ahora + $this->servidor->espera;
-        if ($this->pendiente()) {
-            return;
+        while ($this->cola && $this->enviado >= strlen($this->cola[0])) {
+            $this->enviado -= strlen(array_shift($this->cola));
         }
-        $this->salida = '';
-        $this->enviado = 0;
-        $this->limiteEscritura = INF;
-        if ($this->cerrando) {
-            $this->limiteLectura = $ahora + 1;
-        } elseif ($this->fase === 'espera') {
-            $this->limiteLectura = $ahora + $this->servidor->inactividad;
-            $this->avanzar($ahora);
+        if ($this->hito <= 0) {
+            $this->hito = self::TRAMO;
+            $this->limiteEscritura = $ahora + $this->servidor->espera;
         }
+        if (!$this->pendiente()) {
+            $this->limiteEscritura = INF;
+            if ($this->cerrando) {
+                $this->limiteLectura = $ahora + 1;
+            } elseif ($this->fase === 'espera') {
+                $this->limiteLectura = $ahora + $this->servidor->inactividad;
+                $this->avanzar($ahora);
+            }
+        }
+        $this->cuadrar();
     }
 
     public function vencida(float $ahora): bool
@@ -90,7 +108,34 @@ final class Conexion
             return true;
         }
         $this->rechazar(new Rechazo(408, 'la petición tardó demasiado'), $ahora);
+        $this->cuadrar();
         return false;
+    }
+
+    public function ocupado(): int
+    {
+        return $this->pendientes + max(strlen($this->entrada), $this->reserva)
+            + ($this->trozos === null ? 0 : strlen($this->trozos->cuerpo));
+    }
+
+    public function soltar(): void
+    {
+        $this->servidor->enVuelo -= $this->cuenta;
+        $this->cuenta = 0;
+    }
+
+    private function cuadrar(): void
+    {
+        $ahora = $this->ocupado();
+        $this->servidor->enVuelo += $ahora - $this->cuenta;
+        $this->cuenta = $ahora;
+    }
+
+    private function cabe(): void
+    {
+        if ($this->servidor->enVuelo - $this->cuenta + $this->ocupado() > $this->servidor->presupuesto()) {
+            throw new Rechazo(503, 'el servidor no tiene memoria para más cuerpos ahora');
+        }
     }
 
     private function avanzar(float $ahora): void
@@ -127,8 +172,12 @@ final class Conexion
         $this->entrada = substr($this->entrada, $usados);
         $this->forma = Http::encuadre($this->peticion, $this->servidor->limiteCuerpo);
         $this->trozos = $this->forma === 'chunked' ? new Trozos($this->servidor->limiteCuerpo) : null;
+        $this->reserva = is_int($this->forma) ? $this->forma : 0;
         $this->fase = 'cuerpo';
         $this->limiteLectura = $ahora + $this->servidor->plazoCuerpo;
+        if ($this->forma !== 0) {
+            $this->cabe();
+        }
         $expect = $this->peticion->cabecera('expect');
         if ($expect !== null) {
             if (strtolower($expect) !== '100-continue') {
@@ -147,17 +196,24 @@ final class Conexion
             $desde = 0;
             $listo = $this->trozos->comer($this->entrada, $desde);
             $this->entrada = substr($this->entrada, $desde);
+            $this->cabe();
             if (!$listo) {
                 return false;
             }
             $this->peticion->cuerpo = $this->trozos->cuerpo;
             return true;
         }
-        if (strlen($this->entrada) < $this->forma) {
+        $largo = strlen($this->entrada);
+        if ($largo < $this->forma) {
             return false;
         }
-        $this->peticion->cuerpo = substr($this->entrada, 0, $this->forma);
-        $this->entrada = substr($this->entrada, $this->forma);
+        if ($largo === $this->forma) {
+            $this->peticion->cuerpo = $this->entrada;
+            $this->entrada = '';
+        } else {
+            $this->peticion->cuerpo = substr($this->entrada, 0, $this->forma);
+            $this->entrada = substr($this->entrada, $this->forma);
+        }
         return true;
     }
 
@@ -165,18 +221,26 @@ final class Conexion
     {
         $peticion = $this->peticion;
         $this->peticion = $this->trozos = null;
+        $this->reserva = 0;
         $this->fase = 'espera';
         $seguir = $peticion->persistente();
         $modo = !$seguir ? 'close' : ($peticion->version === 'HTTP/1.0' ? 'keep-alive' : null);
         $respuesta = $this->servidor->responder($peticion);
+        $sinCuerpo = $peticion->verbo === 'HEAD' || !$respuesta->llevaCuerpo();
         try {
-            $datos = $respuesta->serializar($peticion->verbo === 'HEAD', $modo);
+            $cabeza = $respuesta->cabeza($modo);
         } catch (InvalidArgumentException $fallo) {
-            $this->servidor->anotar("{$peticion->verbo} {$peticion->camino}: respuesta imposible de enviar", $fallo);
-            $datos = Respuesta::texto('error interno', 500)->serializar(false, 'close');
+            $ruta = "{$peticion->verbo} {$peticion->camino}";
+            $this->servidor->anotar("$ruta: respuesta imposible de enviar", $fallo);
+            $respuesta = Respuesta::texto("error interno en $ruta", 500);
+            $cabeza = $respuesta->cabeza('close');
+            $sinCuerpo = false;
             $seguir = false;
         }
-        $this->poner($datos, $ahora);
+        $this->poner($cabeza, $ahora);
+        if (!$sinCuerpo) {
+            $this->poner($respuesta->cuerpo, $ahora);
+        }
         if (!$seguir) {
             $this->cerrando = true;
             $this->entrada = '';
@@ -188,14 +252,20 @@ final class Conexion
         $this->poner(Respuesta::texto($rechazo->motivo, $rechazo->estado)->serializar(false, 'close'), $ahora);
         $this->cerrando = true;
         $this->entrada = '';
+        $this->reserva = 0;
         $this->peticion = $this->trozos = null;
     }
 
     private function poner(string $datos, float $ahora): void
     {
+        if ($datos === '') {
+            return;
+        }
         if (!$this->pendiente()) {
             $this->limiteEscritura = $ahora + $this->servidor->espera;
+            $this->hito = self::TRAMO;
         }
-        $this->salida .= $datos;
+        $this->cola[] = $datos;
+        $this->pendientes += strlen($datos);
     }
 }

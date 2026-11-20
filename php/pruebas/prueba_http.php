@@ -15,9 +15,9 @@ function vaciar(Conexion $c, float $ahora): string
 {
     $salida = '';
     while ($c->pendiente()) {
-        $resto = substr($c->salida, $c->enviado);
-        $salida .= $resto;
-        $c->escrito(strlen($resto), $ahora);
+        $porcion = $c->porcion(PHP_INT_MAX);
+        $salida .= $porcion;
+        $c->escrito(strlen($porcion), $ahora);
     }
     return $salida;
 }
@@ -268,7 +268,7 @@ function prueba_conexion_sin_hablar_se_cierra_sin_responder(): void
 {
     $c = new Conexion(eco()->plazos(cabecera: 1), 0.0);
     cierto($c->vencida(1.0), 'se cierra');
-    igual('', $c->salida);
+    cierto(!$c->pendiente(), 'sin respuesta');
 }
 
 function prueba_cliente_que_corta_a_mitad_recibe_400(): void
@@ -287,4 +287,87 @@ function prueba_media_peticion_y_fin_tras_una_completa(): void
     $c->fin(0.0);
     igual([200], estados(vaciar($c, 0.0)), 'la respuesta sale aunque el cliente ya cerró su mitad');
     cierto($c->terminada(), 'y después se cierra');
+}
+
+function prueba_http_026_content_length_desmedido_es_413_y_los_ceros_delante_valen(): void
+{
+    igual(413, estado("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999999999999\r\n\r\n"), 'veinte dígitos');
+    igual(413, estado("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000000000000\r\n\r\n"), 'dieciséis dígitos');
+    [$salida] = conversar("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 0000000000000005\r\n\r\nhola!");
+    igual([200], estados($salida), 'ceros delante');
+    cierto(str_ends_with($salida, 'hola!'), 'con su cuerpo');
+}
+
+function prueba_http_026_trozo_desmedido_es_413_y_los_ceros_delante_valen(): void
+{
+    igual(413, estado("POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\n"));
+    [$salida] = conversar("POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n000000005\r\nhola!\r\n0\r\n\r\n");
+    igual([200], estados($salida));
+    cierto(str_ends_with($salida, 'hola!'), 'con su cuerpo');
+}
+
+function prueba_lf_o_cr_sueltos_en_la_cabeza_son_400_sin_esperar(): void
+{
+    igual(400, estado("GET / HTTP/1.1\nHost: x\n"), 'LF suelto');
+    igual(400, estado("GET / HTTP/1.1\rHost: x\r"), 'CR suelto');
+    igual(400, estado("GET / HTTP/1.1\r\nHost: x\r\nX-A: a\rb"), 'CR suelto en un valor');
+    igual(0, estado("GET / HTTP/1.1\r"), 'un CR al final del búfer todavía puede ser CRLF');
+}
+
+function prueba_una_linea_vacia_delante_se_ignora(): void
+{
+    igual(200, estado("\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    igual(400, estado("\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n"), 'solo una');
+    [$salida] = conversar("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\na\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    igual([200, 200], estados($salida), 'el CRLF de más tras un cuerpo');
+}
+
+function prueba_escritura_lenta_de_octeto_en_octeto_vence(): void
+{
+    $servidor = Servidor::vacio()->get('/', fn() => str_repeat('a', 100000))->plazos(espera: 1);
+    $c = new Conexion($servidor, 0.0);
+    $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    $ahora = 0.0;
+    for ($i = 0; $i < 10; $i++) {
+        $ahora += 0.9;
+        $c->escrito(1, $ahora);
+    }
+    cierto($c->vencida($ahora), 'un octeto cada 0,9 s no basta: cada 16 KiB tiene su plazo');
+    $c = new Conexion($servidor, 0.0);
+    $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    $ahora = 0.0;
+    for ($i = 0; $i < 5; $i++) {
+        $ahora += 0.9;
+        $c->escrito(16384, $ahora);
+        cierto(!$c->vencida($ahora), 'leyendo 16 KiB por plazo sigue');
+    }
+}
+
+function prueba_el_presupuesto_de_memoria_rechaza_con_503_y_se_recupera(): void
+{
+    $servidor = eco()->topes(memoria: 100);
+    $a = new Conexion($servidor, 0.0);
+    $a->recibir("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 60\r\n\r\n" . str_repeat('a', 10), 0.0);
+    igual(200, estado("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 30\r\n\r\n" . str_repeat('b', 30), $servidor), 'lo que cabe pasa');
+    igual(503, estado("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 60\r\n\r\n" . str_repeat('c', 60), $servidor), 'lo que no cabe recibe 503');
+    $a->recibir(str_repeat('a', 50), 0.0);
+    igual([200], estados(vaciar($a, 0.0)), 'la primera termina');
+    igual(200, estado("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 60\r\n\r\n" . str_repeat('d', 60), $servidor), 'al terminar se libera');
+    $b = new Conexion($servidor, 0.0);
+    $b->recibir("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 90\r\n\r\nx", 0.0);
+    $b->soltar();
+    igual(200, estado("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 90\r\n\r\n" . str_repeat('e', 90), $servidor), 'una conexión cerrada devuelve su parte');
+    igual(0, $servidor->enVuelo, 'no queda nada en vuelo');
+}
+
+function prueba_el_presupuesto_por_defecto_es_la_mitad_de_memory_limit(): void
+{
+    $antes = ini_get('memory_limit');
+    try {
+        ini_set('memory_limit', '256M');
+        igual(128 * 1024 * 1024, Servidor::vacio()->presupuesto());
+        igual(1000, Servidor::vacio()->topes(memoria: 1000)->presupuesto(), 'se puede fijar');
+    } finally {
+        ini_set('memory_limit', $antes);
+    }
 }

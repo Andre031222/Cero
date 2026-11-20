@@ -180,3 +180,42 @@ function prueba_sin_descriptores_el_servidor_espera_y_sigue(): void
         parar($servidor);
     }
 }
+
+function prueba_un_descriptor_mas_alla_de_1024_recibe_503_sin_colgar_el_bucle(): void
+{
+    if (PHP_OS_FAMILY === 'Windows') {
+        return;
+    }
+    $cero = var_export(dirname(__DIR__) . '/cero.php', true);
+    $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1000; \$i++) { \$f[] = fopen('/dev/null', 'r'); } Cero\\Servidor::vacio()->get('/', fn() => 'ok')->escuchar((int) \$argv[1]);";
+    $servidor = arrancar(['-r', $codigo, '--'], [], ['sh', '-c', 'ulimit -n 2048 && exec "$0" "$@"']);
+    try {
+        $muchas = [];
+        for ($i = 0; $i < 40; $i++) {
+            $muchas[] = conectar($servidor[1]);
+        }
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 503'), "más allá de 1024 recibe 503: $respuesta");
+        usleep(500000);
+        $pid = proc_get_status($servidor[0])['pid'];
+        $cpu = (float) shell_exec("ps -o %cpu= -p $pid");
+        cierto($cpu < 50, "el bucle no gira en vacío: $cpu % de CPU");
+        array_map('fclose', $muchas);
+        usleep(300000);
+        $respuesta = hablar($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 200'), "al soltar vuelve a atender: $respuesta");
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_un_oyente_mas_alla_de_1024_no_arranca(): void
+{
+    if (PHP_OS_FAMILY === 'Windows') {
+        return;
+    }
+    $cero = var_export(dirname(__DIR__) . '/cero.php', true);
+    $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1030; \$i++) { \$f[] = fopen('/dev/null', 'r'); } try { Cero\\Servidor::vacio()->escuchar(0); } catch (RuntimeException \$e) { echo \$e->getMessage(); exit(3); }";
+    $salida = shell_exec('ulimit -n 2048 && ' . escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($codigo) . '; echo " $?"');
+    cierto(str_contains($salida, '1024') && str_ends_with(trim($salida), '3'), "dice por qué no arranca: $salida");
+}

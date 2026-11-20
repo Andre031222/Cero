@@ -14,18 +14,23 @@ final class Http
 
     public static function cabeza(string $entrada): ?array
     {
-        $fin = strpos($entrada, "\r\n\r\n");
+        $inicio = str_starts_with($entrada, "\r\n") ? 2 : 0;
+        $fin = strpos($entrada, "\r\n\r\n", $inicio);
+        $cabeza = $fin === false ? substr($entrada, $inicio) : substr($entrada, $inicio, $fin - $inicio);
+        if (preg_match('/\r(?!\n|$)|(?<!\r)\n/', $cabeza)) {
+            throw new Rechazo(400, 'la línea no termina en CRLF');
+        }
         if ($fin === false) {
-            $primera = strpos($entrada, "\n");
-            if (strlen($entrada) > self::CABEZA || ($primera === false && strlen($entrada) > self::LINEA)) {
+            $primera = strpos($cabeza, "\n");
+            if (strlen($cabeza) > self::CABEZA || ($primera === false && strlen($cabeza) > self::LINEA)) {
                 throw new Rechazo(431, 'cabecera demasiado larga');
             }
             return null;
         }
-        if ($fin > self::CABEZA) {
+        if (strlen($cabeza) > self::CABEZA) {
             throw new Rechazo(431, 'cabecera demasiado larga');
         }
-        $lineas = explode("\r\n", substr($entrada, 0, $fin));
+        $lineas = explode("\r\n", $cabeza);
         $linea = array_shift($lineas);
         if (strlen($linea) > self::LINEA) {
             throw new Rechazo(431, 'línea de petición demasiado larga');
@@ -99,6 +104,15 @@ final class Http
         return [$camino, $consulta];
     }
 
+    public static function tamano(string $cifras, int $base, int $limite): int
+    {
+        $cifras = ltrim($cifras, '0');
+        if (strlen($cifras) > 15 || ($valor = (int) ($base === 16 ? hexdec($cifras ?: '0') : $cifras)) > $limite) {
+            throw new Rechazo(413, 'cuerpo demasiado grande');
+        }
+        return $valor;
+    }
+
     public static function encuadre(Peticion $peticion, int $limite): int|string
     {
         $codificaciones = $peticion->todas('transfer-encoding');
@@ -108,14 +122,10 @@ final class Http
                 return 0;
             }
             $valores = array_unique(array_map(fn($v) => trim($v, " \t"), explode(',', implode(',', $longitudes))));
-            $valor = $valores[0];
-            if (count($valores) !== 1 || !preg_match('/^[0-9]{1,15}$/', $valor)) {
+            if (count($valores) !== 1 || !preg_match('/^[0-9]+$/', $valores[0])) {
                 throw new Rechazo(400, 'Content-Length inválido');
             }
-            if ((int) $valor > $limite) {
-                throw new Rechazo(413, 'cuerpo demasiado grande');
-            }
-            return (int) $valor;
+            return self::tamano($valores[0], 10, $limite);
         }
         if ($longitudes) {
             throw new Rechazo(400, 'Content-Length y Transfer-Encoding juntos');
@@ -182,13 +192,10 @@ final class Trozos
             }
             [$tamano, $extension] = array_pad(explode(';', $linea, 2), 2, '');
             $tamano = rtrim($tamano, " \t");
-            if (!preg_match('/^[0-9A-Fa-f]{1,8}$/', $tamano) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $extension)) {
+            if (!preg_match('/^[0-9A-Fa-f]+$/', $tamano) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $extension)) {
                 throw new Rechazo(400, 'línea de trozo mal formada');
             }
-            $this->resta = hexdec($tamano);
-            if (strlen($this->cuerpo) + $this->resta > $this->limite) {
-                throw new Rechazo(413, 'cuerpo demasiado grande');
-            }
+            $this->resta = Http::tamano($tamano, 16, $this->limite - strlen($this->cuerpo));
             $this->fase = $this->resta === 0 ? 'trailers' : 'datos';
         }
         return false;

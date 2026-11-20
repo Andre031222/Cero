@@ -56,25 +56,37 @@ final class Respuesta
         return new self($this->estado, [...$this->cabeceras, [$nombre, $valor]], $this->cuerpo);
     }
 
-    public function serializar(bool $sinCuerpo = false, ?string $conexion = null): string
+    public function llevaCuerpo(): bool
     {
+        return $this->estado !== 204 && $this->estado !== 304 && $this->estado >= 200;
+    }
+
+    public function cabeza(?string $conexion = null): string
+    {
+        if ($this->estado < 200 || $this->estado > 599) {
+            throw new InvalidArgumentException("estado imposible de enviar: {$this->estado}");
+        }
         $frase = self::FRASES[$this->estado] ?? '';
         $cabeza = "HTTP/1.1 {$this->estado} $frase\r\nDate: " . gmdate('D, d M Y H:i:s') . " GMT\r\n";
         foreach ($this->cabeceras as [$nombre, $valor]) {
-            if (strpbrk($nombre . $valor, "\r\n\0") !== false || !preg_match(Http::TOKEN, $nombre)) {
+            if (!preg_match(Http::TOKEN, $nombre) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $valor)) {
                 throw new InvalidArgumentException("cabecera de respuesta imposible de enviar: '$nombre'");
             }
             if (!in_array(strtolower($nombre), self::ENCUADRE, true)) {
                 $cabeza .= "$nombre: $valor\r\n";
             }
         }
-        $lleva = $this->estado !== 204 && $this->estado !== 304;
-        if ($lleva) {
+        if ($this->llevaCuerpo()) {
             $cabeza .= 'Content-Length: ' . strlen($this->cuerpo) . "\r\n";
         }
         if ($conexion !== null) {
             $cabeza .= "Connection: $conexion\r\n";
         }
-        return $cabeza . "\r\n" . ($lleva && !$sinCuerpo ? $this->cuerpo : '');
+        return $cabeza . "\r\n";
+    }
+
+    public function serializar(bool $sinCuerpo = false, ?string $conexion = null): string
+    {
+        return $this->cabeza($conexion) . ($this->llevaCuerpo() && !$sinCuerpo ? $this->cuerpo : '');
     }
 }

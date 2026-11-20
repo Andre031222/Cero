@@ -16,6 +16,8 @@ final class Servidor
     public float $inactividad = 10;
     public int $limiteCuerpo = Http::CUERPO;
     public int $maximoConexiones = 256;
+    public ?int $memoria = null;
+    public int $enVuelo = 0;
     public ?int $puerto = null;
     private string $direccion = '127.0.0.1';
     private bool $parado = false;
@@ -71,11 +73,21 @@ final class Servidor
         return $this;
     }
 
-    public function topes(?int $cuerpo = null, ?int $conexiones = null): self
+    public function topes(?int $cuerpo = null, ?int $conexiones = null, ?int $memoria = null): self
     {
         $this->limiteCuerpo = $cuerpo ?? $this->limiteCuerpo;
         $this->maximoConexiones = $conexiones ?? $this->maximoConexiones;
+        $this->memoria = $memoria ?? $this->memoria;
         return $this;
+    }
+
+    public function presupuesto(): int
+    {
+        if ($this->memoria !== null) {
+            return $this->memoria;
+        }
+        $limite = octetos((string) ini_get('memory_limit'));
+        return $limite > 0 ? intdiv($limite, 2) : 512 * 1024 * 1024;
     }
 
     public function registro(callable $registro): self
@@ -125,7 +137,7 @@ final class Servidor
         $ajustes = [
             'espera' => $this->espera, 'inactividad' => $this->inactividad, 'plazoCabecera' => $this->plazoCabecera,
             'plazoCuerpo' => $this->plazoCuerpo, 'limiteCuerpo' => $this->limiteCuerpo,
-            'maximoConexiones' => $this->maximoConexiones,
+            'maximoConexiones' => $this->maximoConexiones, 'presupuesto' => $this->presupuesto(),
         ];
         foreach ($ajustes as $nombre => $valor) {
             if (!($valor > 0) || !is_finite($valor)) {
@@ -150,6 +162,10 @@ final class Servidor
         if ($oyente === false) {
             $motivo = in_array($codigo, [48, 98, 10048], true) || stripos($error, 'in use') !== false ? 'el puerto está ocupado' : $error;
             throw new RuntimeException("no se puede escuchar en {$this->direccion}:$puerto: $motivo");
+        }
+        if (!visible($oyente)) {
+            fclose($oyente);
+            throw new RuntimeException("no se puede escuchar en {$this->direccion}:$puerto: el descriptor del oyente pasa de 1024 y stream_select no lo ve");
         }
         stream_set_blocking($oyente, false);
         $this->puerto = (int) substr(strrchr(stream_socket_get_name($oyente, false), ':'), 1);
@@ -186,6 +202,7 @@ final class Servidor
         }
         $excepto = null;
         if (@stream_select($leer, $escribir, $excepto, (int) $espera, (int) (fmod($espera, 1) * 1e6)) === false) {
+            $this->depurar($abiertas, reloj());
             return;
         }
         $ahora = reloj();
@@ -200,16 +217,32 @@ final class Servidor
                 $sigue = false;
             }
             if (!$sigue) {
-                fclose($socket);
-                unset($abiertas[$id]);
+                $this->cerrar($abiertas, $id);
             }
         }
+    }
+
+    private function depurar(array &$abiertas, float $ahora): void
+    {
+        foreach ($abiertas as $id => [$socket, $conexion]) {
+            if (!visible($socket) || $conexion->vencida($ahora)) {
+                $this->cerrar($abiertas, $id);
+            }
+        }
+    }
+
+    private function cerrar(array &$abiertas, int $id): void
+    {
+        [$socket, $conexion] = $abiertas[$id];
+        $conexion->soltar();
+        fclose($socket);
+        unset($abiertas[$id]);
     }
 
     private function atender($socket, Conexion $conexion, bool $escribible, bool $legible, float $ahora): bool
     {
         if ($escribible) {
-            $n = @fwrite($socket, substr($conexion->salida, $conexion->enviado, self::PORCION));
+            $n = @fwrite($socket, $conexion->porcion(self::PORCION));
             if ($n === false) {
                 return false;
             }
@@ -234,7 +267,7 @@ final class Servidor
         $aceptadas = 0;
         while (($socket = @stream_socket_accept($oyente, 0)) !== false) {
             $aceptadas++;
-            if (count($abiertas) >= $this->maximoConexiones) {
+            if (count($abiertas) >= $this->maximoConexiones || !visible($socket)) {
                 stream_set_blocking($socket, false);
                 @fwrite($socket, Respuesta::texto('demasiadas conexiones', 503)->serializar(false, 'close'));
                 fclose($socket);
@@ -254,4 +287,23 @@ final class Servidor
 function reloj(): float
 {
     return hrtime(true) / 1e9;
+}
+
+function visible($socket): bool
+{
+    $leer = [$socket];
+    $escribir = $excepto = null;
+    return @stream_select($leer, $escribir, $excepto, 0) !== false;
+}
+
+function octetos(string $valor): int
+{
+    $valor = trim($valor);
+    $numero = (int) $valor;
+    return match (strtolower(substr($valor, -1))) {
+        'g' => $numero * 1024 ** 3,
+        'm' => $numero * 1024 ** 2,
+        'k' => $numero * 1024,
+        default => $numero,
+    };
 }

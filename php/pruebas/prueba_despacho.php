@@ -133,3 +133,19 @@ function prueba_cabecera_de_respuesta_con_salto_de_linea_es_500(): void
     cierto(!str_contains($salida, 'Set-Cookie'), 'la cabecera no se inyecta');
     cierto($c->cerrando, 'y la conexión se cierra');
 }
+
+function prueba_rut_025_el_500_del_serializador_tambien_nombra_la_ruta(): void
+{
+    $servidor = callado()->get('/x', fn() => new Respuesta(200, [['X-A', "a\x01b"]]));
+    [$salida] = conversar("GET /x HTTP/1.1\r\nHost: x\r\n\r\n", $servidor);
+    igual([500], estados($salida), 'un control en el valor');
+    cierto(str_ends_with($salida, 'error interno en GET /x'), $salida);
+    foreach ([999, 600, 101, 99] as $malo) {
+        [$salida] = conversar("GET /y HTTP/1.1\r\nHost: x\r\n\r\n", callado()->get('/y', fn() => new Respuesta($malo)));
+        igual([500], estados($salida), "el estado final $malo");
+    }
+    [$salida] = conversar("GET /y HTTP/1.1\r\nHost: x\r\n\r\n", callado()->get('/y', fn() => new Respuesta(599)));
+    igual([599], estados($salida), 'el 599 pasa');
+    [$salida] = conversar("GET /x HTTP/1.1\r\nHost: x\r\n\r\n", callado()->get('/x', fn() => new Respuesta(200, [['X-A', "a\tb"]])));
+    igual([200], estados($salida), 'el tabulador vale');
+}
