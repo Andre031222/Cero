@@ -6,7 +6,7 @@ vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje est
 responde.
 
 **Estado: hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1,
-69 pruebas propias y 46 requisitos citados en ellas.
+79 pruebas propias y 46 requisitos citados en ellas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -88,11 +88,18 @@ las pruebas le dan octetos y una hora inventada y miran lo que sale.
 
 **El precio:** la acción corre dentro del bucle. Mientras una acción espera a una base de datos, el
 proceso no atiende a nadie más. Para lo que el hito 1 tiene —responder JSON con lo que trae la
-petición— no importa; para una aplicación con E/S lenta sí, y la respuesta es el camino 2: varios
-procesos con el mismo bucle. Es una pregunta abierta, para medir, no una promesa.
+petición— no importa; para una aplicación con E/S lenta sí: medido, una acción con `sleep(3)`
+retrasa 2,9 s un `GET /` que no tiene nada que ver. La respuesta es el camino 2: varios procesos con
+el mismo bucle. Es una pregunta abierta, para medir, no una promesa. Por lo mismo no hay plazo para
+la acción: PHP no puede interrumpirla sin matar el proceso entero.
 
-`stream_select` está hecho sobre `select()`, que no ve descriptores por encima de 1024. Por eso
-`maximoConexiones` no admite más de 1000. En macOS el límite blando es 256 descriptores; si se
+`stream_select` está hecho sobre `select()`, que no ve descriptores por encima de 1024, y basta uno
+solo en el conjunto para que falle siempre. No alcanza con contar conexiones: una aplicación que
+tiene abiertos archivos o conexiones a la base de datos empuja los números hacia arriba. Por eso cada
+conexión aceptada se prueba sola con un `stream_select` que no espera: si no se ve, recibe 503 y se
+cierra antes de entrar al bucle. Si el oyente mismo no se ve, `escuchar` no arranca y lo dice. Y si
+aun así `stream_select` falla, el bucle cierra las conexiones que no se ven y las vencidas, y sigue.
+`maximoConexiones` sigue sin admitir más de 1000. En macOS el límite blando es 256 descriptores; si se
 acaban, `accept` falla, el oyente se deja de mirar una décima de segundo y se vuelve a intentar.
 La prueba lo arranca con `ulimit -n 40` y le abre 60 conexiones: al soltarlas vuelve a atender. En
 macOS no se ha visto que el oyente haga girar el bucle sin la pausa; la pausa está por Linux, donde
@@ -108,9 +115,10 @@ no se ha medido todavía.
 | `espera` | 30 s | sin que el cliente acepte un solo octeto de la respuesta: se cierra |
 | `inactividad` | 10 s | keep-alive sin una petición nueva: se cierra sin responder (`HTTP-024`) |
 | `limiteCuerpo` | 10 MiB | 413 y cierre, sin que corra la acción ni se espere al cuerpo (`HTTP-026`) |
+| `memoria` | la mitad de `memory_limit`, o 512 MiB si es `-1` | 503 y cierre al cuerpo que ya no cabe en el proceso |
 
 ```php
-Servidor::vacio()->plazos(espera: 30, inactividad: 10, cabecera: 10, cuerpo: 60)->topes(cuerpo: 10 << 20, conexiones: 256);
+Servidor::vacio()->plazos(espera: 30, inactividad: 10, cabecera: 10, cuerpo: 60)->topes(cuerpo: 10 << 20, conexiones: 256, memoria: 64 << 20);
 ```
 
 Un valor de 0 o negativo en cualquiera es una `InvalidArgumentException` en `escuchar`, antes de
@@ -122,10 +130,26 @@ La línea de petición y cada cabecera tienen un tope de 8 KiB, hay como mucho 1
 cabeza entera no pasa de 64 KiB; pasarse es 431 (`HTTP-023`). Una línea de petición que no termina
 recibe el 431 en cuanto pasa de 8 KiB, sin esperar al resto.
 
-La memoria de una conexión está acotada por esos topes: mientras hay una respuesta pendiente, la
+La memoria de **una conexión** está acotada por esos topes: mientras hay una respuesta pendiente, la
 conexión no lee la siguiente petición, así que un cliente que canaliza sin leer no acumula
 respuestas, y el socket le hace esperar. Un cuerpo por trozos se va decodificando según llega, sin
-guardar los octetos crudos.
+guardar los octetos crudos, y la memoria crece con lo que llega, no con lo que se anuncia.
+
+La memoria del **proceso** necesita su propio tope, porque todas las conexiones viven en uno solo y
+PHP lo mata sin remedio al pasar `memory_limit` (128 MiB por defecto en la línea de órdenes). Cada
+conexión lleva la cuenta de lo que ocupa —lo que lleva leído, el cuerpo que anunció y lo que le
+falta enviar— y un cuerpo que no cabe en el presupuesto recibe 503 en vez de tumbar a todos. El
+cuerpo anunciado cuenta desde que se anuncia, aunque no haya llegado: así el presupuesto no se puede
+desbordar, a cambio de que un cliente que anuncia y no manda ocupe su parte hasta `plazoCuerpo`.
+Medido con 16 subidas de 10 MiB a la vez y `memory_limit` de 128 MiB: 6 se atienden, 10 reciben
+503, el proceso queda en 91 MB y sigue respondiendo; antes de este tope moría a la décima.
+
+La respuesta se escribe por partes, sin copiar el cuerpo junto a la cabecera. `espera` vuelve a
+empezar cada 16 KiB enviados, no en cada escritura, así que un cliente que lee muy despacio sí puede
+tener abierta una respuesta grande; es lo mismo que hace Java, que pone el plazo por escritura.
+
+Una respuesta final con un estado fuera de 200–599, o una cabecera con un carácter de control que no
+sea el tabulador, no se envía: la conexión recibe 500 con la ruta y se cierra.
 
 Al rechazar una petición —400, 408, 413, 431, 501, 505— la respuesta lleva `Connection: close`, se
 cierra la mitad de escritura y se descarta lo que el cliente siga mandando durante un segundo,
@@ -140,7 +164,7 @@ aparecen en `pruebas/`.
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 69 pruebas propias
+php pruebas/correr.php                       # las 79 pruebas propias
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py --solo-http1 php conforme.php
