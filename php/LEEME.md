@@ -22,7 +22,7 @@ otros lenguajes.
 
 ## Empezar en PHP
 
-Con el repositorio clonado, la carpeta `php/` es todo el framework. `cero.php` carga sus ocho
+Con el repositorio clonado, la carpeta `php/` es todo el framework. `cero.php` carga sus
 archivos:
 
 ```php
@@ -214,7 +214,8 @@ cd php
 php pruebas/correr.php                       # las 96 pruebas propias
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
-python3 ../spec/banco/ataques.py --solo-http1 php conforme.php
+python3 ../spec/banco/ataques.py php conforme.php
+h2spec -h 127.0.0.1 -p 8777 --timeout 5
 ```
 
 `prueba_socket.php` arranca `conforme.php` en un proceso aparte y le habla por un socket de
@@ -222,12 +223,11 @@ python3 ../spec/banco/ataques.py --solo-http1 php conforme.php
 retrasan a la siguiente, un cliente que no lee, el tope de conexiones, el puerto ocupado y los
 descriptores agotados. Las demás llaman a `Conexion` y a `Servidor::responder` sin socket.
 
-`ataques.py` corre los tres vectores de HTTP/1.1 (`HTTP-024` a `HTTP-026`) y marca los ocho de
-HTTP/2 como «n/a»: esta implementación no habla h2, y h2spec tampoco aplica.
+`ataques.py` corre los tres vectores de HTTP/1.1 (`HTTP-024` a `HTTP-026`) y los ocho de HTTP/2;
+lo que dan, y h2spec, está en [HTTP/2](#http2).
 
 ## Lo que falta
 
-- **HTTP/2**, y con él `H2-001`–`H2-055`.
 - **Seguridad transversal** (`SEG-001`–`SEG-028`).
 - **Más de un núcleo:** varios procesos con el mismo bucle, y medir si compensa.
 - **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.
@@ -568,3 +568,162 @@ no hay nada que escapar lo dejó en lo de arriba.
   requisito antes que el código; queda propuesto para `spec/observabilidad.md`.
 - **Trazado distribuido**, que el contrato deja para otro bloque.
 - **Las métricas son de un proceso.** Con varios procesos, cada uno tendrá las suyas.
+
+## HTTP/2
+
+h2c por conocimiento previo y por `Upgrade: h2c`, en el mismo puerto y el mismo bucle que HTTP/1.1.
+La aplicación no se entera: recibe la misma `Peticion`, con `version` en `HTTP/2`, y su respuesta
+pasa por el mismo `Servidor::responder`, así que el ruteo, el middleware, los manejadores de error
+y el manejador por defecto se comportan igual en los dos protocolos.
+
+| Juez | Resultado |
+|---|---|
+| h2spec 2.6 | **146 tests, 145 passed, 0 skipped, 1 failed**, el mismo que Java, Rust y C++ |
+| `ataques.py` sin `--solo-http1` | **11 de 11**, los ocho de HTTP/2 y los tres de HTTP/1.1 |
+| banco | 23 de 23, sin cambios |
+| requisitos | `H2-001`–`H2-055`, los 55, citados en `prueba_http2.php` y `prueba_hpack.php` |
+
+El que falla es `3.5.2`, «Sends invalid connection preface», y no se va a arreglar, como en los
+demás lenguajes: en un puerto compartido con HTTP/1.1, `INVALID CONNECTION PREFACE` es una línea de
+petición, y aquí recibe 400 porque `PREFACE` no es una versión. Contestar con un GOAWAY binario a
+quien habla HTTP/1.1 sería peor.
+
+```bash
+cd php
+php pruebas/correr.php pruebas/prueba_http2.php pruebas/prueba_hpack.php pruebas/prueba_h2c.php
+php conforme.php 8777 &
+h2spec -h 127.0.0.1 -p 8777 --timeout 5
+python3 ../spec/banco/ataques.py php conforme.php
+curl --http2-prior-knowledge 127.0.0.1:8777/rut/a/7     # x=7
+curl --http2 127.0.0.1:8777/rut/a/7                     # x=7, tras un 101
+```
+
+### Las dos puertas
+
+- **Conocimiento previo.** `Conexion` mira los primeros 24 octetos antes de leer una línea de
+  petición. Si son el preámbulo, se releva en un `Http2` con lo que ya llevaba leído; si son el
+  principio del preámbulo, espera al resto, porque `PRI * HTTP/2.0` también es una línea de
+  petición HTTP/1.1 bien escrita; si se apartan, sigue en HTTP/1.1 (`H2-001`).
+- **`Upgrade: h2c`.** Solo desde `HTTP/1.1`, con `Upgrade` que nombra `h2c`, `Connection` con
+  `Upgrade` y `HTTP2-Settings`, y **un solo** `HTTP2-Settings` en base64url que decodifica a un
+  múltiplo de seis con valores admisibles. Si falta algo, se repite la cabecera o un ajuste es
+  imposible (`ENABLE_PUSH` 2, una ventana inicial de más de 2^31-1, un `MAX_FRAME_SIZE` fuera de
+  rango), no hay ascenso: la petición se atiende en HTTP/1.1, como pide el RFC 7540 §3.2.1. El cuerpo se lee entero en HTTP/1.1, con `Content-Length` o por trozos, antes de
+  cambiar, y la petición pasa a ser el flujo 1, ya cerrado por el cliente, sin `Connection`,
+  `Upgrade`, `HTTP2-Settings` ni `Transfer-Encoding`. Sale `101`, los `SETTINGS` del servidor y la
+  respuesta del flujo 1; después se espera el preámbulo, y uno malo recibe GOAWAY `PROTOCOL_ERROR`.
+  Tampoco hay ascenso si la conexión tiene algo pendiente de mandar, que solo pasa con un
+  `100 Continue` que el cliente aún no ha leído.
+- **ALPN sobre TLS** no está: este servidor no habla TLS.
+
+El contrato no tiene requisitos numerados para el ascenso (no hay `H2-056` ni siguientes), así que
+sus pruebas, en `prueba_h2c.php`, no citan ninguno.
+
+### Cómo está hecho
+
+Dos archivos nuevos y unas líneas en los de antes:
+
+- **`Hpack.php`**: la tabla estática, la dinámica con su desalojo y Huffman en las dos
+  direcciones. La tabla de Huffman es la del apéndice B del RFC 7541, la misma que la de Rust;
+  la respaldan la suma de Kraft, que vale exactamente 1, y los vectores del apéndice C.
+  Decodificar recorre un árbol bit a bit; codificar no usa la tabla dinámica, como en los otros
+  lenguajes, y comprime con Huffman solo lo que sale más corto. Cualquier error de HPACK es de
+  conexión, porque la tabla es estado compartido.
+- **`Http2.php`**: la conexión entera, una máquina de estados como `Conexion`. Recibe octetos y una
+  hora, deja en cola lo que hay que mandar y expone lo mismo que `Conexion` (`leyendo`,
+  `pendiente`, `porcion`, `escrito`, `vencida`, `ocupado`, `soltar`). Se prueba igual, sin socket:
+  `prueba_http2.php` le habla con un cliente pequeño y una hora inventada, y una prueba de
+  `prueba_socket.php` entra por las dos puertas contra `conforme.php` de verdad.
+- **`Conexion`** deja el relevo en `$relevo` y **`Servidor::atender`** lo pone en su lugar en el
+  mismo turno. `Http::destino` pasa a público para que `:path` se lea con las mismas reglas que la
+  línea de petición.
+
+El estado de un flujo se deduce: mayor que el último visto, ocioso; abierto, si está en la tabla;
+si no, cerrado. De los cerrados se recuerdan los 256 últimos y quién los cerró, porque el RFC pide
+cosas distintas: una trama sobre un flujo que cortamos nosotros se descarta en silencio (el
+cliente pudo mandarla antes de ver el RST), y un HEADERS sobre uno que el cliente ya terminó es
+`STREAM_CLOSED` para la conexión entera. Un DATA sobre un flujo cerrado que no cortamos nosotros
+recibe un RST `STREAM_CLOSED`, que cuenta contra el tope de RST, y un HEADERS sobre un flujo ya
+olvidado es un identificador que no avanza (`H2-007`).
+
+Las tramas que llegan en una misma lectura se procesan todas antes de repartir el crédito de
+salida. Así un `WINDOW_UPDATE` y el que lo desborda, llegados juntos, encuentran el flujo todavía
+abierto, que es lo que h2spec mira en `6.9.1`.
+
+### La acción bloquea el bucle, también en HTTP/2
+
+Lo que se dijo arriba para HTTP/1.1 vale aquí con más fuerza, porque ahora cabe más de una petición
+en una conexión: la acción de un flujo corre dentro del bucle, en cuanto llega su `END_STREAM`, y
+hasta que vuelve no se atiende ningún otro flujo ni ninguna otra conexión. Medido con `curl
+--http2-prior-knowledge -Z` contra una acción que hace `sleep(1)` y un `GET /` por la misma
+conexión: el `GET /` tarda **1,00 s**. `H2-029` se cumple en el transporte —las respuestas salen
+entrelazadas por turnos, y una de 1 MiB no hace esperar a una de dos octetos pedida después—, no
+en la ejecución. La salida es la misma que para HTTP/1.1: varios procesos con el mismo bucle, sin
+medir todavía.
+
+### Control de flujo
+
+- **De entrada:** la ventana de la conexión y la de cada flujo empiezan en 65 535 y se reponen
+  cuando bajan de la mitad, con un `WINDOW_UPDATE` por la diferencia, en vez de uno por trama: un
+  DATA de un octeto no compra dos `WINDOW_UPDATE` de trece. Lo que llega a un flujo cerrado también
+  devuelve su ventana a la conexión, o un 413 dejaría sin crédito las subidas siguientes (`H2-055`).
+- **De salida:** la ventana de la conexión empieza en 65 535 y la de cada flujo en la que anuncia el
+  cliente; un cambio de `SETTINGS_INITIAL_WINDOW_SIZE` mueve las de los flujos abiertos, aunque
+  queden en negativo (`H2-031`, `H2-040`, `H2-041`). El cuerpo de cada respuesta espera en su flujo y
+  pasa a la cola del socket por tramas, por turnos entre flujos, mientras haya crédito y la cola
+  tenga menos de 128 KiB. Si la cola pasa de 512 KiB —un cliente que manda PING y no lee los ACK—,
+  se deja de leer de ese socket hasta que baje, y `espera` lo cierra si no lee nada.
+
+### Topes
+
+| Tope | Valor | Qué pasa al pasarlo |
+|---|---|---|
+| trama | 16 KiB (`SETTINGS_MAX_FRAME_SIZE`) | GOAWAY `FRAME_SIZE_ERROR` (`H2-014`) |
+| lista de cabeceras | 16 KiB decodificados (`SETTINGS_MAX_HEADER_LIST_SIZE`) | GOAWAY `ENHANCE_YOUR_CALM`, mirado campo a campo (`H2-039`, `H2-051`) |
+| campos por bloque | 256, cada `cookie` partida cuenta uno | GOAWAY `ENHANCE_YOUR_CALM` (`H2-050`) |
+| bloque comprimido | 64 KiB entre HEADERS y CONTINUATION | GOAWAY `ENHANCE_YOUR_CALM` (`H2-036`) |
+| bloque abierto | `plazoCabecera`, 10 s | GOAWAY `ENHANCE_YOUR_CALM`: un CONTINUATION por goteo no lo alarga |
+| flujos vivos | 128, también los que esperan respuesta | RST `REFUSED_STREAM`, con su bloque decodificado igual para no descolocar HPACK (`H2-046`) |
+| RST_STREAM recibidos | 200 por conexión | GOAWAY `ENHANCE_YOUR_CALM` (`H2-037`) |
+| control sin abrir flujos | 1 000 SETTINGS, PING, PRIORITY o WINDOW_UPDATE sin ningún flujo vivo | GOAWAY `ENHANCE_YOUR_CALM` (`H2-038`) |
+| tramas vacías | 100 DATA, HEADERS o CONTINUATION sin carga ni fin | GOAWAY `ENHANCE_YOUR_CALM` |
+| RST que mandamos | 1 000 por conexión, sin contar los `REFUSED_STREAM` ni los plazos | GOAWAY `ENHANCE_YOUR_CALM` |
+| una trama DATA sin salir | `espera`, por trama de hasta 16 KiB, no por octeto | RST `CANCEL` (`H2-052`) |
+| inactividad | `inactividad`; solo HEADERS, CONTINUATION y DATA la reinician, y no corre mientras haya una respuesta en marcha | GOAWAY `NO_ERROR` (`H2-053`) |
+| respuestas en vuelo | `respuestasEnVuelo`, 32 MiB por conexión; una sola respuesta lo puede pasar | GOAWAY `ENHANCE_YOUR_CALM` (`H2-054`) |
+| cuerpo | `limiteCuerpo`, 10 MiB | 413 y RST `NO_ERROR`, antes de la acción si se anuncia (`H2-055`) |
+| cuerpo a medias | `plazoCuerpo`, 60 s | 408 y RST `NO_ERROR` |
+| memoria del proceso | `presupuesto()` | 503 y RST `NO_ERROR` al cuerpo que no cabe |
+
+Los ajustes del cliente no mueven ninguno: valen para lo que él recibe (`H2-042`). El presupuesto
+de respuestas se cambia con `$servidor->respuestasEnVuelo = 64 << 20;` y se valida en `escuchar`
+como los demás.
+
+### Memoria y CPU
+
+- **La memoria cuenta en el mismo presupuesto del proceso** que HTTP/1.1: lo que queda por leer
+  de la entrada, el bloque de cabeceras a medias, la tabla de HPACK, los cuerpos que se van
+  recibiendo, los cuerpos de respuesta que esperan crédito y la cola del socket. Al cerrar, se
+  suelta todo.
+- **Una respuesta está entera en memoria** mientras sale, como en HTTP/1.1: no hay respuestas por
+  partes. 128 flujos con la ventana a 0 pidiendo 1 MiB cada uno se cortan en el que pasa de
+  32 MiB; sin ese tope, quedaban todos construidos.
+- **Un cuerpo de subida también**: 128 flujos de hasta 10 MiB son 1,28 GB anunciables por una sola
+  conexión, y lo que los para es el presupuesto del proceso, con 503, no un tope por conexión.
+- **Medido** en un Apple M1 Pro con macOS 26.6 y PHP 8.5.10, `curl` 8.7.1 por `127.0.0.1`, con
+  `conforme.php`: descargar 32 MiB tarda 15 ms en h2 y 14 ms en HTTP/1.1 (tres corridas de cada,
+  `curl -o /dev/null -w %{time_total}`); subir 8 MiB a `/eco` en h2, 17 ms; el proceso queda en
+  29 MB de RSS después de esas descargas y de 100 peticiones en paralelo por una conexión. Huffman
+  se decodifica bit a bit en PHP: un bloque de 16 KiB son unas 130 000 vueltas, acotadas por el tope
+  de bloque.
+
+### Lo que no está
+
+- **ALPN y TLS**: no hay TLS en este servidor, y sin él ningún navegador llega por h2.
+- **PUSH_PROMISE**: se anuncia deshabilitado; uno del cliente es `PROTOCOL_ERROR` (`H2-009`).
+- **PRIORITY**: se lee, se comprueba su forma y se descarta (RFC 9113 §5.3).
+- **Trailers hacia la aplicación**: se decodifican y se descartan (`H2-035`), igual que en HTTP/1.1.
+- **El GOAWAY del cliente** se comprueba y no cambia nada: se siguen atendiendo sus flujos.
+- **Medio cierre del cliente**: si cierra su mitad de escritura, se manda lo que ya estaba en la
+  cola del socket y se cierra; los cuerpos que esperaban crédito se descartan.
+- **Prioridad de escritura entre flujos**: los turnos son iguales para todos.
