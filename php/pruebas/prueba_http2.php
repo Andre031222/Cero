@@ -1,6 +1,8 @@
 <?php
 
+use Cero\Acceso;
 use Cero\Conexion;
+use Cero\Metricas;
 use Cero\Hpack;
 use Cero\Http2;
 use Cero\Peticion;
@@ -196,7 +198,7 @@ function prueba_h2_001_un_preambulo_que_no_es_no_se_atiende(): void
     $c = new Conexion(servidor_h2(), 0.0);
     $c->recibir("PRI * HTTP/2.0\r\n\r\nXX\r\n\r\n", 0.0);
     cierto($c->relevo === null && str_starts_with($c->porcion(100), 'HTTP/1.1 505'), 'un preámbulo falso es HTTP/1.1 y se rechaza');
-    $h = new Http2(servidor_h2(), 0.0, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\r", new Peticion('GET', '/', '/', '', 'HTTP/1.1', []), '');
+    $h = new Http2(servidor_h2(), 0.0, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\r", null, new Peticion('GET', '/', '/', '', 'HTTP/1.1', []), '');
     $octetos = substr($h->porcion(PHP_INT_MAX), strpos($h->porcion(PHP_INT_MAX), "\r\n\r\n") + 4);
     igual(Http2::PROTOCOLO, adios(desarmar($octetos)), 'tras un ascenso, el preámbulo malo es un GOAWAY');
 }
@@ -712,6 +714,92 @@ function prueba_h2_un_cuerpo_cuenta_en_el_presupuesto_del_proceso(): void
     igual([503, Http2::NINGUNO], [$par->respuesta(1)['estado'], corte($par->vistas, 1)], 'lo que no cabe recibe 503');
     $par->h->soltar();
     igual(0, $servidor->enVuelo, 'al cerrar se suelta todo');
+}
+
+function prueba_h2_las_respuestas_cuentan_en_el_presupuesto_del_proceso(): void
+{
+    $servidor = servidor_h2()->topes(memoria: 5 << 19);
+    $par = new Par($servidor, ajuste(4, 0));
+    $par->mandar(cab(1, bloque('/grande')) . cab(3, bloque('/grande')) . cab(5, bloque('/grande')));
+    igual([200, 200, 503], [$par->respuesta(1)['estado'], $par->respuesta(3)['estado'], $par->respuesta(5)['estado']], 'la tercera ya no cabe en el proceso');
+    cierto($servidor->enVuelo <= $servidor->presupuesto(), 'el proceso no pasa de su presupuesto');
+    cierto(!$par->h->cerrando, 'y la conexión sigue');
+    $solo = servidor_h2()->topes(memoria: 1 << 19);
+    $solo->respuestasEnVuelo = 1000;
+    $par = new Par($solo, ajuste(4, 0));
+    $par->mandar(cab(1, bloque('/grande')));
+    igual(503, $par->respuesta(1)['estado'], 'la excepción de la respuesta sola vale solo si cabe en el proceso');
+}
+
+function prueba_h2_se_cuenta_la_respuesta_entera_mientras_sale(): void
+{
+    $par = new Par(null, ajuste(4, 100));
+    $par->mandar(cab(1, bloque('/grande')));
+    igual(100, strlen($par->respuesta(1)['cuerpo']));
+    cierto($par->h->ocupado() >= 1 << 20, 'lo que ocupa es la cadena entera, no lo que falta por mandar');
+}
+
+function prueba_http_las_respuestas_cuentan_en_el_presupuesto_del_proceso(): void
+{
+    $servidor = servidor_h2()->topes(memoria: 3 << 19);
+    $lenta = new Conexion($servidor, 0.0);
+    $lenta->recibir("GET /grande HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    $lenta->escrito(1000, 0.0);
+    cierto($lenta->ocupado() >= 1 << 20, 'se cuenta la respuesta entera aunque ya haya salido una parte');
+    $otra = new Conexion($servidor, 0.0);
+    $otra->recibir("GET /grande HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    $salida = $otra->porcion(PHP_INT_MAX);
+    cierto(str_starts_with($salida, 'HTTP/1.1 503') && str_contains($salida, "Connection: close\r\n"), "la segunda no cabe: 503 y cierre: $salida");
+    cierto($servidor->enVuelo <= $servidor->presupuesto(), 'el proceso no pasa de su presupuesto');
+}
+
+function prueba_h2_038_unos_ajustes_repetidos_valen_por_el_ultimo(): void
+{
+    $par = new Par(null, ajuste(4, 0));
+    $vistas = $par->mandar(cab(1, bloque('/grande')) . ventana(1, 0x7fffffff - 10) . Http2::trama(Http2::SETTINGS, 0, 0, ajuste(4, 1000) . ajuste(4, 0)));
+    igual(null, adios($vistas), 'un valor intermedio que desbordaría no cuenta: vale el último');
+    $par->mandar(ventana(0, 1 << 20));
+    igual(1 << 20, strlen($par->respuesta(1)['cuerpo']), 'y la ventana del flujo es la que quedó');
+}
+
+function prueba_h2_038_los_flujos_rechazados_no_reinician_el_control_y_tienen_tope(): void
+{
+    $abrir = fn() => implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, Http2::FLUJOS - 1)));
+    $par = new Par(null, ajuste(4, 0));
+    $par->mandar($abrir());
+    for ($i = 0, $flujo = 2 * Http2::FLUJOS + 1; $i < 120 && !$par->h->cerrando; $i++, $flujo += 2) {
+        $par->mandar(cab($flujo, bloque()) . str_repeat(Http2::trama(Http2::PING, 0, 0, '12345678'), 10));
+    }
+    igual(Http2::CALMA, adios($par->vistas), 'abrir flujos que se rechazan no reinicia la cuenta de control');
+    $par = new Par(null, ajuste(4, 0));
+    $par->mandar($abrir());
+    $rafaga = implode('', array_map(fn($i) => cab(2 * (Http2::FLUJOS + $i) + 1, bloque()), range(0, Http2::CORTES)));
+    igual(Http2::CALMA, adios($par->mandar($rafaga)), 'y los rechazados cuentan contra el tope de cortes');
+}
+
+function prueba_h2_001_el_preambulo_solo_vale_al_principio_de_la_conexion(): void
+{
+    $c = new Conexion(servidor_h2(), 0.0);
+    $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    while ($c->pendiente()) {
+        $c->escrito(strlen($c->porcion(PHP_INT_MAX)), 0.0);
+    }
+    $c->recibir(Http2::PREAMBULO, 0.0);
+    igual(null, $c->relevo, 'a mitad de una conexión HTTP/1.1 no se releva');
+    cierto(str_starts_with($c->porcion(100), 'HTTP/1.1 505'), 'es una petición HTTP/1.1 con una versión que no se admite');
+}
+
+function prueba_h2_cada_flujo_se_observa_como_en_http1(): void
+{
+    $lineas = new ArrayObject();
+    $metricas = new Metricas();
+    $servidor = servidor_h2()->metricas($metricas)->acceso(new Acceso(fn(string $l) => $lineas->append($l)));
+    $par = new Par($servidor);
+    $par->mandar(cab(1, bloque('/')) . cab(3, bloque('/nada')));
+    igual(2, count($lineas), 'una línea de acceso por flujo');
+    cierto(str_contains($lineas[0], '"GET / HTTP/2" 200 2') && str_contains($lineas[1], '"GET /nada HTTP/2" 404'), implode(' | ', (array) $lineas));
+    $expuesto = $metricas->exponer()->cuerpo;
+    cierto(str_contains($expuesto, "cero_all_requests_total 2\n") && str_contains($expuesto, "cero_all_request_errors_total 1\n"), 'y sus métricas');
 }
 
 function prueba_h2_el_preambulo_se_ve_tambien_en_la_conexion(): void

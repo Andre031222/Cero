@@ -107,6 +107,12 @@ final class Servidor
         return $limite > 0 ? intdiv($limite, 2) : 512 * 1024 * 1024;
     }
 
+    public function holgura(int $octetos): bool
+    {
+        $limite = octetos((string) ini_get('memory_limit'));
+        return $limite <= 0 || memory_get_usage(true) + $octetos <= intdiv($limite * 3, 4);
+    }
+
     public function usar(callable $capa): self
     {
         $this->capas[] = $capa(...);
@@ -367,7 +373,7 @@ final class Servidor
         unset($abiertas[$id]);
     }
 
-    private function atender($socket, Conexion|Http2 &$conexion, bool $escribible, bool $legible, float $ahora): bool
+    private function atender($socket, Enlace &$conexion, bool $escribible, bool $legible, float $ahora): bool
     {
         if ($escribible) {
             $n = @fwrite($socket, $conexion->porcion(self::PORCION));

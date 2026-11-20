@@ -75,23 +75,31 @@ final class Respuesta
         return $this->estado !== 204 && $this->estado !== 304 && $this->estado >= 200;
     }
 
-    public function cabeza(?string $conexion = null): string
+    public function campos(): array
     {
         if ($this->estado < 200 || $this->estado > 599) {
             throw new InvalidArgumentException("estado imposible de enviar: {$this->estado}");
         }
-        $frase = self::FRASES[$this->estado] ?? '';
-        $cabeza = "HTTP/1.1 {$this->estado} $frase\r\nDate: " . gmdate('D, d M Y H:i:s') . " GMT\r\n";
+        $campos = [['Date', gmdate('D, d M Y H:i:s') . ' GMT']];
         foreach ($this->cabeceras as [$nombre, $valor]) {
             if (!preg_match(Http::TOKEN, $nombre) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $valor)) {
                 throw new InvalidArgumentException("cabecera de respuesta imposible de enviar: '$nombre'");
             }
             if (!in_array(strtolower($nombre), self::ENCUADRE, true)) {
-                $cabeza .= "$nombre: $valor\r\n";
+                $campos[] = [$nombre, $valor];
             }
         }
         if ($this->llevaCuerpo()) {
-            $cabeza .= 'Content-Length: ' . strlen($this->cuerpo) . "\r\n";
+            $campos[] = ['Content-Length', (string) strlen($this->cuerpo)];
+        }
+        return $campos;
+    }
+
+    public function cabeza(?string $conexion = null): string
+    {
+        $cabeza = "HTTP/1.1 {$this->estado} " . (self::FRASES[$this->estado] ?? '') . "\r\n";
+        foreach ($this->campos() as [$nombre, $valor]) {
+            $cabeza .= "$nombre: $valor\r\n";
         }
         if ($conexion !== null) {
             $cabeza .= "Connection: $conexion\r\n";

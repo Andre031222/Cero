@@ -2,7 +2,6 @@
 
 namespace Cero;
 
-use InvalidArgumentException;
 use RuntimeException;
 
 final class FalloH2 extends RuntimeException
@@ -26,13 +25,28 @@ final class Flujo
     public int $desde = 0;
     public int $debe = 0;
     public float $limite = INF;
+    public readonly int $inicio;
 
     public function __construct(public int $entrada, public int $ventana)
     {
+        $this->inicio = hrtime(true);
     }
 }
 
-final class Http2
+final class Bloque
+{
+    public function __construct(
+        public readonly int $id,
+        public readonly Flujo $flujo,
+        public string $fragmento,
+        public readonly bool $fin,
+        public readonly bool $trailers,
+        public readonly float $hasta,
+    ) {
+    }
+}
+
+final class Http2 extends Enlace
 {
     public const PREAMBULO = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     public const DATA = 0x0;
@@ -72,20 +86,12 @@ final class Http2
     private const RECUERDO = 256;
     private const LLENO = 131072;
     private const TOPE = 524288;
-    private const TRAMO = 16384;
     private const DE_CONEXION = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'];
     private const PSEUDO = [':method', ':scheme', ':path', ':authority'];
     private const NOMBRE = '/^[!#$%&\'*+\-.^_`|~0-9a-z]+$/';
 
-    public bool $cerrando = false;
-    public bool $cortada = false;
-    public bool $finLectura = false;
-    public float $limiteLectura;
-    public float $limiteEscritura = INF;
     private float $ahora;
     private string $salida = '';
-    private int $hito = 0;
-    private int $cuenta = 0;
     private string $entrada = '';
     private int $leido = 0;
     private bool $preambulo = true;
@@ -93,8 +99,7 @@ final class Http2
     private array $flujos = [];
     private array $cerrados = [];
     private int $ultimo = 0;
-    private ?array $bloque = null;
-    private float $hastaBloque = INF;
+    private ?Bloque $bloque = null;
     private int $ventana = self::VENTANA;
     private int $recepcion = self::VENTANA;
     private int $inicial = self::VENTANA;
@@ -107,8 +112,9 @@ final class Http2
     private int $vacias = 0;
     private float $ociosa;
 
-    public function __construct(private readonly Servidor $servidor, float $ahora, string $entrada = '', ?Peticion $primera = null, string $ajustes = '')
+    public function __construct(Servidor $servidor, float $ahora, string $entrada = '', ?string $cliente = null, ?Peticion $primera = null, string $ajustes = '')
     {
+        parent::__construct($servidor, $cliente);
         $this->ahora = $this->ociosa = $ahora;
         $this->limiteLectura = $ahora + $servidor->inactividad;
         $this->hpack = new Hpack(4096, self::LISTA);
@@ -184,11 +190,6 @@ final class Http2
         return $this->cerrando ? $this->cortada : strlen($this->salida) < self::TOPE;
     }
 
-    public function terminada(): bool
-    {
-        return $this->finLectura && !$this->pendiente();
-    }
-
     public function activos(): int
     {
         return count($this->flujos);
@@ -223,19 +224,9 @@ final class Http2
     {
         $this->ahora = $ahora;
         $this->salida = substr($this->salida, $octetos);
-        $this->hito -= $octetos;
-        if ($this->hito <= 0) {
-            $this->hito = self::TRAMO;
-            $this->limiteEscritura = $ahora + $this->servidor->espera;
-        }
+        $this->avance($octetos, $ahora);
         if (!$this->cerrando) {
             $this->repartir();
-        }
-        if (!$this->pendiente()) {
-            $this->limiteEscritura = INF;
-            if ($this->cerrando) {
-                $this->limiteLectura = $ahora + 1;
-            }
         }
         $this->cuadrar();
     }
@@ -250,7 +241,7 @@ final class Http2
             return $this->cortada && $ahora >= $this->limiteLectura;
         }
         try {
-            if ($this->bloque !== null && $ahora >= $this->hastaBloque) {
+            if ($this->bloque !== null && $ahora >= $this->bloque->hasta) {
                 throw new FalloH2(self::CALMA, 'un bloque de cabeceras que no termina a tiempo');
             }
             $enMarcha = false;
@@ -278,22 +269,14 @@ final class Http2
     public function ocupado(): int
     {
         return strlen($this->salida) + strlen($this->entrada) - $this->leido + $this->retenido + $this->recibido
-            + strlen($this->bloque[2] ?? '') + $this->hpack->ocupado;
+            + strlen($this->bloque?->fragmento ?? '') + $this->hpack->ocupado;
     }
 
-    public function soltar(): void
+    protected function cuadrar(): void
     {
-        $this->servidor->enVuelo -= $this->cuenta;
-        $this->cuenta = 0;
-    }
-
-    private function cuadrar(): void
-    {
-        $ocupado = $this->ocupado();
-        $this->servidor->enVuelo += $ocupado - $this->cuenta;
-        $this->cuenta = $ocupado;
+        parent::cuadrar();
         if (!$this->cerrando) {
-            $limite = min($this->ociosa + $this->servidor->inactividad, $this->bloque === null ? INF : $this->hastaBloque);
+            $limite = min($this->ociosa + $this->servidor->inactividad, $this->bloque?->hasta ?? INF);
             foreach ($this->flujos as $flujo) {
                 $limite = min($limite, $flujo->limite);
             }
@@ -303,10 +286,7 @@ final class Http2
 
     private function poner(string $octetos): void
     {
-        if ($this->salida === '') {
-            $this->limiteEscritura = $this->ahora + $this->servidor->espera;
-            $this->hito = self::TRAMO;
-        }
+        $this->encolar($this->ahora);
         $this->salida .= $octetos;
     }
 
@@ -361,7 +341,7 @@ final class Http2
 
     private function procesar(int $tipo, int $banderas, int $flujo, string $carga): void
     {
-        if ($this->bloque !== null && ($tipo !== self::CONTINUATION || $flujo !== $this->bloque[0])) {
+        if ($this->bloque !== null && ($tipo !== self::CONTINUATION || $flujo !== $this->bloque->id)) {
             throw new FalloH2(self::PROTOCOLO, 'trama por medio de un bloque de cabeceras');
         }
         if ($tipo === self::DATA || $tipo === self::HEADERS || $tipo === self::CONTINUATION) {
@@ -427,27 +407,28 @@ final class Http2
 
     private function aplicar(string $carga): void
     {
+        $valores = [];
         foreach (str_split($carga, 6) as $par) {
             ['id' => $id, 'valor' => $valor] = unpack('nid/Nvalor', $par);
             $malo = self::ajusteMalo($id, $valor);
             if ($malo !== null) {
                 throw $malo;
             }
-            if ($id === 4) {
-                $delta = $valor - $this->inicial;
-                foreach ($this->flujos as $flujo) {
-                    if ($flujo->ventana + $delta > self::MAXIMA) {
-                        throw new FalloH2(self::CONTROL_DE_FLUJO, 'la ventana inicial desborda la de un flujo');
-                    }
-                }
-                foreach ($this->flujos as $flujo) {
-                    $flujo->ventana += $delta;
-                }
-                $this->inicial = $valor;
-            } elseif ($id === 5) {
-                $this->maxTrama = $valor;
-            }
+            $valores[$id] = $valor;
         }
+        if (isset($valores[4])) {
+            $delta = $valores[4] - $this->inicial;
+            foreach ($this->flujos as $flujo) {
+                if ($flujo->ventana + $delta > self::MAXIMA) {
+                    throw new FalloH2(self::CONTROL_DE_FLUJO, 'la ventana inicial desborda la de un flujo');
+                }
+            }
+            foreach ($this->flujos as $flujo) {
+                $flujo->ventana += $delta;
+            }
+            $this->inicial = $valores[4];
+        }
+        $this->maxTrama = $valores[5] ?? $this->maxTrama;
     }
 
     private function ping(int $banderas, int $flujo, string $carga): void
@@ -599,11 +580,13 @@ final class Http2
             if (count($this->flujos) >= self::FLUJOS) {
                 $flujo->malformado = 'tope de flujos';
                 $flujo->por = self::RECHAZADO;
-            } elseif (($banderas & self::PRIORIDAD) && (unpack('N', substr($carga, ($banderas & self::RELLENO) ? 1 : 0, 4))[1] & self::MAXIMA) === $id) {
+            } else {
+                $this->control = 0;
+            }
+            if (($banderas & self::PRIORIDAD) && (unpack('N', substr($carga, ($banderas & self::RELLENO) ? 1 : 0, 4))[1] & self::MAXIMA) === $id) {
                 $flujo->malformado = 'el flujo depende de sí mismo';
             }
             $this->ultimo = $id;
-            $this->control = 0;
             $this->flujos[$id] = $flujo;
         }
         if ($fragmento === '' && !($banderas & self::FIN_CABECERAS)) {
@@ -612,8 +595,7 @@ final class Http2
         if ($banderas & self::FIN_CABECERAS) {
             $this->terminar($id, $flujo, $fragmento, $fin, $trailers);
         } else {
-            $this->bloque = [$id, $flujo, $fragmento, $fin, $trailers];
-            $this->hastaBloque = $this->ahora + $this->servidor->plazoCabecera;
+            $this->bloque = new Bloque($id, $flujo, $fragmento, $fin, $trailers, $this->ahora + $this->servidor->plazoCabecera);
         }
     }
 
@@ -622,8 +604,8 @@ final class Http2
         if ($this->bloque === null) {
             throw new FalloH2(self::PROTOCOLO, 'CONTINUATION sin HEADERS delante');
         }
-        $this->bloque[2] .= $carga;
-        if (strlen($this->bloque[2]) > self::BLOQUE) {
+        $this->bloque->fragmento .= $carga;
+        if (strlen($this->bloque->fragmento) > self::BLOQUE) {
             throw new FalloH2(self::CALMA, 'bloque de cabeceras sin fin');
         }
         if (!($banderas & self::FIN_CABECERAS)) {
@@ -632,9 +614,9 @@ final class Http2
             }
             return;
         }
-        [, $flujo, $fragmento, $fin, $trailers] = $this->bloque;
+        $bloque = $this->bloque;
         $this->bloque = null;
-        $this->terminar($id, $flujo, $fragmento, $fin, $trailers);
+        $this->terminar($id, $bloque->flujo, $bloque->fragmento, $bloque->fin, $bloque->trailers);
     }
 
     private function terminar(int $id, Flujo $flujo, string $fragmento, bool $fin, bool $trailers): void
@@ -642,7 +624,7 @@ final class Http2
         $campos = $this->hpack->decodificar($fragmento);
         if ($flujo->malformado !== null) {
             if ($flujo->por !== null) {
-                $this->cortar($id, $flujo->por, $flujo->por !== self::RECHAZADO);
+                $this->cortar($id, $flujo->por);
             }
             return;
         }
@@ -757,7 +739,7 @@ final class Http2
             $this->rehusar($id, 413);
             return;
         }
-        if ($this->servidor->enVuelo - $this->cuenta + $this->ocupado() + strlen($datos) > $this->servidor->presupuesto()) {
+        if (!$this->cabe(strlen($datos))) {
             $this->rehusar($id, 503);
             return;
         }
@@ -785,7 +767,7 @@ final class Http2
         $this->atender($id, $peticion);
     }
 
-    private function peticion(Flujo $flujo): Peticion|Respuesta
+    private function peticion(Flujo $flujo): Peticion|Rechazo
     {
         $pseudo = $cabeceras = $galletas = [];
         foreach ($flujo->campos as [$nombre, $valor]) {
@@ -813,37 +795,32 @@ final class Http2
             }
             [$camino, $consulta] = Http::destino($verbo, $pseudo[':path']);
         } catch (Rechazo $rechazo) {
-            return Respuesta::texto($rechazo->motivo, $rechazo->estado);
+            return $rechazo;
         }
         $peticion = new Peticion($verbo, $pseudo[':path'], $camino, $consulta, 'HTTP/2', $cabeceras);
         $peticion->cuerpo = $flujo->cuerpo;
         return $peticion;
     }
 
-    private function atender(int $id, Peticion|Respuesta $peticion): void
+    private function atender(int $id, Peticion|Rechazo $peticion): void
     {
-        $respuesta = $peticion instanceof Respuesta ? $peticion : $this->servidor->responder($peticion);
-        try {
-            $respuesta->cabeza();
-        } catch (InvalidArgumentException $fallo) {
-            $ruta = $peticion instanceof Peticion ? "{$peticion->verbo} {$peticion->camino}" : '';
-            $this->servidor->anotar("$ruta: respuesta imposible de enviar", $fallo);
-            $respuesta = Respuesta::texto("error interno en $ruta", 500);
-        }
-        $campos = [[':status', (string) $respuesta->estado], ['date', gmdate('D, d M Y H:i:s') . ' GMT']];
-        foreach ($respuesta->cabeceras as [$nombre, $valor]) {
-            $nombre = strtolower($nombre);
-            if ($nombre !== 'content-length' && !in_array($nombre, self::DE_CONEXION, true)) {
-                $campos[] = [$nombre, $valor];
-            }
-        }
-        $cuerpo = '';
-        if ($respuesta->llevaCuerpo()) {
-            $campos[] = ['content-length', (string) strlen($respuesta->cuerpo)];
-            $cuerpo = $peticion instanceof Peticion && $peticion->verbo === 'HEAD' ? '' : $respuesta->cuerpo;
+        $inicio = $this->flujos[$id]->inicio;
+        if ($peticion instanceof Rechazo) {
+            $respuesta = Respuesta::texto($peticion->motivo, $peticion->estado);
+            $cuerpo = $respuesta->cuerpo;
+            $this->servidor->observar(null, $respuesta->estado, strlen($cuerpo), $inicio, $this->cliente);
+        } else {
+            [$respuesta, $cuerpo] = $this->contestar($peticion, $inicio);
         }
         if ($cuerpo !== '' && $this->retenido > 0 && $this->retenido + strlen($cuerpo) > $this->servidor->respuestasEnVuelo) {
             throw new FalloH2(self::CALMA, 'las respuestas en vuelo pasan del presupuesto de la conexión');
+        }
+        $campos = [[':status', (string) $respuesta->estado]];
+        foreach ($respuesta->campos() as [$nombre, $valor]) {
+            $nombre = strtolower($nombre);
+            if (!in_array($nombre, self::DE_CONEXION, true)) {
+                $campos[] = [$nombre, $valor];
+            }
         }
         $this->cabezas($id, $campos, $cuerpo === '');
         if ($cuerpo === '') {
@@ -869,6 +846,7 @@ final class Http2
 
     private function rehusar(int $id, int $estado): void
     {
+        $this->servidor->observar(null, $estado, 0, $this->flujos[$id]->inicio, $this->cliente);
         $this->cabezas($id, [[':status', (string) $estado], ['content-length', '0']], true);
         $this->cortar($id, self::NINGUNO, false);
     }
@@ -886,7 +864,7 @@ final class Http2
     {
         $flujo = $this->flujos[$id] ?? null;
         if ($flujo !== null) {
-            $this->retenido -= $flujo->respuesta === null ? 0 : strlen($flujo->respuesta) - $flujo->desde;
+            $this->retenido -= strlen($flujo->respuesta ?? '');
             $this->recibido -= strlen($flujo->cuerpo);
             unset($this->flujos[$id]);
         }
@@ -910,7 +888,6 @@ final class Http2
                 $flujo->desde += $n;
                 $flujo->ventana -= $n;
                 $this->ventana -= $n;
-                $this->retenido -= $n;
                 $movido = true;
                 if ($n === $resta) {
                     $this->olvidar($id, false);
