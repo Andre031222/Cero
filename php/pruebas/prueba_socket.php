@@ -1,5 +1,7 @@
 <?php
 
+use Cero\Hpack;
+use Cero\Http2;
 use Cero\Servidor;
 
 function prueba_el_banco_responde_por_el_socket(): void
@@ -168,4 +170,46 @@ function prueba_un_oyente_mas_alla_de_1024_no_arranca(): void
     $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1030; \$i++) { \$f[] = fopen('/dev/null', 'r'); } try { Cero\\Servidor::vacio()->escuchar(0); } catch (RuntimeException \$e) { echo \$e->getMessage(); exit(3); }";
     $salida = shell_exec('ulimit -n 2048 && ' . escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($codigo) . '; echo " $?"');
     cierto(str_contains($salida, '1024') && str_ends_with(trim($salida), '3'), "dice por qué no arranca: $salida");
+}
+
+function leer_h2($s, int $flujo): string
+{
+    $octetos = '';
+    $cuerpo = '';
+    $limite = microtime(true) + 5;
+    while (microtime(true) < $limite && ($trozo = fread($s, 65536)) !== false && !feof($s)) {
+        $octetos .= $trozo;
+        while (strlen($octetos) >= 9 && strlen($octetos) >= 9 + ($largo = unpack('N', "\0" . substr($octetos, 0, 3))[1])) {
+            $t = unpack('Ctipo/Cbanderas/Nflujo', substr($octetos, 3, 6));
+            if ($t['tipo'] === Http2::DATA && $t['flujo'] === $flujo) {
+                $cuerpo .= substr($octetos, 9, $largo);
+                if ($t['banderas'] & Http2::FIN_FLUJO) {
+                    return $cuerpo;
+                }
+            }
+            $octetos = substr($octetos, 9 + $largo);
+        }
+    }
+    return "sin fin: $cuerpo";
+}
+
+function prueba_h2_por_el_socket_con_conocimiento_previo_y_con_ascenso(): void
+{
+    $servidor = conforme();
+    try {
+        $get = Hpack::codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/rut/a/7'], [':authority', 'x']]);
+        $s = conectar($servidor[1]);
+        fwrite($s, Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0) . Http2::trama(Http2::HEADERS, 5, 1, $get));
+        igual('x=7', leer_h2($s, 1), 'conocimiento previo');
+        fclose($s);
+        $s = conectar($servidor[1]);
+        fwrite($s, "GET /rut/a/8 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: \r\n\r\n");
+        fwrite($s, Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0));
+        $cabeza = fread($s, 71);
+        cierto(str_starts_with($cabeza, 'HTTP/1.1 101 Switching Protocols'), $cabeza);
+        igual('x=8', leer_h2($s, 1), 'ascenso');
+        fclose($s);
+    } finally {
+        parar($servidor);
+    }
 }

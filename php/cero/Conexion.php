@@ -234,6 +234,11 @@ final class Conexion
         $this->peticion = $this->trozos = null;
         $this->reserva = 0;
         $this->fase = 'espera';
+        $ajustes = $this->pendiente() ? null : Http2::ascenso($peticion);
+        if ($ajustes !== null) {
+            $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $peticion, $ajustes));
+            return;
+        }
         $seguir = $peticion->persistente();
         $modo = !$seguir ? 'close' : ($peticion->version === 'HTTP/1.0' ? 'keep-alive' : null);
         $respuesta = $this->servidor->responder($peticion);
