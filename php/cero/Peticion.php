@@ -19,6 +19,7 @@ final class Peticion
     public ?string $patron = null;
     public ?string $usuario = null;
     public bool $segura = false;
+    public ?string $cliente = null;
     public ?Almacen $almacen = null;
     private ?Sesion $abierta = null;
     private bool $buscada = false;
@@ -61,6 +62,11 @@ final class Peticion
         parse_str($this->consulta, $valores);
         $valor = $valores[$nombre] ?? null;
         return is_string($valor) ? $valor : null;
+    }
+
+    public function tipo(): string
+    {
+        return strtolower(trim(explode(';', $this->cabecera('content-type') ?? '')[0]));
     }
 
     public function json(): mixed

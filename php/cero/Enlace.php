@@ -71,8 +71,14 @@ abstract class Enlace
         }
     }
 
+    protected function rehusada(int $estado, string $motivo = ''): Respuesta
+    {
+        return $this->servidor->guardia->blindar($motivo === '' ? new Respuesta($estado) : Respuesta::texto($motivo, $estado));
+    }
+
     protected function contestar(Peticion $peticion, int $inicio): array
     {
+        $peticion->cliente = $this->cliente;
         $respuesta = $this->servidor->responder($peticion);
         $sana = true;
         try {
@@ -80,12 +86,12 @@ abstract class Enlace
         } catch (InvalidArgumentException $fallo) {
             $ruta = "{$peticion->verbo} {$peticion->camino}";
             $this->servidor->anotar("$ruta: respuesta imposible de enviar", $fallo);
-            $respuesta = Respuesta::texto("error interno en $ruta", 500);
+            $respuesta = $this->rehusada(500, "error interno en $ruta");
             $sana = false;
         }
         $cuerpo = $peticion->verbo === 'HEAD' || !$respuesta->llevaCuerpo() ? '' : $respuesta->cuerpo;
         if (!$this->cabe(strlen($cuerpo))) {
-            $respuesta = Respuesta::texto('el servidor no tiene memoria para esta respuesta ahora', 503);
+            $respuesta = $this->rehusada(503, 'el servidor no tiene memoria para esta respuesta ahora');
             $cuerpo = $peticion->verbo === 'HEAD' ? '' : $respuesta->cuerpo;
             $sana = false;
         }

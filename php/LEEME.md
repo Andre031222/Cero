@@ -5,15 +5,16 @@ código de otro lenguaje: la referencia son los requisitos numerados, y el juez 
 vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje está escrito quien
 responde.
 
-**Estado: hitos 1, 2, 3 y 5.** HTTP/1.1, ruteo y despacho, sesiones y observabilidad. **23 de 23
-vectores del banco**, 3 de 3 ataques de HTTP/1.1, 180 pruebas propias y 94 requisitos citados en
-ellas.
+**Estado: hitos 1 a 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y
+observabilidad. **23 de 23 vectores del banco**, 3 de 3 ataques de HTTP/1.1, 248 pruebas propias y
+123 requisitos citados en ellas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 3 de 3 ataques · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Vinculación por tipo, descargas, middleware, manejadores de error, manejador por defecto y dependencias | `RUT-014`–`RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`, `RUT-035` |
 | 3 | Sesiones en memoria o en SQLite, rotación, caducidad y escrituras que no se pierden | `SES-001`–`SES-013` |
+| 4 | Cabeceras de seguridad, CORS, CSRF, límite de peticiones, saneado y validación | `SEG-001`–`SEG-028` |
 | 5 | Salud, registro por niveles, métricas de Prometheus y acceso en CLF | `OBS-001`–`OBS-023` |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*). Ni
@@ -231,7 +232,6 @@ lo que dan, y h2spec, está en [HTTP/2](#http2).
 
 ## Lo que falta
 
-- **Seguridad transversal** (`SEG-001`–`SEG-028`).
 - **Más de un núcleo:** varios procesos con el mismo bucle, y medir si compensa.
 - **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.
 
@@ -760,3 +760,147 @@ como los demás.
 - **Medio cierre del cliente**: si cierra su mitad de escritura, se manda lo que ya estaba en la
   cola del socket y se cierra; los cuerpos que esperaban crédito se descartan.
 - **Prioridad de escritura entre flujos**: los turnos son iguales para todos.
+## Hito 4: seguridad
+
+`SEG-001`–`SEG-028`, en `pruebas/prueba_seguridad.php`, `prueba_saneado.php` y
+`prueba_validacion.php`: 68 pruebas. El código está en `cero/Seguridad.php`, `cero/Saneado.php` y
+`cero/Validacion.php`; `Servidor` y `Conexion` solo le pasan la respuesta a `Guardia`.
+
+```php
+Servidor::vacio()
+    ->cabeceras(new Cabeceras(enmarcado: 'SAMEORIGIN', csp: "default-src 'self'"))
+    ->cors(new Cors(['https://app.pe'], credenciales: true))
+    ->csrf(new Csrf(exentas: ['/api/publico']))
+    ->limitador(new Limitador(cupo: 100, ventana: 60))
+    ->get('/token', fn(Sesion $s) => token_csrf($s))
+    ->post('/altas', validado(['nombre' => new Campo('string', maximo: 20)], fn(object $datos) => $datos->nombre));
+```
+
+| Pieza | Por defecto | Requisitos |
+|---|---|---|
+| `Cabeceras` | encendida | `SEG-001`–`SEG-007` |
+| `Cors` | apagado | `SEG-008`–`SEG-014` |
+| `Csrf` | apagado | `SEG-015`–`SEG-019` |
+| `Limitador` | apagado | `SEG-020`–`SEG-022` |
+| `sanear_html`, `sanear_texto`, `sanear_nombre` | funciones | `SEG-023`–`SEG-026` |
+| `validado` y `Campo` | por ruta | `SEG-027`, `SEG-028` |
+
+**Cabeceras en toda respuesta.** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
+strict-origin-when-cross-origin` y `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+van en lo que sale de `responder` —también el 404, el 405, el 500, el 429 y el `OPTIONS *`— y en lo
+que no pasa por ahí: los rechazos del parser (400, 408, 413, 417, 431, 505, 503 por memoria), el 500
+de una respuesta imposible de enviar y el 503 por conexiones. HSTS solo sale con
+`$peticion->segura` (`SEG-005`), así que por el socket nunca, porque no hay TLS. No hay CSP salvo que
+se declare (`SEG-006`). `enmarcado: null` quita `X-Frame-Options` sin tocar lo demás (`SEG-007`), y
+`->cabeceras(null)` apaga todo. Una cabecera que la acción ya puso se respeta; `Vary` se suma.
+
+**CORS.** Sin `Origin`, ninguna cabecera CORS (`SEG-011`), pero sí `Vary: Origin`, para que una caché
+no sirva a un origen lo que se respondió a otro (`SEG-009`). Un origen ajeno en una petición simple
+recibe su respuesta sin permiso: no se bloquea, porque ya llegó y quien decide es el navegador
+(`SEG-010`). Un preflight —`OPTIONS` con `Origin` y `Access-Control-Request-Method`— de un origen
+ajeno, o que pide un método o una cabecera no anunciados, recibe 403 (`SEG-013`); uno admitido, 204
+con métodos, cabeceras y `Max-Age` (`SEG-012`). El comodín con credenciales no se deja construir
+(`SEG-014`). El 429 también lleva CORS: si no, el navegador no deja que la página lea el error.
+
+**CSRF.** Los métodos que escriben necesitan el token en `X-CSRF-Token` o, en un formulario
+`application/x-www-form-urlencoded`, en el campo `_csrf`. `token_csrf($sesion)` lo crea —32 octetos
+de `random_bytes` en hexadecimal— y lo guarda en la sesión con la clave `cero_csrf`; así el token es
+de esa sesión y no de otra (`SEG-017`). Se compara con `hash_equals`. Repetir la cabecera, mandarla
+vacía o sin cookie es 403. La comprobación corre después del router, así que un 404 o un 405 siguen
+siendo lo que son, y antes de la acción, que no corre. **`rotar()` quita el token**: si no, quien
+plantó una sesión antes del inicio de sesión conocería el token de después. Las exenciones casan
+por segmento completo con la misma función que las rutas ignoradas de las métricas: `/api/publico`
+exime `/api/publico/x` y no `/api/publicoSECRETO` (`SEG-019`); eximir la raíz no se deja construir.
+
+**Límite de peticiones.** Ventana fija para todo el proceso: al pasar `ventana` segundos, todas las
+cuentas vuelven a cero a la vez y su memoria se suelta de una. La clave es **la dirección del
+cliente**, nunca la ruta ni el puerto (`SEG-022`): cuatro octetos para IPv4, los ocho de la red /64
+para IPv6 (un cliente tiene la /64 entera) y una IPv4 dentro de IPv6 cuenta como la IPv4. La
+dirección se le pide al sistema solo si hay limitador o `Acceso(cliente: true)`, y no se escribe en
+ningún log. Las respuestas llevan `X-RateLimit-Limit` y `X-RateLimit-Remaining` (`SEG-021`); al
+pasarse, 429 con `Retry-After` hasta el final de la ventana (`SEG-020`).
+
+**Las cuentas tienen tope**, que es la prueba que `spec/seguridad.md` deja pendiente: como mucho
+`maximo` (100 000) y, cada una, 128 octetos del presupuesto del proceso (`topes(memoria:)`), el mismo
+que usan los cuerpos y las sesiones. Si no cabe una cuenta nueva, se echa la más vieja de la ventana;
+si no hay ninguna que echar, la petición pasa sin contarse: el limitador no tumba al servidor. Echar
+a la más vieja quiere decir que quien tiene muchas direcciones puede devolverle el cupo a otro
+cliente, no quitárselo. Medido en un Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10, con 100 000
+direcciones distintas: 8,4 MB de verdad con IPv4 (84 octetos por cuenta) y 9,2 MB con IPv6 (92),
+frente a los 12,8 MB que se apuntan en el presupuesto; 0,8–0,9 µs por petición; con 300 000
+direcciones, la tabla se queda en 100 000.
+
+**Saneado.** `sanear_html` es una **lista de lo permitido**: `p b i em strong a ul ol li br code pre
+blockquote div span`, y en `a` solo `href` y `title`. Un `href` se decodifica, se le quitan los
+controles y los espacios y solo pasa sin esquema o con `http`, `https` o `mailto`. La salida no copia
+nada de la entrada: cada etiqueta se escribe de nuevo, con sus atributos entre comillas y escapados,
+y todo el texto sale escapado. Por eso `<<b></b>script>` da `&lt;<b></b>script&gt;`, que es texto, y
+una lectura distinta de la del navegador puede quitar de más, pero no dejar pasar marcado.
+`script`, `style`, `iframe`, `svg`, `math`, `template`, `noscript`, `textarea` y los demás que
+llevan contenido peligroso se quitan con todo lo que tienen dentro hasta su cierre; otra etiqueta
+desconocida se quita y su texto se queda. Lo abierto se cierra en orden y al final, un cierre sin
+apertura se tira y el anidamiento no pasa de 100. `sanear_texto` hace lo mismo sin dejar ninguna
+etiqueta. `sanear_nombre` se queda con lo que va detrás del último `/` o `\`, cambia lo que no es
+`A-Za-z0-9._-` por `_`, quita puntos y `_` de los bordes, corta en 255, antepone `_` a los nombres
+reservados de Windows y nunca devuelve vacío: `archivo`.
+
+**El saneado es lineal.** Cada pieza se lee con una expresión anclada y posesiva que no vuelve atrás,
+una etiqueta sin `>` llega hasta el final de la entrada (como en el navegador, que la tira) en vez
+de reintentarse en cada `<`, y los comentarios y el contenido de `script` se saltan con `strpos`. Un
+cierre busca su apertura con una cuenta por etiqueta, así que cada una entra y sale de la pila una
+vez. Si aun así PCRE fallara, lo que queda se tira. Medido en la misma máquina, repitiendo cada
+forma hasta 128 KiB, 1 MiB y 4 MiB:
+
+```php
+$html = str_repeat('<p><b>', intdiv(1 << 20, 6));
+$t = hrtime(true);
+Cero\sanear_html($html);
+printf("%.1f ms\n", (hrtime(true) - $t) / 1e6);
+```
+
+| Entrada hostil | 128 KiB | 1 MiB | 4 MiB |
+|---|---|---|---|
+| `<div>` anidados y cerrados | 6,8 ms | 53 ms | 212 ms |
+| `<b>` abiertos y `</i>` cruzados | 10 ms | 82 ms | 331 ms |
+| `<p><b>` sin cerrar | 13 ms | 106 ms | 427 ms |
+| `<a<` sueltos | 0,1 ms | 0,9 ms | 4,3 ms |
+| `<a title="` sin cerrar | 0,1 ms | 1,1 ms | 4,4 ms |
+| `<!--` sin cerrar | 0,6 ms | 5,0 ms | 20 ms |
+| `<script>` sin cerrar | 0,2 ms | 1,2 ms | 4,7 ms |
+| `<<b></b>script>` | 11 ms | 86 ms | 343 ms |
+| cierres de más | 6,0 ms | 48 ms | 194 ms |
+| enlaces con atributos | 5,3 ms | 42 ms | 168 ms |
+
+Ocho veces más entrada, ocho veces más tiempo. La primera versión leía los comentarios con `.*?`:
+con 1 MiB de `<!--`, PCRE se quedaba sin pila, `preg_match` fallaba y el bucle no avanzaba nunca.
+Lo encontró esta medida, no las pruebas; ahora hay una con 4 MiB.
+
+**Validación.** `validado($esquema, $accion)` envuelve una acción. El cuerpo tiene que ser
+`application/json` (si no, 415) y JSON que se entienda (si no, 400, el mismo de `$p->json()`). Si se
+entiende pero no vale, 422 con todos los campos que fallan y por qué (`SEG-028`):
+
+```json
+{"error":"el cuerpo no es válido","campos":{"nombre":"es obligatorio","edad":"debe ser al menos 0","rol":"no se admite"}}
+```
+
+`Campo` es `string`, `int`, `float` o `bool`, con `requerido`, `minimo`, `maximo` (caracteres, no
+octetos, para el texto) y `patron`, una expresión de PHP entera. Un `int` no acepta `true`, `1.5`,
+`"30"` ni un número que no cabe en 64 bits; un campo que no está en el esquema no se admite. Un tipo
+desconocido o un patrón roto fallan al construir el `Campo`. La acción recibe el objeto decodificado
+y la petición, cuyo `cuerpo` sigue siendo el que llegó (`SEG-027`).
+
+**Lo que cuesta.** Con el mismo bucle de 200 000 peticiones sin socket de «Observabilidad», en
+cuatro rondas:
+8,0 µs por petición sin cabeceras (`->cabeceras(null)`), 9,4 µs con las de por omisión y 11,2 µs con
+cabeceras, CORS y limitador.
+
+**Lo que falta del hito:**
+
+- **HSTS por el socket**, que espera a TLS.
+- **HTTP/2:** sus respuestas pasan por `responder` y llevarán todo esto, pero sus rechazos propios y
+  la dirección del cliente (`$peticion->cliente`) los tiene que poner la conexión h2, como hace
+  `Conexion`; sin probar.
+- **Detrás de un proxy** todas las peticiones llegan de la misma dirección y comparten cupo. Leer
+  `X-Forwarded-For` solo vale si el proxy es de confianza, y eso lo tiene que decir la aplicación:
+  no está.
+- **Varios procesos:** cada uno tendría sus cuentas.

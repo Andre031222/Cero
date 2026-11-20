@@ -61,11 +61,11 @@ function interpolar(string $plantilla, mixed ...$valores): string
     return $salida;
 }
 
-function ignoradas(array $caminos): ?string
+function prefijos(array $caminos): ?string
 {
     $prefijos = array_map(fn($camino) => implode('/', trozos($camino)), $caminos);
     if (in_array('', $prefijos, true)) {
-        throw new InvalidArgumentException('ignorar la raíz ignoraría todas las rutas');
+        throw new InvalidArgumentException('la raíz casa con todos los caminos');
     }
     return $prefijos ? '#^/*(?:' . implode('|', array_map(fn($p) => preg_quote($p, '#'), $prefijos)) . ')(?:/|$)#' : null;
 }
@@ -249,7 +249,7 @@ final class Metricas
 
     public function __construct(array $ignoradas = [])
     {
-        $this->ignoradas = ignoradas($ignoradas);
+        $this->ignoradas = prefijos($ignoradas);
         $this->arranque = hrtime(true);
     }
 
@@ -315,7 +315,7 @@ final class Acceso
 
     public function __construct(mixed $destino = null, array $ignoradas = [], public readonly bool $personales = true, public readonly bool $cliente = false)
     {
-        $this->ignoradas = ignoradas($ignoradas);
+        $this->ignoradas = prefijos($ignoradas);
         $this->sumidero = new Sumidero($destino, STDOUT, true);
     }
 

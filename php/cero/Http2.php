@@ -817,7 +817,7 @@ final class Http2 extends Enlace
     {
         $inicio = $this->flujos[$id]->inicio;
         if ($peticion instanceof Rechazo) {
-            $respuesta = Respuesta::texto($peticion->motivo, $peticion->estado);
+            $respuesta = $this->rehusada($peticion->estado, $peticion->motivo);
             $cuerpo = $respuesta->cuerpo;
             $this->servidor->observar(null, $respuesta->estado, strlen($cuerpo), $inicio, $this->cliente);
         } else {
@@ -826,14 +826,7 @@ final class Http2 extends Enlace
         if ($cuerpo !== '' && $this->retenido > 0 && $this->retenido + strlen($cuerpo) > $this->servidor->respuestasEnVuelo) {
             throw new FalloH2(self::CALMA, 'las respuestas en vuelo pasan del presupuesto de la conexión');
         }
-        $campos = [[':status', (string) $respuesta->estado]];
-        foreach ($respuesta->campos() as [$nombre, $valor]) {
-            $nombre = strtolower($nombre);
-            if (!in_array($nombre, self::DE_CONEXION, true)) {
-                $campos[] = [$nombre, $valor];
-            }
-        }
-        $this->cabezas($id, $campos, $cuerpo === '');
+        $this->cabezas($id, self::campos($respuesta), $cuerpo === '');
         if ($cuerpo === '') {
             $this->olvidar($id, false);
             return;
@@ -843,6 +836,18 @@ final class Http2 extends Enlace
         $flujo->debe = min(strlen($cuerpo), $this->maxTrama);
         $flujo->limite = $this->ahora + $this->servidor->espera;
         $this->retenido += strlen($cuerpo);
+    }
+
+    private static function campos(Respuesta $respuesta): array
+    {
+        $campos = [[':status', (string) $respuesta->estado]];
+        foreach ($respuesta->campos() as [$nombre, $valor]) {
+            $nombre = strtolower($nombre);
+            if (!in_array($nombre, self::DE_CONEXION, true)) {
+                $campos[] = [$nombre, $valor];
+            }
+        }
+        return $campos;
     }
 
     private function cabezas(int $id, array $campos, bool $fin): void
@@ -858,7 +863,7 @@ final class Http2 extends Enlace
     private function rehusar(int $id, int $estado): void
     {
         $this->servidor->observar(null, $estado, 0, $this->flujos[$id]->inicio, $this->cliente);
-        $this->cabezas($id, [[':status', (string) $estado], ['content-length', '0']], true);
+        $this->cabezas($id, self::campos($this->rehusada($estado)), true);
         $this->cortar($id, self::NINGUNO, false);
     }
 

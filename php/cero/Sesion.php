@@ -11,6 +11,7 @@ use stdClass;
 use Throwable;
 
 const COOKIE = 'cero_sid';
+const CSRF = 'cero_csrf';
 const INACTIVIDAD = 1800;
 const VIDA = 43200;
 
@@ -90,6 +91,9 @@ final class Sesion
     public function rotar(): string
     {
         $this->comprobar();
+        if (isset($this->atributos[CSRF])) {
+            $this->quitar(CSRF);
+        }
         return $this->id = identificador();
     }
 

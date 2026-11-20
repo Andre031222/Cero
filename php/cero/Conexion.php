@@ -226,7 +226,7 @@ final class Conexion extends Enlace
     private function rechazar(Rechazo $rechazo, float $ahora): void
     {
         $this->servidor->observar($this->peticion, $rechazo->estado, strlen($rechazo->motivo), $this->inicio, $this->cliente);
-        $this->poner(Respuesta::texto($rechazo->motivo, $rechazo->estado)->serializar(false, 'close'), $ahora);
+        $this->poner($this->rehusada($rechazo->estado, $rechazo->motivo)->serializar(false, 'close'), $ahora);
         $this->cerrando = true;
         $this->entrada = '';
         $this->reserva = 0;

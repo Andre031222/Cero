@@ -32,9 +32,11 @@ final class Servidor
     private ?\Closure $porDefecto = null;
     private ?\Closure $cadena = null;
     private ?Almacen $sesiones = null;
+    public readonly Guardia $guardia;
 
     public function __construct(private readonly Router $router = new Router())
     {
+        $this->guardia = new Guardia();
     }
 
     public static function vacio(): self
@@ -150,6 +152,31 @@ final class Servidor
         return $this;
     }
 
+    public function cabeceras(?Cabeceras $cabeceras): self
+    {
+        $this->guardia->cabeceras = $cabeceras;
+        return $this;
+    }
+
+    public function cors(?Cors $cors): self
+    {
+        $this->guardia->cors = $cors;
+        return $this;
+    }
+
+    public function csrf(?Csrf $csrf): self
+    {
+        $this->guardia->csrf = $csrf;
+        return $this;
+    }
+
+    public function limitador(?Limitador $limitador): self
+    {
+        $limitador?->atar($this);
+        $this->guardia->limitador = $limitador;
+        return $this;
+    }
+
     public function registro(callable|Registro $registro): self
     {
         $this->registro = $registro instanceof Registro ? $registro : new Registro($registro(...));
@@ -181,6 +208,12 @@ final class Servidor
     }
 
     public function responder(Peticion $peticion): Respuesta
+    {
+        [$corte, $extra] = $this->guardia->antes($peticion);
+        return $this->guardia->blindar($corte ?? $this->contestar($peticion), $extra, $peticion->segura);
+    }
+
+    private function contestar(Peticion $peticion): Respuesta
     {
         if ($peticion->destino === '*') {
             return new Respuesta(200, [['Allow', implode(', ', Http::METODOS)]]);
@@ -238,6 +271,9 @@ final class Servidor
         $accion = $resultado?->accion ?? $this->porDefecto;
         $peticion->variables = $resultado?->variables ?? [];
         $peticion->patron = $resultado?->patron;
+        if ($this->guardia->csrf?->admite($peticion) === false) {
+            return Respuesta::texto('token CSRF ausente o inválido', 403);
+        }
         try {
             return Respuesta::de($accion($peticion));
         } catch (Throwable $fallo) {
@@ -415,7 +451,7 @@ final class Servidor
             $aceptadas++;
             if (count($abiertas) >= $this->maximoConexiones || !visible($socket)) {
                 stream_set_blocking($socket, false);
-                @fwrite($socket, Respuesta::texto('demasiadas conexiones', 503)->serializar(false, 'close'));
+                @fwrite($socket, $this->guardia->blindar(Respuesta::texto('demasiadas conexiones', 503))->serializar(false, 'close'));
                 fclose($socket);
                 continue;
             }
@@ -423,7 +459,7 @@ final class Servidor
             stream_set_write_buffer($socket, 0);
             stream_set_read_buffer($socket, 0);
             $conexion = new Conexion($this, $ahora);
-            if ($this->acceso?->cliente) {
+            if ($this->acceso?->cliente || $this->guardia->limitador !== null) {
                 $conexion->cliente = preg_replace('/^\[?(.*?)\]?:\d+$/', '$1', (string) @stream_socket_get_name($socket, true));
             }
             $abiertas[(int) $socket] = [$socket, $conexion];
