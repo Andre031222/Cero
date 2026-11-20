@@ -94,6 +94,7 @@ final class Http2
     private array $cerrados = [];
     private int $ultimo = 0;
     private ?array $bloque = null;
+    private float $hastaBloque = INF;
     private int $ventana = self::VENTANA;
     private int $recepcion = self::VENTANA;
     private int $inicial = self::VENTANA;
@@ -249,6 +250,9 @@ final class Http2
             return $this->cortada && $ahora >= $this->limiteLectura;
         }
         try {
+            if ($this->bloque !== null && $ahora >= $this->hastaBloque) {
+                throw new FalloH2(self::CALMA, 'un bloque de cabeceras que no termina a tiempo');
+            }
             $enMarcha = false;
             foreach ($this->flujos as $id => $flujo) {
                 if ($ahora >= $flujo->limite) {
@@ -289,7 +293,7 @@ final class Http2
         $this->servidor->enVuelo += $ocupado - $this->cuenta;
         $this->cuenta = $ocupado;
         if (!$this->cerrando) {
-            $limite = $this->ociosa + $this->servidor->inactividad;
+            $limite = min($this->ociosa + $this->servidor->inactividad, $this->bloque === null ? INF : $this->hastaBloque);
             foreach ($this->flujos as $flujo) {
                 $limite = min($limite, $flujo->limite);
             }
@@ -609,6 +613,7 @@ final class Http2
             $this->terminar($id, $flujo, $fragmento, $fin, $trailers);
         } else {
             $this->bloque = [$id, $flujo, $fragmento, $fin, $trailers];
+            $this->hastaBloque = $this->ahora + $this->servidor->plazoCabecera;
         }
     }
 

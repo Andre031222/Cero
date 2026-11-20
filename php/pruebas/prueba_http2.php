@@ -457,6 +457,13 @@ function prueba_h2_036_un_bloque_de_cabeceras_sin_fin(): void
         igual(null, adios($par->mandar($continuacion)));
     }
     igual(Http2::CALMA, adios($par->mandar($continuacion)), 'pasados los 64 KiB');
+    $par = new Par(servidor_h2()->plazos(cabecera: 1, inactividad: 5));
+    $par->mandar(cab(1, bloque(), Http2::FIN_FLUJO));
+    for ($i = 0; $i < 3; $i++) {
+        $par->mandar(Http2::trama(Http2::CONTINUATION, 0, 1, "\x40"));
+        igual(null, adios($par->esperar(0.3)));
+    }
+    igual(Http2::CALMA, adios($par->esperar(0.2)), 'ni con goteo pasado el plazo de cabecera');
 }
 
 function prueba_h2_037_abrir_y_anular_en_bucle(): void
