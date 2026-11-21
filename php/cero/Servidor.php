@@ -345,6 +345,9 @@ final class Servidor
     public function escuchar(int $puerto): never
     {
         $this->validar();
+        if ($this->tls?->expuesta()) {
+            ($this->registro ??= new Registro())->escribir('AVISO', 'cero', 'la clave TLS la pueden leer otros usuarios del sistema: conviene dejarla en 600');
+        }
         $contexto = stream_context_create(['socket' => ['backlog' => 511], 'ssl' => $this->tls?->opciones() ?? []]);
         $oyente = @stream_socket_server("tcp://{$this->direccion}:$puerto", $codigo, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $contexto);
         if ($oyente === false) {

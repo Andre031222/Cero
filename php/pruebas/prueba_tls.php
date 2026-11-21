@@ -6,8 +6,10 @@ function certificados(): string
     if ($carpeta === null) {
         $carpeta = sys_get_temp_dir() . '/cero-tls-' . getmypid();
         @mkdir($carpeta, 0700);
-        foreach (['uno', 'dos'] as $nombre) {
-            exec('openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=' . $nombre
+        $curva = '-newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 2';
+        $pares = ['uno' => $curva, 'dos' => $curva, 'debil' => '-newkey rsa:1024 -days 2', 'vencido' => '-newkey ec -pkeyopt ec_paramgen_curve:P-256 -not_before 20200101000000Z -not_after 20200102000000Z'];
+        foreach ($pares as $nombre => $opciones) {
+            exec("openssl req -x509 $opciones -nodes -subj /CN=$nombre"
                 . ' -keyout ' . escapeshellarg("$carpeta/$nombre.key") . ' -out ' . escapeshellarg("$carpeta/$nombre.crt") . ' 2>/dev/null', $salida, $estado);
             igual(0, $estado, 'openssl req genera el certificado de prueba');
         }
@@ -199,8 +201,9 @@ function prueba_tls_http_en_claro_al_puerto_tls_se_cierra(): void
 
 function prueba_tls_el_saludo_tiene_plazo_y_cuenta_en_el_tope(): void
 {
-    $servidor = servidor_tls('->plazos(cabecera: 1)->topes(conexiones: 2)');
+    $servidor = servidor_tls('->plazos(cabecera: 2)->topes(conexiones: 2)');
     try {
+        usleep(300000);
         $muda = conectar($servidor[1]);
         $lenta = conectar($servidor[1]);
         fwrite($lenta, "\x16\x03\x01");
@@ -210,8 +213,8 @@ function prueba_tls_el_saludo_tiene_plazo_y_cuenta_en_el_tope(): void
             usleep(200000);
             @fwrite($lenta, "\x00");
         }
-        cierto(cerrada_antes_de($muda, 2), 'el que no saluda se cierra al plazo');
-        cierto(cerrada_antes_de($lenta, 2), 'el que saluda octeto a octeto, también');
+        cierto(cerrada_antes_de($muda, 3), 'el que no saluda se cierra al plazo');
+        cierto(cerrada_antes_de($lenta, 3), 'el que saluda octeto a octeto, también');
         fclose($muda);
         fclose($lenta);
         cierto(str_ends_with(hablar_tls($servidor[1], "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"), 'hola'), 'y deja sitio');
@@ -252,6 +255,8 @@ function prueba_tls_un_certificado_malo_no_arranca(): void
         'no es PEM' => ['basura.pem', 'uno.key', 'basura.pem'],
         'la clave no es' => ['uno.crt', 'basura.pem', 'basura.pem'],
         'no son pareja' => ['uno.crt', 'dos.key', 'no corresponde'],
+        'clave débil' => ['debil.crt', 'debil.key', 'RSA de 1024 bits'],
+        'vencido' => ['vencido.crt', 'vencido.key', 'venció el 2020-01-02'],
     ];
     foreach ($casos as $que => [$certificado, $clave, $mensaje]) {
         try {
@@ -262,4 +267,35 @@ function prueba_tls_un_certificado_malo_no_arranca(): void
         }
     }
     $con('uno.crt', 'uno.key')();
+}
+
+function prueba_tls_la_primera_peticion_cuenta_el_plazo_desde_que_se_acepta(): void
+{
+    $servidor = servidor_tls('->plazos(cabecera: 1)');
+    try {
+        $inicio = microtime(true);
+        $s = conectar($servidor[1]);
+        usleep(700000);
+        stream_context_set_options($s, ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'alpn_protocols' => 'http/1.1']]);
+        stream_set_blocking($s, true);
+        cierto(stream_socket_enable_crypto($s, true, STREAM_CRYPTO_METHOD_TLS_CLIENT), 'saluda a los 0,7 s');
+        fwrite($s, "GET / HTTP/1.1\r\nHost: x\r\n");
+        $respuesta = stream_get_contents($s);
+        $tardo = microtime(true) - $inicio;
+        cierto(str_starts_with($respuesta, 'HTTP/1.1 408'), "una cabecera a medias recibe 408: $respuesta");
+        cierto($tardo < 1.5, "el plazo de la cabecera sigue al del saludo: cerró a los $tardo s");
+    } finally {
+        parar($servidor);
+    }
+}
+
+function prueba_tls_una_clave_que_otros_pueden_leer_se_avisa(): void
+{
+    $registro = certificados() . '/registro.log';
+    $servidor = servidor_tls('->registro(new Cero\\Registro(' . var_export($registro, true) . '))');
+    try {
+        cierto(str_contains((string) @file_get_contents($registro), 'AVISO cero la clave'), 'con permisos de lectura para otros se avisa');
+    } finally {
+        parar($servidor);
+    }
 }

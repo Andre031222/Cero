@@ -36,6 +36,20 @@ final class Tls
         if (!openssl_x509_check_private_key($certificado, $clave)) {
             throw new InvalidArgumentException("la clave {$this->clave} no corresponde al certificado {$this->certificado}");
         }
+        $detalles = openssl_pkey_get_details($clave);
+        [$tipo, $minimo] = [OPENSSL_KEYTYPE_RSA => ['RSA', 2048], OPENSSL_KEYTYPE_EC => ['EC', 256]][$detalles['type']] ?? ['', 0];
+        if ($detalles['bits'] < $minimo) {
+            throw new InvalidArgumentException("la clave {$this->clave} es $tipo de {$detalles['bits']} bits, y OpenSSL rechaza en cada saludo las de menos de $minimo");
+        }
+        $vence = openssl_x509_parse($certificado)['validTo_time_t'];
+        if ($vence < time()) {
+            throw new InvalidArgumentException("el certificado {$this->certificado} venció el " . gmdate('Y-m-d', $vence));
+        }
+    }
+
+    public function expuesta(): bool
+    {
+        return PHP_OS_FAMILY !== 'Windows' && (@fileperms($this->clave) & 0o077) !== 0;
     }
 }
 
@@ -77,8 +91,13 @@ final class Saludo extends Enlace
             return $this;
         }
         $h2 = (stream_get_meta_data($socket)['crypto']['alpn_protocol'] ?? null) === 'h2';
-        $enlace = $h2 ? new Http2($this->servidor, $ahora, '', $this->cliente) : new Conexion($this->servidor, $ahora);
-        $enlace->cliente = $this->cliente;
+        if ($h2) {
+            $enlace = new Http2($this->servidor, $ahora, '', $this->cliente);
+        } else {
+            $enlace = new Conexion($this->servidor, $ahora);
+            $enlace->cliente = $this->cliente;
+            $enlace->limiteLectura = $this->limiteLectura;
+        }
         $enlace->segura = true;
         return $enlace;
     }

@@ -7,9 +7,9 @@ responde.
 
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal y observabilidad, y una capa de datos sobre PDO. **23 de 23 vectores del
-banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre TLS, 369 pruebas
+banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre TLS, 371 pruebas
 propias y 177 requisitos citados en ellas, todos los aplicables. El framework son 18 archivos
-y 4 768 líneas en `cero/`; las pruebas, 16 archivos y 5 278 líneas en `pruebas/` (`wc -l
+y 4 790 líneas en `cero/`; las pruebas, 16 archivos y 5 313 líneas en `pruebas/` (`wc -l
 cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
@@ -387,8 +387,10 @@ devuelve `false`, se cierra; si termina, mira qué protocolo eligió ALPN y pone
 
 - **Plazo y tope.** El saludo entero tiene `plazoCabecera` (10 s) contado desde que se acepta, y
   no se alarga con cada octeto: un cliente mudo y uno que manda el ClientHello octeto a octeto se
-  cierran a los 10 s. Un saludo a medias ocupa un sitio de `maximoConexiones`, como cualquier
-  conexión. Con el tope lleno, en TLS se cierra sin el `503`, que saldría en claro.
+  cierran a los 10 s. Ese plazo sigue corriendo para la cabecera de la primera petición: saludar a
+  los 9 s y mandar la cabecera octeto a octeto no da 10 s más. Es lo mismo que en claro, donde la
+  primera cabecera también cuenta desde que se acepta y solo las siguientes, desde su primer octeto.
+  Un saludo a medias ocupa un sitio de `maximoConexiones`, como cualquier conexión. Con el tope lleno, en TLS se cierra sin el `503`, que saldría en claro.
 - **Versiones y cifrados.** TLS 1.2 y 1.3, nada más viejo. Para 1.2, `ECDHE+AESGCM:ECDHE+CHACHA20`:
   secreto hacia adelante y cifrado autenticado, ninguno de la lista negra de HTTP/2 (RFC 9113
   §9.2.2); los de 1.3 son los de OpenSSL. Sin compresión (CRIME) y sin certificado de cliente.
@@ -414,8 +416,11 @@ instante en que un saludo lee medio archivo, o el certificado nuevo con la clave
 falla. El precio es leer dos PEM por conexión nueva.
 
 **Un par malo no arranca.** `validar()`, que corre `escuchar`, lanza `InvalidArgumentException`
-con la ruta si el certificado no existe o no es PEM, si la clave no existe, no es PEM o lleva
-contraseña, o si no son pareja. `conforme.php` lo dice en una línea (`cero no arranca: la clave
+con la ruta si el certificado no existe, no es PEM o ya venció, si la clave no existe, no es PEM o
+lleva contraseña, si no son pareja, o si la clave es RSA de menos de 2048 bits o EC de menos de
+256: OpenSSL 3 las rechaza en cada saludo con su nivel de seguridad por omisión, y el servidor
+arrancaría para cortar todas las conexiones sin decir por qué. Si la clave la pueden leer otros
+usuarios del sistema, `escuchar` lo avisa en el registro, con nivel `AVISO`, y arranca igual. `conforme.php` lo dice en una línea (`cero no arranca: la clave
 … no corresponde al certificado …`) y sale con 2.
 
 `conforme.php` habla TLS si se le dan `CERO_CONF_CERTIFICADO` y `CERO_CONF_CLAVE`:
@@ -439,7 +444,8 @@ rechazados por versión (`openssl s_client -tls1_1`), h2 y http/1.1 por ALPN con
 h2c` y preámbulo ignorados, 4 MiB por HTTP/1.1 y por h2, dos peticiones en un mismo registro, un
 registro partido en dos paquetes, HTTP en claro al puerto TLS (se cierra enseguida y el servidor
 sigue), un cliente mudo y otro que saluda octeto a octeto (llenan el tope y se cierran al plazo), el
-cambio de certificado con `rename` y los cuatro pares malos.
+plazo de la primera cabecera que sigue al del saludo, el cambio de certificado con `rename`, los
+seis pares malos (incluidos uno RSA de 1024 bits y uno vencido) y el aviso por la clave legible.
 
 Caudal con `ab -k -c 32 -n 50000`, `conforme.php`, en el Apple M1 Pro con macOS 26.6.2, PHP 8.5.10
 y OpenSSL 3.6.3, en la misma corrida: en claro, 30 200 y 31 100 pet/s; sobre TLS 1.2
@@ -1208,7 +1214,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 369 pruebas propias: unos 15 s, 24 s con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 371 pruebas propias: unos 15 s, 24 s con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php

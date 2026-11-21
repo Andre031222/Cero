@@ -118,10 +118,12 @@ final class Conexion extends Enlace
                         }
                         return;
                     }
+                    if ($this->estrenada) {
+                        $this->limiteLectura = $ahora + $this->servidor->plazoCabecera;
+                    }
                     $this->estrenada = true;
                     $this->fase = 'cabecera';
                     $this->inicio = hrtime(true);
-                    $this->limiteLectura = $ahora + $this->servidor->plazoCabecera;
                 }
                 if (($this->fase === 'cabecera' && !$this->cabecera($ahora)) || !$this->cuerpo()) {
                     if ($this->finLectura) {
