@@ -784,6 +784,23 @@ function prueba_h2_001_el_preambulo_solo_vale_al_principio_de_la_conexion(): voi
     cierto(str_starts_with($c->porcion(100), 'HTTP/1.1 505'), 'es una petición HTTP/1.1 con una versión que no se admite');
 }
 
+function prueba_ses_010_por_http2_la_sesion_se_guarda_y_la_cookie_sale_igual(): void
+{
+    $servidor = servidor_h2()
+        ->get('/entrar', function (Cero\Sesion $s) {
+            $s->poner('usuario', 'ana');
+            return 'dentro';
+        })
+        ->get('/quien', fn(?Cero\Sesion $s) => $s?->leer('usuario') ?? 'nadie');
+    $par = new Par($servidor);
+    $par->mandar(cab(1, bloque('/entrar')));
+    $galleta = $par->respuesta(1)['campos']['set-cookie'] ?? '';
+    igual(1, preg_match('/^(cero_sid=[0-9a-f]{64}); Path=\/; HttpOnly; SameSite=Lax$/', $galleta, $m), $galleta);
+    $par->mandar(cab(3, bloque('/quien', extra: [['cookie', $m[1]]])));
+    igual('ana', $par->respuesta(3)['cuerpo']);
+    cierto(!isset($par->respuesta(3)['campos']['set-cookie']), 'no se reemite');
+}
+
 function prueba_h2_cada_flujo_se_observa_como_en_http1(): void
 {
     $lineas = new ArrayObject();
