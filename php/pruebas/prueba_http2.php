@@ -61,11 +61,7 @@ final class Par
 
     public function leer(): array
     {
-        while ($this->h->pendiente()) {
-            $porcion = $this->h->porcion(PHP_INT_MAX);
-            $this->resto .= $porcion;
-            $this->h->escrito(strlen($porcion), $this->ahora);
-        }
+        $this->resto .= vaciar($this->h, $this->ahora);
         $nuevas = desarmar($this->resto);
         array_push($this->vistas, ...$nuevas);
         return $nuevas;
@@ -782,9 +778,7 @@ function prueba_h2_001_el_preambulo_solo_vale_al_principio_de_la_conexion(): voi
 {
     $c = new Conexion(servidor_h2(), 0.0);
     $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
-    while ($c->pendiente()) {
-        $c->escrito(strlen($c->porcion(PHP_INT_MAX)), 0.0);
-    }
+    vaciar($c);
     $c->recibir(Http2::PREAMBULO, 0.0);
     igual(null, $c->relevo, 'a mitad de una conexión HTTP/1.1 no se releva');
     cierto(str_starts_with($c->porcion(100), 'HTTP/1.1 505'), 'es una petición HTTP/1.1 con una versión que no se admite');

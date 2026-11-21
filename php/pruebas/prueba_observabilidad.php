@@ -44,28 +44,10 @@ function salud(bool $publico = false): array
     return [$salud, $bd];
 }
 
-function cuerpo(Respuesta $respuesta): array
-{
-    return json_decode($respuesta->cuerpo, true);
-}
-
 function lineas(): array
 {
     $lineas = new ArrayObject();
     return [$lineas, fn(string $linea) => $lineas->append($linea)];
-}
-
-function hablarle(Servidor $servidor, string $entrada): string
-{
-    $c = new Conexion($servidor, 0.0);
-    $c->recibir($entrada, 0.0);
-    $salida = '';
-    while ($c->pendiente()) {
-        $porcion = $c->porcion(PHP_INT_MAX);
-        $salida .= $porcion;
-        $c->escrito(strlen($porcion), 0.0);
-    }
-    return $salida;
 }
 
 function observado(array $ignoradas = [], array $acceso = []): array
@@ -111,8 +93,8 @@ function prueba_obs_001_vida_responde_200_y_cuenta_el_tiempo_en_pie(): void
     usleep(20000);
     $segunda = $salud->vivo();
     igual([200, 200], [$primera->estado, $segunda->estado]);
-    igual('vivo', cuerpo($primera)['estado']);
-    cierto(cuerpo($segunda)['activo_ms'] - cuerpo($primera)['activo_ms'] >= 15, 'el tiempo en pie avanza');
+    igual('vivo', json_de($primera)['estado']);
+    cierto(json_de($segunda)['activo_ms'] - json_de($primera)['activo_ms'] >= 15, 'el tiempo en pie avanza');
 }
 
 function prueba_obs_002_lista_responde_200_y_nombra_cada_comprobacion(): void
@@ -120,7 +102,7 @@ function prueba_obs_002_lista_responde_200_y_nombra_cada_comprobacion(): void
     [$salud] = salud();
     $respuesta = $salud->listo();
     igual(200, $respuesta->estado);
-    igual(['estado' => 'listo', 'comprobaciones' => ['bd' => 'bien', 'disco' => 'bien']], cuerpo($respuesta));
+    igual(['estado' => 'listo', 'comprobaciones' => ['bd' => 'bien', 'disco' => 'bien']], json_de($respuesta));
 }
 
 function prueba_obs_003_una_comprobacion_caida_no_cambia_la_vida(): void
@@ -137,7 +119,7 @@ function prueba_obs_004_el_503_dice_cual_fallo_y_cuales_van(): void
 {
     [$salud, $bd] = salud();
     $bd->estado = 'mal';
-    $cuerpo = cuerpo($salud->listo());
+    $cuerpo = json_de($salud->listo());
     igual('no listo', $cuerpo['estado']);
     igual('bien', $cuerpo['comprobaciones']['disco']);
     cierto(str_starts_with($cuerpo['comprobaciones']['bd'], 'mal'), json_encode($cuerpo));
@@ -149,7 +131,7 @@ function prueba_obs_005_una_comprobacion_que_lanza_da_503_y_no_500(): void
     $bd->estado = 'lanza';
     $respuesta = $salud->listo();
     igual(503, $respuesta->estado);
-    igual('mal: RuntimeException: jdbc://10.0.0.7:5432/interna', cuerpo($respuesta)['comprobaciones']['bd']);
+    igual('mal: RuntimeException: jdbc://10.0.0.7:5432/interna', json_de($respuesta)['comprobaciones']['bd']);
     $rota = (new Salud(publico: false))->comprobacion('tipo', fn() => strlen([]));
     igual(503, $rota->listo()->estado, 'un Error también es fallar');
     igual(503, (new Salud(publico: false))->comprobacion('nada', fn() => null)->listo()->estado, 'sin return está mal');
@@ -198,14 +180,14 @@ function prueba_salud_la_comprobacion_que_pasa_el_plazo_cuenta_mal_y_reposa(): v
             return $lenta($plazo);
         })
         ->comprobacion('otra', $otra);
-    $primera = cuerpo($salud->listo());
+    $primera = json_de($salud->listo());
     igual('no listo', $primera['estado']);
     cierto(str_contains($primera['comprobaciones']['lenta'], 'plazo'), $primera['comprobaciones']['lenta']);
     cierto(str_starts_with($primera['comprobaciones']['otra'], 'mal'), 'sin plazo restante la siguiente no corre');
     igual(0, $otra->llamadas);
     usleep(2000);
     $antes = hrtime(true);
-    $segunda = cuerpo($salud->listo());
+    $segunda = json_de($salud->listo());
     cierto((hrtime(true) - $antes) / 1e6 < 40, 'en reposo no vuelve a bloquear el bucle');
     igual(1, $lenta->llamadas);
     igual('bien', $segunda['comprobaciones']['otra']);

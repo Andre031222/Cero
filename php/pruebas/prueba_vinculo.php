@@ -26,11 +26,6 @@ final class NoEncontrado extends RuntimeException
 {
 }
 
-function json_de(Respuesta $r): mixed
-{
-    return json_decode($r->cuerpo, true);
-}
-
 function prueba_rut_014_la_variable_se_convierte_al_tipo_declarado(): void
 {
     $s = callado()->get('/n/{id}', fn(int $id) => ['id' => $id, 'tipo' => get_debug_type($id)])
@@ -65,7 +60,7 @@ function prueba_rut_017_el_cuerpo_json_se_vincula_a_una_clase(): void
 {
     $s = callado()->post('/alta', fn(Alta $a) => ['nombre' => $a->nombre, 'edad' => $a->edad, 'peso' => $a->peso, 'ciudad' => $a->direccion->ciudad, 'activo' => $a->activo]);
     $bueno = '{"nombre":"ana","edad":30,"peso":61,"direccion":{"ciudad":"Puno"}}';
-    igual(['nombre' => 'ana', 'edad' => 30, 'peso' => 61.0, 'ciudad' => 'Puno', 'activo' => true], json_de(pedir($s, 'POST', '/alta', $bueno)));
+    igual(['nombre' => 'ana', 'edad' => 30, 'peso' => 61.0, 'ciudad' => 'Puno', 'activo' => true], json_de(pedir($s, 'POST', '/alta', [], $bueno)));
     $malos = [
         'no es json' => 'nombre=ana',
         'falta un campo' => '{"nombre":"ana","peso":1,"direccion":{"ciudad":"x"}}',
@@ -78,9 +73,9 @@ function prueba_rut_017_el_cuerpo_json_se_vincula_a_una_clase(): void
         'anidado demasiado hondo' => str_repeat('[', 200) . str_repeat(']', 200),
     ];
     foreach ($malos as $que => $cuerpo) {
-        igual(400, pedir($s, 'POST', '/alta', $cuerpo)->estado, $que);
+        igual(400, pedir($s, 'POST', '/alta', [], $cuerpo)->estado, $que);
     }
-    $r = pedir($s, 'POST', '/alta', '{"nombre":"a","edad":"x","peso":1,"direccion":{"ciudad":"x"}}');
+    $r = pedir($s, 'POST', '/alta', [], '{"nombre":"a","edad":"x","peso":1,"direccion":{"ciudad":"x"}}');
     cierto(str_contains($r->cuerpo, 'edad'), "el mensaje nombra el campo: {$r->cuerpo}");
 }
 

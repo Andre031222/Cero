@@ -1,32 +1,9 @@
 <?php
 
-use Cero\Http;
 use Cero\Peticion;
 use Cero\Rechazo;
 use Cero\Respuesta;
 use Cero\Servidor;
-
-function pedir(Servidor $servidor, string $verbo, string $camino, string $cuerpo = ''): Respuesta
-{
-    [$peticion] = Http::cabeza("$verbo $camino HTTP/1.1\r\nHost: x\r\n\r\n");
-    $peticion->cuerpo = $cuerpo;
-    return $servidor->responder($peticion);
-}
-
-function cabecera(Respuesta $respuesta, string $nombre): ?string
-{
-    foreach ($respuesta->cabeceras as [$n, $v]) {
-        if (strcasecmp($n, $nombre) === 0) {
-            return $v;
-        }
-    }
-    return null;
-}
-
-function callado(): Servidor
-{
-    return Servidor::vacio()->registro(fn() => null);
-}
 
 function prueba_rut_012_ruta_inexistente_404(): void
 {
@@ -85,7 +62,7 @@ function prueba_rut_023_cuerpo_binario_intacto(): void
 {
     $octetos = implode('', array_map('chr', range(0, 255)));
     $servidor = Servidor::vacio()->post('/eco', fn(Peticion $p) => new Respuesta(200, [], $p->cuerpo));
-    igual($octetos, pedir($servidor, 'POST', '/eco', $octetos)->cuerpo);
+    igual($octetos, pedir($servidor, 'POST', '/eco', [], $octetos)->cuerpo);
     [$salida] = conversar("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 256\r\n\r\n$octetos", $servidor);
     cierto(str_ends_with($salida, "\r\n\r\n$octetos"), 'también por el socket');
 }
@@ -115,8 +92,8 @@ function prueba_rut_026_fallo_con_estado_conserva_estado_y_mensaje(): void
 function prueba_json_mal_formado_es_400(): void
 {
     $servidor = Servidor::vacio()->post('/eco', fn(Peticion $p) => Respuesta::json($p->json()));
-    igual(400, pedir($servidor, 'POST', '/eco', '{"a":')->estado);
-    igual('{"a":{},"b":[]}', pedir($servidor, 'POST', '/eco', '{"a":{},"b":[]}')->cuerpo, 'el eco respeta objetos y listas vacíos');
+    igual(400, pedir($servidor, 'POST', '/eco', [], '{"a":')->estado);
+    igual('{"a":{},"b":[]}', pedir($servidor, 'POST', '/eco', [], '{"a":{},"b":[]}')->cuerpo, 'el eco respeta objetos y listas vacíos');
 }
 
 function prueba_json_imposible_de_serializar_es_500(): void

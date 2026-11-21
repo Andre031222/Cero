@@ -2,6 +2,12 @@
 
 require __DIR__ . '/../cero.php';
 
+use Cero\Conexion;
+use Cero\Enlace;
+use Cero\Http;
+use Cero\Respuesta;
+use Cero\Servidor;
+
 final class Fallo extends Exception
 {
 }
@@ -89,6 +95,53 @@ function hablar(int $puerto, string $peticion): string
     $respuesta = stream_get_contents($s);
     fclose($s);
     return $respuesta;
+}
+
+function callado(): Servidor
+{
+    return Servidor::vacio()->registro(fn() => null);
+}
+
+function pedir(Servidor $servidor, string $verbo, string $destino, array $cabeceras = [], string $cuerpo = '', ?string $cliente = null): Respuesta
+{
+    $lineas = implode('', array_map(fn($c) => "$c[0]: $c[1]\r\n", $cabeceras));
+    [$peticion] = Http::cabeza("$verbo $destino HTTP/1.1\r\nHost: x\r\n$lineas\r\n");
+    $peticion->cuerpo = $cuerpo;
+    $peticion->cliente = $cliente;
+    return $servidor->responder($peticion);
+}
+
+function cabecera(Respuesta $respuesta, string $nombre): ?string
+{
+    foreach ($respuesta->cabeceras as [$n, $v]) {
+        if (strcasecmp($n, $nombre) === 0) {
+            return $v;
+        }
+    }
+    return null;
+}
+
+function json_de(Respuesta $respuesta): mixed
+{
+    return json_decode($respuesta->cuerpo, true);
+}
+
+function vaciar(Enlace $c, float $ahora = 0.0): string
+{
+    $salida = '';
+    while ($c->pendiente()) {
+        $porcion = $c->porcion(PHP_INT_MAX);
+        $salida .= $porcion;
+        $c->escrito(strlen($porcion), $ahora);
+    }
+    return $salida;
+}
+
+function hablarle(Servidor $servidor, string $entrada): string
+{
+    $c = new Conexion($servidor, 0.0);
+    $c->recibir($entrada, 0.0);
+    return vaciar($c);
 }
 
 $antes = get_defined_functions()['user'];

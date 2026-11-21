@@ -1,7 +1,6 @@
 <?php
 
 use Cero\Campo;
-use Cero\Http;
 use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
@@ -24,11 +23,7 @@ function registro_validado(array &$recibidas): Servidor
 
 function enviar(Servidor $servidor, mixed $cuerpo, ?string $tipo = 'application/json'): Respuesta
 {
-    $cuerpo = is_string($cuerpo) ? $cuerpo : json_encode($cuerpo);
-    $linea = $tipo === null ? '' : "Content-Type: $tipo\r\n";
-    [$peticion] = Http::cabeza("POST /registro HTTP/1.1\r\nHost: x\r\n$linea\r\n");
-    $peticion->cuerpo = $cuerpo;
-    return $servidor->responder($peticion);
+    return pedir($servidor, 'POST', '/registro', $tipo === null ? [] : [['Content-Type', $tipo]], is_string($cuerpo) ? $cuerpo : json_encode($cuerpo));
 }
 
 function errores(Respuesta $respuesta): array

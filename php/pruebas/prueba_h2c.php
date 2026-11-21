@@ -28,32 +28,15 @@ function ascender(string $peticion, string $despues = ''): array
     if ($c->relevo === null) {
         return [null, $c->porcion(PHP_INT_MAX), []];
     }
-    $h = $c->relevo;
-    $salida = '';
-    while ($h->pendiente()) {
-        $porcion = $h->porcion(PHP_INT_MAX);
-        $salida .= $porcion;
-        $h->escrito(strlen($porcion), 0.0);
-    }
+    $salida = vaciar($c->relevo);
     $fin = strpos($salida, "\r\n\r\n") + 4;
     $tramas = substr($salida, $fin);
-    return [$h, substr($salida, 0, $fin), desarmar_h2c($tramas)];
-}
-
-function desarmar_h2c(string $octetos): array
-{
-    $tramas = [];
-    while (strlen($octetos) >= 9) {
-        $c = unpack('Nlargo/Ctipo/Cbanderas/Nflujo', "\0" . substr($octetos, 0, 9));
-        $tramas[] = [$c['tipo'], $c['flujo'], substr($octetos, 9, $c['largo'])];
-        $octetos = substr($octetos, 9 + $c['largo']);
-    }
-    return $tramas;
+    return [$c->relevo, substr($salida, 0, $fin), desarmar($tramas)];
 }
 
 function del_flujo(array $tramas, int $flujo, int $tipo): string
 {
-    return implode('', array_map(fn($t) => $t[2], array_filter($tramas, fn($t) => $t[0] === $tipo && $t[1] === $flujo)));
+    return implode('', array_map(fn($t) => $t['carga'], array_filter($tramas, fn($t) => $t['tipo'] === $tipo && $t['flujo'] === $flujo)));
 }
 
 function pide_h2c(string $verbo = 'GET', string $camino = '/version', string $ajustes = '', array $extra = [], string $cuerpo = '', string $version = 'HTTP/1.1'): string
@@ -70,7 +53,7 @@ function prueba_h2c_el_ascenso_responde_la_primera_peticion_en_el_flujo_1(): voi
     [$h, $cabeza, $tramas] = ascender(pide_h2c(ajustes: pack('nN', 3, 100)));
     cierto($h !== null, 'se asciende');
     igual("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n", $cabeza);
-    igual(Http2::SETTINGS, $tramas[0][0], 'lo primero tras el 101 son los SETTINGS del servidor');
+    igual(Http2::SETTINGS, $tramas[0]['tipo'], 'lo primero tras el 101 son los SETTINGS del servidor');
     $campos = (new Hpack())->decodificar(del_flujo($tramas, 1, Http2::HEADERS));
     igual([':status', '200'], $campos[0]);
     igual('["HTTP/2",null,null,null]', del_flujo($tramas, 1, Http2::DATA), 'la acción la ve como HTTP/2 y sin las cabeceras del ascenso');
@@ -81,7 +64,8 @@ function prueba_h2c_los_ajustes_del_ascenso_son_del_cliente(): void
     [$h, , $tramas] = ascender(pide_h2c(ajustes: pack('nN', 4, 5)));
     igual(5, strlen(del_flujo($tramas, 1, Http2::DATA)), 'su ventana inicial vale para el flujo 1');
     $h->recibir(Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0) . Http2::trama(Http2::WINDOW_UPDATE, 0, 1, pack('N', 100)), 0.0);
-    $resto = desarmar_h2c($h->porcion(PHP_INT_MAX));
+    $octetos = $h->porcion(PHP_INT_MAX);
+    $resto = desarmar($octetos);
     igual(20, strlen(del_flujo($resto, 1, Http2::DATA)), 'y el crédito siguiente completa la respuesta');
 }
 

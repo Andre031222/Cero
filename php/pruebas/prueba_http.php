@@ -11,17 +11,6 @@ function eco(): Servidor
     return Servidor::vacio()->get('/', fn() => 'ok')->get('/eco', $eco)->post('/eco', $eco);
 }
 
-function vaciar(Conexion $c, float $ahora): string
-{
-    $salida = '';
-    while ($c->pendiente()) {
-        $porcion = $c->porcion(PHP_INT_MAX);
-        $salida .= $porcion;
-        $c->escrito(strlen($porcion), $ahora);
-    }
-    return $salida;
-}
-
 function conversar(string|array $trozos, ?Servidor $servidor = null): array
 {
     $c = new Conexion($servidor ?? eco(), 0.0);
