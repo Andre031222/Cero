@@ -929,8 +929,10 @@ lo que dan, y h2spec, está en [HTTP/2](#http2). `./cero verificar` desde la ra�
 cuenta los requisitos.
 
 Caudal de `conforme.php` con lo que trae encendido (métricas, y acceso a `STDOUT` mandado a
-`/dev/null`), en el Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10, tres corridas: 32 100–32 600
-pet/s.
+`/dev/null`), en el Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10: entre 32 100 y 32 600 pet/s en
+tres corridas con la máquina en reposo, y entre 27 900 y 28 400 en otras tres, alternadas con las
+del código de antes de la última limpieza, que dio lo mismo (27 600–29 000). Las cifras valen dentro
+de cada corrida.
 
 ```bash
 php conforme.php 18931 > /dev/null 2>&1 &
