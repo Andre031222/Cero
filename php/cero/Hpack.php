@@ -146,7 +146,7 @@ final class Hpack
                 $campo = $this->literal($bloque, $i, 4);
             }
             $alPrincipio = false;
-            $tamano += strlen($campo[0]) + strlen($campo[1]) + 32;
+            $tamano += self::coste($campo);
             $campos[] = $campo;
             if ($tamano > $this->lista) {
                 throw new FalloH2(Http2::CALMA, 'la lista de cabeceras se pasa del máximo al expandirse');
@@ -169,7 +169,7 @@ final class Hpack
 
     private function meter(array $campo): void
     {
-        $coste = strlen($campo[0]) + strlen($campo[1]) + 32;
+        $coste = self::coste($campo);
         $this->desalojar($coste);
         if ($coste <= $this->tope) {
             array_unshift($this->tabla, $campo);
@@ -180,9 +180,13 @@ final class Hpack
     private function desalojar(int $sitio): void
     {
         while ($this->tabla && $this->ocupado + $sitio > $this->tope) {
-            [$nombre, $valor] = array_pop($this->tabla);
-            $this->ocupado -= strlen($nombre) + strlen($valor) + 32;
+            $this->ocupado -= self::coste(array_pop($this->tabla));
         }
+    }
+
+    private static function coste(array $campo): int
+    {
+        return strlen($campo[0]) + strlen($campo[1]) + 32;
     }
 
     private function buscar(int $indice): array

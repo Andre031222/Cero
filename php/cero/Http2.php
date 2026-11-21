@@ -78,12 +78,12 @@ final class Http2 extends Enlace
     public const LISTA = 16384;
     public const FLUJOS = 128;
     public const VENTANA = 65535;
-    public const BLOQUE = 65536;
+    private const BLOQUE = 65536;
     public const ANULADOS = 200;
     public const CONTROL = 1000;
     public const CORTES = 1000;
     public const VACIAS = 100;
-    public const COSTE_CAMPO = 448;
+    private const COSTE_CAMPO = 448;
     private const MAXIMA = 0x7fffffff;
     private const RECUERDO = 256;
     private const LLENO = 131072;

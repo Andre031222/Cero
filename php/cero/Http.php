@@ -7,7 +7,7 @@ final class Http
     public const METODOS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'TRACE'];
     public const LINEA = 8192;
     public const CABECERAS = 100;
-    public const CABEZA = 65536;
+    private const CABEZA = 65536;
     public const CUERPO = 10 * 1024 * 1024;
     public const TOKEN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/';
     public const CONTROL = '/[\x00-\x08\x0a-\x1f\x7f]/';

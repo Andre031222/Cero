@@ -355,21 +355,7 @@ final class Servidor
 
     private function vuelta($oyente, array &$abiertas): void
     {
-        $ahora = reloj();
-        $leer = $ahora >= $this->pausa ? [0 => $oyente] : [];
-        $escribir = [];
-        $proximo = $leer ? $ahora + 1 : min($ahora + 1, $this->pausa);
-        foreach ($abiertas as $id => [$socket, $conexion]) {
-            if ($conexion->leyendo()) {
-                $leer[$id] = $socket;
-                $proximo = min($proximo, $conexion->limiteLectura);
-            }
-            if ($conexion->pendiente()) {
-                $escribir[$id] = $socket;
-                $proximo = min($proximo, $conexion->limiteEscritura);
-            }
-        }
-        $espera = max(0, $proximo - $ahora);
+        [$leer, $escribir, $espera] = $this->vigilar($oyente, $abiertas, reloj());
         if (!$leer && !$escribir) {
             usleep((int) ($espera * 1e6));
             return;
@@ -396,6 +382,24 @@ final class Servidor
             }
         }
         $this->acceso?->vaciar();
+    }
+
+    private function vigilar($oyente, array $abiertas, float $ahora): array
+    {
+        $leer = $ahora >= $this->pausa ? [0 => $oyente] : [];
+        $escribir = [];
+        $proximo = $leer ? $ahora + 1 : min($ahora + 1, $this->pausa);
+        foreach ($abiertas as $id => [$socket, $conexion]) {
+            if ($conexion->leyendo()) {
+                $leer[$id] = $socket;
+                $proximo = min($proximo, $conexion->limiteLectura);
+            }
+            if ($conexion->pendiente()) {
+                $escribir[$id] = $socket;
+                $proximo = min($proximo, $conexion->limiteEscritura);
+            }
+        }
+        return [$leer, $escribir, max(0, $proximo - $ahora)];
     }
 
     private function depurar(array &$abiertas, float $ahora): void
