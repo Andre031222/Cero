@@ -2,6 +2,7 @@
 
 namespace Cero;
 
+use Closure;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -29,8 +30,8 @@ final class Servidor
     private ?Acceso $acceso = null;
     private array $capas = [];
     private array $manejadores = [];
-    private ?\Closure $porDefecto = null;
-    private ?\Closure $cadena = null;
+    private ?Closure $porDefecto = null;
+    private ?Closure $cadena = null;
     private ?Almacen $sesiones = null;
     public readonly Guardia $guardia;
 
@@ -250,7 +251,7 @@ final class Servidor
         return $galleta === null ? $respuesta : $respuesta->con('Set-Cookie', $galleta);
     }
 
-    private function armar(): \Closure
+    private function armar(): Closure
     {
         $siguiente = $this->despachar(...);
         foreach (array_reverse($this->capas) as $capa) {

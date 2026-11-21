@@ -5,35 +5,6 @@ use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
 
-function eco(): Servidor
-{
-    $eco = fn(Peticion $p) => new Respuesta(200, [], $p->cuerpo);
-    return Servidor::vacio()->get('/', fn() => 'ok')->get('/eco', $eco)->post('/eco', $eco);
-}
-
-function conversar(string|array $trozos, ?Servidor $servidor = null): array
-{
-    $c = new Conexion($servidor ?? eco(), 0.0);
-    $salida = '';
-    foreach ((array) $trozos as $trozo) {
-        $c->recibir($trozo, 0.0);
-        $salida .= vaciar($c, 0.0);
-    }
-    return [$salida, $c];
-}
-
-function estado(string|array $trozos, ?Servidor $servidor = null): int
-{
-    [$salida] = conversar($trozos, $servidor);
-    return preg_match('/^HTTP\/1\.1 (\d{3}) /', $salida, $m) ? (int) $m[1] : 0;
-}
-
-function estados(string $salida): array
-{
-    preg_match_all('/HTTP\/1\.1 (\d{3}) /', $salida, $m);
-    return array_map('intval', $m[1]);
-}
-
 function prueba_http_001_origin_form(): void
 {
     igual(200, estado("GET /eco?a=1 HTTP/1.1\r\nHost: x\r\n\r\n"));

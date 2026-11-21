@@ -178,7 +178,6 @@ function fundir(array $atributos, array $cambios): array
     return $atributos;
 }
 
-
 final class Memoria implements Almacen
 {
     private const FILA = 1024;

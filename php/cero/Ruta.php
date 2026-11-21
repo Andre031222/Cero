@@ -10,7 +10,6 @@ function trozos(string $camino): array
     return $limpio === '' ? [] : explode('/', $limpio);
 }
 
-
 final class Patron
 {
     public readonly array $segmentos;
