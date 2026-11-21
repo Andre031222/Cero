@@ -27,7 +27,10 @@ curl -d '{"a":1}' 127.0.0.1:8080/eco
 ```
 
 `app.php` carga Cero con `require __DIR__ . '/../../php/cero.php'`, es decir, desde el repositorio.
-En una aplicación propia se copia la carpeta `php/` y se apunta el `require` a su `cero.php`.
+`cero new mi-api --lenguaje php` copia este ejemplo con el `require` apuntando a
+`vendor/cero/php/cero.php` y dice el `git clone` que trae solo la carpeta `php/`. También vale un
+solo archivo: `php -d phar.readonly=0 php/empaquetar.php` deja `php/cero.phar`, y el `require` pasa
+a ser `require __DIR__ . '/cero.phar';`.
 
 ## Prueba de punta a punta
 
@@ -40,7 +43,7 @@ vuelve como objeto vacío en el eco y el 400 de un JSON mal formado.
 
 ## Memoria en reposo
 
-**26 704 a 26 848 KiB (unos 26 MiB)** de RSS, en tres arranques, con el servidor recién arrancado y
+**28 192 a 28 400 KiB (unos 27,6 MiB)** de RSS, en tres arranques, con el servidor recién arrancado y
 sin peticiones. PHP 8.5.10 de Homebrew (NTS), macOS 26.6.2 sobre arm64:
 
 ```bash
@@ -48,6 +51,6 @@ PUERTO=18521 php app.php & sleep 1; ps -o rss= -p $!; kill $!
 ```
 
 Casi todo es el propio intérprete: este PHP carga 67 extensiones (`php -m`), y con `php -n`, sin
-`php.ini`, siguen siendo 67 y la memoria es la misma (26 592 a 26 736 KiB en otros tres arranques).
+`php.ini`, siguen siendo 67 y la memoria es la misma (28 320 a 28 576 KiB en otros tres arranques).
 Es una sola máquina; un PHP compilado con menos extensiones debería ocupar menos, pero no se ha
 medido.

@@ -244,7 +244,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Sin comentarios
-        run: python3 herramientas/comentarios.py --verificar java rust c++ python herramientas ejemplos benchmarks spec docs/imagenes
+        run: python3 herramientas/comentarios.py --verificar java rust c++ python php herramientas ejemplos benchmarks spec docs/imagenes
 
       - name: Las pruebas de la herramienta
         run: python3 -I herramientas/pruebas_comentarios.py
@@ -296,8 +296,102 @@ jobs:
         run: |
           echo "::notice::Python no habla HTTP/2: h2spec y los ocho ataques de h2 no se corren."
 
+  php:
+    name: php/ · pruebas, banco, ataques y h2spec
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: cero
+          POSTGRES_DB: ceropruebas
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: cero
+          MYSQL_DATABASE: ceropruebas
+        ports: ['53306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pcero"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: none, openssl, zlib, posix, filter, pdo, pdo_sqlite, pdo_pgsql, pdo_mysql
+          tools: none
+
+      - name: Requisitos citados por las pruebas
+        working-directory: php
+        run: |
+          N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
+              | tr a-z_ A-Z- | sort -u | wc -l)
+          echo "$N requisitos distintos"
+          if [ "$N" -lt 177 ]; then
+            echo "::error::Las pruebas de PHP citan $N requisitos; son 177, todos los aplicables."
+            exit 1
+          fi
+
+      - name: Sin comentarios
+        run: python3 herramientas/comentarios.py --verificar php
+
+      - name: Pruebas
+        working-directory: php
+        run: |
+          set -o pipefail
+          php -m
+          php pruebas/correr.php | tee ../pruebas.log
+          if grep -q "no está accesible" ../pruebas.log; then
+            echo "::error::Un motor real no estaba accesible: las pruebas de datos se omitieron."
+            exit 1
+          fi
+
+      - name: El banco de conformidad, los ataques y h2spec
+        working-directory: php
+        run: |
+          set -o pipefail
+          php conforme.php 8777 > /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8777/ && break || sleep 1; done
+
+          python3 ../spec/banco/correr.py 127.0.0.1 8777
+          python3 ../spec/banco/ataques.py php conforme.php
+
+          curl -fsSL -o h2spec.tar.gz \
+            https://github.com/summerwind/h2spec/releases/download/v2.6.0/h2spec_linux_amd64.tar.gz
+          tar -xzf h2spec.tar.gz
+
+          ./h2spec -h 127.0.0.1 -p 8777 --timeout 5 | tee h2spec.log || true
+          RESUMEN=$(grep -E "^[0-9]+ tests," h2spec.log | tail -1)
+          echo "$RESUMEN"
+          FALLOS=$(echo "$RESUMEN" | sed -E "s/.*, ([0-9]+) failed.*/\1/")
+          if [ "${FALLOS:-99}" -gt 1 ]; then
+            echo "::error::h2spec encontró $FALLOS fallos en PHP; solo se admite el 3.5.2."
+            exit 1
+          fi
+
+      - name: El ejemplo, desde la carpeta y desde cero.phar
+        run: |
+          (cd ejemplos/php && php prueba_punta_a_punta.php)
+          php -d phar.readonly=0 php/empaquetar.php "$RUNNER_TEMP/cero.phar"
+          sed "s|__DIR__ . '/../../php/cero.php'|'$RUNNER_TEMP/cero.phar'|" ejemplos/php/app.php > "$RUNNER_TEMP/app.php"
+          cp ejemplos/php/prueba_punta_a_punta.php "$RUNNER_TEMP/"
+          php "$RUNNER_TEMP/prueba_punta_a_punta.php"
+
   ejemplos:
-    name: ejemplos/ y cero new en los cuatro lenguajes
+    name: ejemplos/ y cero new en los cinco lenguajes
     runs-on: ubuntu-latest
 
     steps:
@@ -316,6 +410,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: none, openssl, zlib
+          tools: none
+
       - name: La prueba de punta a punta de cada ejemplo
         run: |
           (cd ejemplos/java && mvn -B -q package && java pruebas/PuntaAPunta.java)
@@ -326,6 +426,7 @@ jobs:
           (cd ejemplos/c++ && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_CERO=../.. \
               && cmake --build build -j && ctest --test-dir build --output-on-failure)
           (cd ejemplos/python && python3 prueba_punta_a_punta.py)
+          (cd ejemplos/php && php prueba_punta_a_punta.php)
 
       - name: cero new genera, compila y arranca cada lenguaje
         run: ./herramientas/prueba-cero-new.sh

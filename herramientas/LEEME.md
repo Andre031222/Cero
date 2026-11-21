@@ -48,18 +48,20 @@ responde. Antes de compilar mira que la dependencia del proyecto generado apunte
 una carpeta del repositorio.
 
 ```
-./herramientas/prueba-cero-new.sh              # los cuatro
+./herramientas/prueba-cero-new.sh              # los cinco
 ./herramientas/prueba-cero-new.sh rust c++     # solo esos
 ```
 
 Para no depender de que el código esté subido, compila contra este repositorio: Rust con un
 `[patch]` pasado por `--config` y C++ con `FETCHCONTENT_SOURCE_DIR_CERO`. Python instala el proyecto
 generado con `pip` en un venv desechable, con la línea de `requirements.txt` cambiada a
-`git+file://` del repositorio (que toma lo último commiteado, no lo que haya sin guardar). Java usa
+`git+file://` del repositorio (que toma lo último commiteado, no lo que haya sin guardar). PHP corre
+el `git clone` que imprime `cero new`, con `file://` del repositorio en lugar de GitHub (también lo
+último commiteado), y después la prueba de punta a punta del proyecto. Java usa
 la `0.9.0-SNAPSHOT` que `cero new` deja instalada en `~/.m2`. Hacen falta Maven y JDK 25, cargo,
-cmake, Python 3.12 y curl. Integración continua la corre en el trabajo `ejemplos`.
+cmake, Python 3.12, PHP 8.5, git y curl. Integración continua la corre en el trabajo `ejemplos`.
 
-Con `CERO_DESDE_GITHUB=1` no hay ninguna de esas desviaciones: Rust, C++ y Python bajan Cero de
+Con `CERO_DESDE_GITHUB=1` no hay ninguna de esas desviaciones: Rust, C++, Python y PHP bajan Cero de
 GitHub, como le pasará a quien lo use. Sirve para comprobarlo una vez subido el código:
 
 ```

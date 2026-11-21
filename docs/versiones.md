@@ -168,6 +168,16 @@ hacía eso en cada lectura, y subir un cuerpo grande iba entonces un 27 % más l
 (3690-4571 MB/s con `Subida`, frente a 5550-6023 MB/s de e850977 en la misma sesión); por eso
 ahora solo se hace entre peticiones.
 
+### PHP, la quinta implementación
+
+`php/`, con PHP 8.5 en la línea de órdenes y lo que trae dentro: HTTP/1.1 y HTTP/2, en claro y sobre
+TLS, ruteo y despacho, sesiones, seguridad, observabilidad, estáticos, subidas y gzip, WebSocket y
+eventos del servidor, y datos sobre PDO. 23 de 23 vectores del banco, 11 de 11 ataques, h2spec 145
+de 146 y 177 requisitos citados, todos los aplicables, en 452 pruebas. Se usa como los otros:
+`cero new mi-api --lenguaje php`, un solo `cero.phar` con `php -d phar.readonly=0
+php/empaquetar.php`, `Prueba` para probar una aplicación sin socket, y su trabajo en la integración
+continua y en `./cero verificar`.
+
 ### PHP: el registro tiene formato propio
 
 `Servidor::registro(fn(string $linea) => ...)` sigue aceptando una función, pero la línea que

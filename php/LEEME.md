@@ -9,8 +9,8 @@ responde.
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
 **23 de 23 vectores del banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 447 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
-son 26 archivos y 6 057 líneas en `cero/`; las pruebas, 22 archivos y 6 827 líneas en
+TLS, 452 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
+son 27 archivos y 6 268 líneas en `cero/`; las pruebas, 23 archivos y 6 920 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
@@ -33,8 +33,16 @@ otros lenguajes.
 
 ## Empezar en PHP
 
-Con el repositorio clonado, la carpeta `php/` es todo el framework. `cero.php` carga sus
-archivos:
+```bash
+cero new mi-api --lenguaje php
+cd mi-api
+git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php
+php app.php
+```
+
+`cero new` copia [`ejemplos/php`](../ejemplos/php) y apunta su `require` a
+`vendor/cero/php/cero.php`; el `git clone` trae solo la carpeta `php/`, que es todo el framework.
+`cero.php` carga sus archivos. En el repositorio, el ejemplo los carga desde `../../php`:
 
 ```php
 <?php
@@ -1535,6 +1543,71 @@ costaba 858 ms por petición. Con `ab -k -c 8 -n 2000` contra un `app.js` de 1 M
 `estaticos`: **38 pet/s** con gzip antes de guardar la versión comprimida, **1 550** después, y
 1 590 sin gzip.
 
+## Probar una aplicación
+
+`Prueba` le habla a un `Servidor` sin abrir ningún socket: escribe la petición en bytes, se la da a
+una `Conexion` como si llegara de la red y lee lo que esta deja en su cola. Pasa por el mismo parser,
+el mismo middleware y la misma seguridad que en producción. Guarda las galletas entre peticiones,
+así que una sesión sigue abierta de una petición a la siguiente, y la que llega con `Max-Age=0` se
+borra.
+
+```php
+require __DIR__ . '/vendor/cero/php/cero.php';
+
+use Cero\Peticion;
+use Cero\Prueba;
+use Cero\Servidor;
+use Cero\Sesion;
+
+$servidor = Servidor::vacio()
+    ->get('/', fn() => ['hola' => 'mundo'])
+    ->post('/entrar', fn(Peticion $p, Sesion $s) => $s->poner('usuario', $p->json()->usuario))
+    ->get('/yo', fn(Sesion $s) => ['usuario' => $s->leer('usuario')]);
+
+$cliente = Prueba::de($servidor);
+$cliente->post('/entrar', ['usuario' => 'ana'])->es(204)->fija('cero_sid');
+$cliente->get('/yo')->ok()->tipo('application/json')->vale('usuario', 'ana');
+$cliente->get('/nada')->es(404);
+echo $cliente->get('/')->json('hola');
+```
+
+| En `Prueba` | Hace |
+|---|---|
+| `get`, `delete` | la petición sin cuerpo |
+| `post`, `put`, `patch` | con un segundo argumento, lo manda como JSON |
+| `formulario($destino, $campos)` | `application/x-www-form-urlencoded` |
+| `enviar($verbo, $destino, $tipo, $cuerpo)` | cualquier otra |
+| `cabecera($nombre, $valor)` | la añade a todas las peticiones siguientes |
+| `galleta($nombre)` | el valor que guarda, o `null` |
+
+La respuesta, `Recibida`, tiene `estado()`, `cuerpo()`, `cabecera($nombre)`, `todas($nombre)` y
+`json($camino)`, donde el camino va con puntos (`'lista.0.nombre'`). Las afirmaciones devuelven la
+misma respuesta para encadenarlas: `ok()`, `es($estado)`, `tipo($tipo)`, `trae($cabecera,
+$valor)`, `contiene($trozo)`, `vale($camino, $valor)` y `fija($galleta)`. Si una no se cumple lanza
+`AssertionError` con la petición, lo esperado, lo que llegó, el estado y el principio del cuerpo:
+
+```
+GET /nada: se esperaba estado 200 y llegó 404
+  estado: 404
+  cuerpo: no encontrado
+```
+
+Para que la aplicación se pueda probar, el archivo que arma el `Servidor` lo devuelve en vez de
+llamar a `escuchar`; `app.php` lo incluye y escucha. Las pruebas del propio cliente están en
+`pruebas/prueba_prueba.php`. WebSocket y eventos del servidor no pasan por `Prueba`: se prueban con
+un socket, como en `prueba_websocket.php` y `prueba_sse.php`.
+
+## Un solo archivo
+
+```bash
+php -d phar.readonly=0 php/empaquetar.php            # deja php/cero.phar
+php -d phar.readonly=0 php/empaquetar.php /otra/ruta/cero.phar
+```
+
+`Phar` viene con PHP. Crear un `.phar` necesita `phar.readonly=0`; usarlo no:
+`require __DIR__ . '/cero.phar';` en lugar de `cero.php`, y lo demás igual. Son unos 220 KB, sin
+comprimir. El `.phar` no se guarda en el repositorio: se construye.
+
 ## Cómo está hecho
 
 Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 está en un solo sitio:
@@ -1560,6 +1633,7 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | `Estaticos.php` | `Estaticos`, los tipos por extensión (`MIME`), los rangos (`rango()`), `fecha_http()` y `Tramo`, el cuerpo que se lee del disco por trozos; `largo()`, `en_memoria()` y `trozo()` tratan igual una cadena y un `Tramo`, para que `Conexion` y `Http2` no distingan |
 | `Multiparte.php` | `Parte` y `partes()`, que usa `Peticion::partes` |
 | `Compresion.php` | `Gzip`, que decide, comprime y guarda lo estable, y `acepta_gzip()`; `Gzip::comprimir` es lo último de `Servidor::responder` |
+| `Prueba.php` | `Prueba` y `Recibida`, el cliente de pruebas sin socket |
 
 `cero.php` los carga. No hay comentarios en el código, como en el resto del repositorio
 (`python3 ../herramientas/comentarios.py --verificar .`); lo que hay que explicar está aquí.
@@ -1595,7 +1669,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 447 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 452 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
@@ -1646,7 +1720,6 @@ ab -q -k -c 32 -n 50000 http://127.0.0.1:18931/
 - **Estáticos:** varios intervalos en `multipart/byteranges`, servir un `.gz` ya comprimido junto
   al original, y `sendfile`. `fopen` con `n` se ha probado en macOS; en Linux abre igual con
   `O_NONBLOCK`, pero no se ha medido allí.
-- **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.
 - **Requisitos para WebSocket y eventos del servidor:** el contrato no los numera, así que
   `prueba_websocket.php` y `prueba_sse.php` no citan ninguno; los casos de `medir/autobahn.py`
   podrían ser el juez común.

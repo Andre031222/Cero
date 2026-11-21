@@ -1,7 +1,7 @@
 # Cero
 
-**Un framework de backend escrito como contrato: el mismo comportamiento en Java, Rust, C++ y
-Python, juzgado por un banco de pruebas que no sabe en qué lenguaje está escrito quien responde.**
+**Un framework de backend escrito como contrato: el mismo comportamiento en Java, Rust, C++,
+Python y PHP, juzgado por un banco de pruebas que no sabe en qué lenguaje está escrito quien responde.**
 
 Cero dependencias en ejecución, en ninguna implementación. Tú eliges el lenguaje; el contrato
 garantiza que todos se portan igual.
@@ -13,7 +13,7 @@ garantiza que todos se portan igual.
 
 > [!NOTE]
 > **English** — Cero is a backend framework defined as a language-neutral contract: 182 numbered
-> requirements in [`spec/`](spec/), implemented in Java, Rust, C++ and Python, and checked by a
+> requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python and PHP, and checked by a
 > black-box test bench that only sees bytes on a socket. Zero runtime dependencies everywhere.
 > One install line per language is in the table below. Documentation in English lives at
 > **[cero.ginit.dev/en](https://cero.ginit.dev/en)**; this repository is written in Spanish on
@@ -31,9 +31,10 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 | [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 1,7 MiB |
 | [C++](ejemplos/c++/) | `FetchContent_Declare(cero GIT_REPOSITORY https://github.com/Andre031222/Cero GIT_TAG main SOURCE_SUBDIR c++)` | `cmake -S . -B build && cmake --build build && ./build/hola` | 1,6 MiB |
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
+| [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [Java](ejemplos/java/) | `dev.ginit.cero:cero-core:0.8.0` desde Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
 
-Las tres rutas son las mismas en los cuatro:
+Las tres rutas son las mismas en los cinco:
 
 ```text
 GET  /                 → {"hola":"mundo"}
@@ -61,13 +62,13 @@ fn main() -> io::Result<()> {
 }
 ```
 
-Es [`ejemplos/rust/src/main.rs`](ejemplos/rust/src/main.rs) completo. Los otros tres lenguajes
+Es [`ejemplos/rust/src/main.rs`](ejemplos/rust/src/main.rs) completo. Los otros cuatro lenguajes
 están en sus carpetas de `ejemplos/`.
 
 O, con la orden `cero`, un proyecto nuevo ya montado:
 
 ```bash
-cero new mi-api --lenguaje rust      # o c++, python, java
+cero new mi-api --lenguaje rust      # o c++, python, php, java
 ```
 
 La memoria es una medición del ejemplo recién arrancado y sin peticiones, en un Mac con arm64. El
@@ -83,6 +84,7 @@ Todos cumplen el mismo contrato, así que la elección depende de dónde va a co
 | Un VPS pequeño o un equipo con poca RAM | **Rust** o **C++** | Menos de 2 MiB en reposo y un solo binario |
 | Una aplicación de escritorio en Rust (por ejemplo, con Tauri) | **Rust** | El mismo crate, sin servidor aparte |
 | Un equipo que ya programa en Python | **Python** | Sin dependencias; también se empaqueta en un solo `.pyz` |
+| Un hosting o un servidor donde ya hay PHP 8.5 en la línea de órdenes | **PHP** | Sin Composer ni más extensiones que las que trae PHP; también cabe en un solo `.phar` |
 | Un ecosistema Java y Maven | **Java** | Publicado en Maven Central, con el conjunto de módulos más completo |
 
 ## Qué es
@@ -119,7 +121,7 @@ Tres principios:
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 11 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
-- **h2spec:** el único fallo es el mismo en las tres, porque la prueba asume un puerto dedicado a h2c.
+- **h2spec:** el único fallo es el mismo en las cuatro, porque la prueba asume un puerto dedicado a h2c.
 - **C++** no cita siete requisitos que se retiran por no poderse observar desde fuera (`RUT-032` a
   `RUT-034`, `RUT-036`, `RUT-037`, `SES-011` y `SES-013`), de ahí 175.
 - **Python** tiene HTTP/1.1, ruteo y despacho, sesiones, seguridad y observabilidad. Le falta
@@ -127,7 +129,8 @@ Tres principios:
   retiran cita `SES-011` y `SES-013`, que ya probaba, y no los cinco de `RUT-`; de ahí 122.
 - **PHP** cumple los 177 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
-  `RUT-037`); de ahí 177 y no 182.
+  `RUT-037`); de ahí 177 y no 182. Lo cubren 452 pruebas propias, y se distribuye como la carpeta
+  `php/` o como un solo `cero.phar` (`php -d phar.readonly=0 php/empaquetar.php`).
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es
@@ -148,9 +151,9 @@ una transcripción de Java.
 Corre lo esencial de la integración continua sin parar en el primer fallo:
 
 - el orden del repositorio y la ausencia de comentarios en el código;
-- las pruebas de los cuatro lenguajes;
+- las pruebas de los cinco lenguajes;
 - el banco y los ataques contra cada uno;
-- h2spec contra los tres que hablan HTTP/2;
+- h2spec contra los cuatro que hablan HTTP/2;
 - la cuenta de requisitos;
 - y cada ejemplo, que arranca y debe responder `{"hola":"mundo"}`.
 
