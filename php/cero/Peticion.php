@@ -80,12 +80,7 @@ final class Peticion
 
     public function parte(string $nombre): ?Parte
     {
-        foreach ($this->partes() as $parte) {
-            if ($parte->nombre === $nombre) {
-                return $parte;
-            }
-        }
-        return null;
+        return array_find($this->partes(), fn(Parte $parte) => $parte->nombre === $nombre);
     }
 
     public function sesion(): ?Sesion

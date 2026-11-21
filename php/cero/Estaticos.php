@@ -2,6 +2,8 @@
 
 namespace Cero;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -17,6 +19,8 @@ const MIME = [
 ];
 const HUELLA = '/[.-](?=[A-Za-z0-9_]*\d)(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{8,}\.[A-Za-z0-9]+$/';
 const INMUTABLE = 'public, max-age=31536000, immutable';
+const OCULTO = '~(^|[/\\\\])\.~';
+const FECHA_HTTP = 'D, d M Y H:i:s \G\M\T';
 
 function tipo_de(string $nombre): string
 {
@@ -28,31 +32,50 @@ final class Tramo
 {
     public const TROZO = 65536;
 
-    public function __construct(private readonly string $ruta, private int $desde, public int $resta, private readonly array $huella)
+    public function __construct(private readonly string $ruta, private readonly int $desde, public readonly int $largo, private readonly array $huella)
     {
     }
 
-    public function leer(int $maximo): string
+    public function leer(int $desde, int $maximo): string
     {
-        $n = min($maximo, $this->resta);
-        $archivo = @fopen($this->ruta, 'rb');
+        $n = max(0, min($maximo, $this->largo - $desde));
+        $archivo = @fopen($this->ruta, 'rbn');
         $visto = $archivo === false ? false : fstat($archivo);
-        $datos = $visto !== false && huella($visto) === $this->huella ? stream_get_contents($archivo, $n, $this->desde) : false;
+        $datos = $visto !== false && huella($visto) === $this->huella ? stream_get_contents($archivo, $n, $this->desde + $desde) : false;
         if ($archivo !== false) {
             fclose($archivo);
         }
         if ($datos === false || strlen($datos) !== $n) {
-            throw new RuntimeException("el archivo {$this->ruta} cambió mientras se enviaba");
+            throw new RuntimeException("el archivo {$this->ruta} no se puede leer o cambió mientras se enviaba");
         }
-        $this->desde += $n;
-        $this->resta -= $n;
         return $datos;
     }
 }
 
 function huella(array $estado): array
 {
-    return [$estado['ino'], $estado['size'], $estado['mtime']];
+    return [$estado['mode'] & 0170000, $estado['ino'], $estado['size'], $estado['mtime']];
+}
+
+function largo(string|Tramo $cuerpo): int
+{
+    return is_string($cuerpo) ? strlen($cuerpo) : $cuerpo->largo;
+}
+
+function en_memoria(string|Tramo $cuerpo): int
+{
+    return is_string($cuerpo) ? strlen($cuerpo) : Tramo::TROZO;
+}
+
+function trozo(string|Tramo $cuerpo, int $desde, int $n): string
+{
+    return is_string($cuerpo) ? substr($cuerpo, $desde, $n) : $cuerpo->leer($desde, $n);
+}
+
+function fecha_http(?string $valor): ?int
+{
+    $fecha = DateTimeImmutable::createFromFormat('!' . FECHA_HTTP, $valor ?? '', new DateTimeZone('UTC'));
+    return $fecha !== false && $fecha->format(FECHA_HTTP) === $valor ? $fecha->getTimestamp() : null;
 }
 
 final class Estaticos
@@ -63,6 +86,7 @@ final class Estaticos
 
     public function __construct(
         string $carpeta,
+        private readonly Gzip $gzip,
         private readonly bool $spa = false,
         private readonly string $indice = 'index.html',
         private readonly string $cache = 'no-cache',
@@ -83,22 +107,20 @@ final class Estaticos
         if ($ruta === null && $this->spa && $this->paraLaPagina($peticion, $relativo)) {
             $ruta = $this->buscar($this->indice);
         }
-        return $ruta === null ? Respuesta::texto('no encontrado', 404) : $this->archivo($peticion, $ruta);
+        return ($ruta === null ? null : $this->archivo($peticion, $ruta)) ?? Respuesta::texto('no encontrado', 404);
     }
 
     private function buscar(string $relativo): ?string
     {
-        if (str_contains($relativo, "\0") || preg_match('~(^|[/\\\\])\.~', $relativo)) {
+        if (str_contains($relativo, "\0") || preg_match(OCULTO, $relativo)) {
             return null;
         }
         $ruta = realpath($this->raiz . DIRECTORY_SEPARATOR . $relativo);
         if ($ruta !== false && is_dir($ruta)) {
             $ruta = realpath($ruta . DIRECTORY_SEPARATOR . $this->indice);
         }
-        if ($ruta === false || !str_starts_with($ruta, $this->raiz . DIRECTORY_SEPARATOR) || !is_file($ruta)) {
-            return null;
-        }
-        return $ruta;
+        $dentro = $ruta !== false && str_starts_with($ruta, $this->raiz . DIRECTORY_SEPARATOR);
+        return $dentro && !preg_match(OCULTO, substr($ruta, strlen($this->raiz))) && is_file($ruta) ? $ruta : null;
     }
 
     private function paraLaPagina(Peticion $peticion, string $relativo): bool
@@ -106,24 +128,29 @@ final class Estaticos
         return !str_contains(basename($relativo), '.') || str_contains($peticion->cabecera('accept') ?? '', 'text/html');
     }
 
-    private function archivo(Peticion $peticion, string $ruta): Respuesta
+    private function archivo(Peticion $peticion, string $ruta): ?Respuesta
     {
         $estado = @stat($ruta);
         if ($estado === false) {
-            return Respuesta::texto('no encontrado', 404);
+            return null;
         }
         $tamano = $estado['size'];
+        $fecha = gmdate(FECHA_HTTP, $estado['mtime']);
         $etiqueta = '"' . dechex($tamano) . '-' . dechex($estado['mtime']) . '"';
-        $fecha = gmdate('D, d M Y H:i:s', $estado['mtime']) . ' GMT';
         $tipo = tipo_de($ruta);
         $cache = str_starts_with($tipo, 'text/html') ? $this->documento : (preg_match(HUELLA, basename($ruta)) ? INMUTABLE : $this->cache);
-        $cabeceras = [['ETag', $etiqueta], ['Last-Modified', $fecha], ['Cache-Control', $cache]];
+        $condicion = $peticion->cabecera('if-range');
+        $pedido = $condicion === null || $condicion === $etiqueta || $condicion === $fecha ? $peticion->cabecera('range') : null;
+        $rango = rango($pedido, $tamano);
+        $variante = $this->gzip->aplica($tipo, $tamano, $cache);
+        if ($variante && $rango === null && $this->gzip->acepta($peticion)) {
+            $etiqueta = "W/$etiqueta";
+        }
+        $cabeceras = [['ETag', $etiqueta], ['Last-Modified', $fecha], ['Cache-Control', $cache], ...($variante ? [['Vary', 'Accept-Encoding']] : [])];
         if (self::fresca($peticion, $etiqueta, $estado['mtime'])) {
             return new Respuesta(304, $cabeceras);
         }
         $cabeceras = [['Content-Type', $tipo], ['Accept-Ranges', 'bytes'], ...$cabeceras];
-        $condicion = $peticion->cabecera('if-range');
-        $rango = $condicion === null || $condicion === $etiqueta || $condicion === $fecha ? rango($peticion->cabecera('range'), $tamano) : null;
         if ($rango === false) {
             return new Respuesta(416, [...$cabeceras, ['Content-Range', "bytes */$tamano"]]);
         }
@@ -131,11 +158,13 @@ final class Estaticos
         if ($rango !== null) {
             $cabeceras[] = ['Content-Range', "bytes $desde-" . ($desde + $largo - 1) . "/$tamano"];
         }
-        $cuerpo = $largo > self::EN_MEMORIA ? new Tramo($ruta, $desde, $largo, huella($estado)) : @file_get_contents($ruta, false, null, $desde, $largo);
-        if ($cuerpo === false) {
-            return Respuesta::texto('no encontrado', 404);
+        $tramo = new Tramo($ruta, $desde, $largo, huella($estado));
+        try {
+            $cuerpo = $tramo->leer(0, $largo > self::EN_MEMORIA ? 0 : $largo);
+        } catch (RuntimeException) {
+            return null;
         }
-        return new Respuesta($rango === null ? 200 : 206, $cabeceras, $cuerpo);
+        return new Respuesta($rango === null ? 200 : 206, $cabeceras, $largo > self::EN_MEMORIA ? $tramo : $cuerpo);
     }
 
     private static function fresca(Peticion $peticion, string $etiqueta, int $modificado): bool
@@ -143,10 +172,10 @@ final class Estaticos
         $pedidas = $peticion->cabecera('if-none-match');
         if ($pedidas !== null) {
             $pedidas = array_map(fn(string $e) => preg_replace('~^W/~', '', trim($e)), explode(',', $pedidas));
-            return in_array('*', $pedidas, true) || in_array($etiqueta, $pedidas, true);
+            return in_array('*', $pedidas, true) || in_array(preg_replace('~^W/~', '', $etiqueta), $pedidas, true);
         }
-        $desde = strtotime($peticion->cabecera('if-modified-since') ?? '');
-        return $desde !== false && $modificado <= $desde;
+        $desde = fecha_http($peticion->cabecera('if-modified-since'));
+        return $desde !== null && $modificado <= $desde;
     }
 }
 

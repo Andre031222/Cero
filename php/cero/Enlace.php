@@ -93,7 +93,7 @@ abstract class Enlace
             $sana = false;
         }
         $cuerpo = $peticion->verbo === 'HEAD' || !$respuesta->llevaCuerpo() ? '' : $respuesta->cuerpo;
-        if (!$this->cabe($cuerpo instanceof Tramo ? Tramo::TROZO : strlen($cuerpo))) {
+        if (!$this->cabe(en_memoria($cuerpo))) {
             $respuesta = $this->servidor->rehusada(503, 'el servidor no tiene memoria para esta respuesta ahora');
             $cuerpo = $peticion->verbo === 'HEAD' ? '' : $respuesta->cuerpo;
             $sana = false;

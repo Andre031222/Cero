@@ -20,7 +20,6 @@ final class Servidor
     public int $limiteCuerpo = Http::CUERPO;
     public int $maximoConexiones = 256;
     public int $respuestasEnVuelo = 32 << 20;
-    public int $comprimirDesde = 1024;
     public ?int $memoria = null;
     public int $enVuelo = 0;
     private int $recogido = 0;
@@ -36,10 +35,12 @@ final class Servidor
     private ?Almacen $sesiones = null;
     private ?Tls $tls = null;
     public readonly Guardia $guardia;
+    public readonly Gzip $gzip;
 
     public function __construct(private readonly Router $router = new Router())
     {
         $this->guardia = new Guardia();
+        $this->gzip = new Gzip($this);
     }
 
     public static function vacio(): self
@@ -78,17 +79,19 @@ final class Servidor
         return $this;
     }
 
-    public function estaticos(string $prefijo, string $carpeta, bool $spa = false, string $indice = 'index.html', string $cache = 'no-cache', string $documento = 'no-cache'): self
+    public function estaticos(string $prefijo, string $carpeta, bool|string ...$opciones): self
     {
-        $estaticos = new Estaticos($carpeta, $spa, $indice, $cache, $documento);
+        $estaticos = new Estaticos($carpeta, $this->gzip, ...$opciones);
         $servir = fn(Peticion $p) => $estaticos->servir($p);
         $base = rtrim($prefijo, '/');
         return $this->get($base === '' ? '/' : $base, $servir)->get("$base/*", $servir);
     }
 
-    public function comprimir(int $desde): self
+    public function comprimir(?int $desde = null, ?int $hasta = null, ?int $cache = null): self
     {
-        $this->comprimirDesde = $desde;
+        $this->gzip->desde = $desde ?? $this->gzip->desde;
+        $this->gzip->hasta = $hasta ?? $this->gzip->hasta;
+        $this->gzip->cache = $cache ?? $this->gzip->cache;
         return $this;
     }
 
@@ -234,7 +237,7 @@ final class Servidor
     public function responder(Peticion $peticion): Respuesta
     {
         [$corte, $extra] = $this->guardia->antes($peticion);
-        return comprimida($peticion, $this->guardia->blindar($corte ?? $this->contestar($peticion), $extra, $peticion->segura), $this->comprimirDesde);
+        return $this->gzip->comprimir($peticion, $this->guardia->blindar($corte ?? $this->contestar($peticion), $extra, $peticion->segura));
     }
 
     private function contestar(Peticion $peticion): Respuesta

@@ -8,8 +8,8 @@ responde.
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal, observabilidad, estáticos, subidas y gzip, y una capa de datos sobre PDO.
 **23 de 23 vectores del banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, PRUEBAS pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
-son ARCHIVOS archivos y LINEAS líneas en `cero/`; las pruebas, PARCHIVOS archivos y PLINEAS líneas en
+TLS, 402 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
+son 21 archivos y 5 258 líneas en `cero/`; las pruebas, 20 archivos y 5 888 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
@@ -22,7 +22,7 @@ son ARCHIVOS archivos y LINEAS líneas en `cero/`; las pruebas, PARCHIVOS archiv
 | datos | `Db` sobre PDO, transacciones con puntos de guardado, `Repositorio` y `Migraciones`, probados en SQLite, PostgreSQL 16 y MySQL 8 | sin requisitos en `spec/` |
 | h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-055` |
 | tls | HTTPS con TLS 1.2 y 1.3, h2 por ALPN y certificado que se cambia sin reiniciar | h2spec 146 de 146 sobre TLS · `SES-009` y `SEG-005` por el socket |
-| 6 | Estáticos con rangos y validadores, subidas `multipart/form-data` y gzip, en los dos protocolos | 26 pruebas · sin requisitos numerados todavía: ver [Estáticos, subidas y gzip](#estáticos-subidas-y-gzip) |
+| 6 | Estáticos con rangos y validadores, subidas `multipart/form-data` y gzip, en los dos protocolos | 31 pruebas · sin requisitos numerados todavía: ver [Estáticos, subidas y gzip](#estáticos-subidas-y-gzip) |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*, y
 `openssl` para TLS). Ni
@@ -1188,14 +1188,18 @@ prefijo, o `/` junto a una ruta `GET /`, es la de ruta duplicada.
   literal). Se rechaza con 404 lo que lleva un NUL y cualquier segmento que empiece por punto, que
   cubre `..`, `.`, `%2e%2e%2f`, `..%5c` y los archivos ocultos como `.env` o `.git/`. Lo que queda
   pasa por `realpath`, que resuelve los enlaces simbólicos, y tiene que caer dentro de la carpeta:
-  un enlace que apunta fuera es 404, uno que queda dentro se sirve. `a..b.txt` es un nombre, no un
-  salto. Entre `realpath` y abrir el archivo hay una carrera que solo aprovecha quien ya puede
-  escribir en la carpeta. Java no rechaza los archivos ocultos.
+  un enlace que apunta fuera es 404, uno que queda dentro se sirve. La regla del punto se aplica
+  también al camino ya resuelto, así que un enlace `pista.txt -> .env` es 404. `a..b.txt` es un
+  nombre, no un salto. Solo se sirven archivos regulares: un FIFO, un dispositivo o un socket es
+  404. Java no rechaza los archivos ocultos.
 - **Tipo por extensión** con la tabla de Java (`MIME`); lo que no está es
   `application/octet-stream`. El JavaScript va como `text/javascript`, que es lo que pide el RFC 9239.
 - **Validadores.** `ETag` fuerte de tamaño y fecha en hexadecimal y `Last-Modified`.
-  `If-None-Match` compara en débil, admite listas y `*`, y manda sobre `If-Modified-Since`. El 304
-  lleva `ETag`, `Last-Modified` y `Cache-Control`, sin cuerpo.
+  `If-None-Match` compara en débil, admite listas y `*`, y manda sobre `If-Modified-Since`, que
+  solo vale con una fecha IMF-fixdate exacta (`Sun, 06 Nov 1994 08:49:37 GMT`): `tomorrow`, otra
+  zona o un día de la semana que no cuadra se ignoran, y los dos formatos obsoletos del RFC 9110
+  también. El 304 lleva lo mismo que llevaría el 200: `ETag` —el débil, si el cliente recibiría la
+  versión comprimida—, `Last-Modified`, `Cache-Control` y `Vary`, sin cuerpo.
 - **`Cache-Control`.** El HTML lleva `documento` (`no-cache` por defecto) y nunca `immutable`: es
   el fallo que tuvo Java, un `index.html` inmutable congela la página. Un nombre con huella
   —un segmento de 8 o más letras y cifras con al menos una de cada, justo antes de la extensión,
@@ -1208,20 +1212,26 @@ prefijo, o `/` junto a una ruta `GET /`, es la de ruta duplicada.
   al revés (`5-3`), otra unidad o algo mal escrito se ignoran y sale el archivo entero, como
   permite el RFC 9110 §14.2; Java responde 416 al intervalo al revés. `If-Range` compara en fuerte
   con el `ETag` o con la fecha exacta; si no casa, sale entero. Un archivo vacío no tiene rangos.
+  El 206 y el 416 de un tipo que se comprimiría llevan `Vary: Accept-Encoding` como el 200.
 - **Una sola página (`spa: true`).** Un camino que no existe recibe `indice` con 200 si su último
   segmento no tiene extensión o si el cliente pide `text/html`; un `.css` que falta sigue siendo
   404. Un camino rechazado por salirse de la carpeta también recibe la página, nunca el archivo.
 - **Un directorio** sirve su `indice`, con barra al final o sin ella.
+- **Lo que no se puede leer es 404 antes de las cabeceras.** El archivo se abre una vez antes de
+  responder, también el grande, así que uno sin permiso de lectura no manda un 200 y se corta.
 
 **Los archivos grandes no se leen enteros.** Hasta 1 MiB se lee de una vez y es una respuesta
 como cualquier otra, que se puede comprimir. Por encima, el cuerpo de la `Respuesta` es un `Tramo`:
-el camino, el desde, lo que resta y la huella del archivo (inodo, tamaño y fecha). En HTTP/1.1 la
-cola de salida de `Conexion` lee 64 KiB cada vez que se vacía el trozo anterior; en HTTP/2 cada
-trama DATA lee lo suyo, hasta 16 KiB, cuando su flujo tiene crédito. Al presupuesto del proceso va
-lo que está en memoria, un trozo por conexión, y `contestar` pide que quepan 64 KiB antes de
-empezar. El archivo se abre, se lee y se cierra en cada trozo, para que 128 flujos de HTTP/2 no
-gasten 128 descriptores, que en este bucle no pueden pasar de 1024. Si entre dos trozos el archivo
-cambia de inodo, tamaño o fecha, no se mandan octetos de otro archivo con la longitud del primero:
+el camino, desde dónde, cuánto y la huella del archivo (tipo, inodo, tamaño y fecha). En HTTP/1.1
+la cola de salida de `Conexion` lee 64 KiB cada vez que se vacía el trozo anterior; en HTTP/2 cada
+trama DATA lee lo suyo cuando su flujo tiene crédito, como mucho 64 KiB aunque el cliente anuncie
+tramas de 16 MiB. Al presupuesto del proceso va lo que está en memoria, un trozo por conexión o
+por flujo, y `contestar` pide que quepan 64 KiB antes de empezar. El archivo se abre, se lee y se
+cierra en cada trozo, para que 128 flujos de HTTP/2 no gasten 128 descriptores, que en este bucle
+no pueden pasar de 1024. Se abre con `fopen(..., 'rbn')`, sin bloquear: un FIFO puesto en lugar
+del archivo entre dos trozos no cuelga el bucle esperando a un escritor, y su tipo no casa con la
+huella. Si entre dos trozos el archivo cambia de tipo, inodo, tamaño o fecha, no se mandan octetos
+de otro archivo con la longitud del primero:
 en HTTP/1.1 se cierra la conexión, y en HTTP/2 el flujo recibe `RST_STREAM INTERNAL_ERROR` y los
 demás siguen. Un middleware que lea `$respuesta->cuerpo` de un estático grande encuentra el
 `Tramo`, no una cadena.
@@ -1244,6 +1254,11 @@ mandar los 100 MiB a `curl` por HTTP/1.1, también. Leer el archivo entero habr�
 100 MiB no caben en el presupuesto de 64 MiB y la respuesta habría sido 503. `sendfile` no está:
 PHP no lo expone.
 
+Con 20 conexiones HTTP/2 que anuncian tramas de 16 MiB y ventanas de 2^31-1, piden un archivo de
+20 MB y no leen (`h2mem.py` del revisor), el RSS pasaba de 19 a 96 MiB y el montón llegaba al techo
+de `holgura()`, que dejaba a todos en 503; con el tope de 64 KiB por trama queda en 30 MiB, desde
+27 en reposo.
+
 ### Subidas `multipart/form-data`
 
 ```php
@@ -1259,8 +1274,10 @@ Cada `Parte` tiene `nombre`, `archivo` —`null` en un campo; en un archivo, el 
 cliente pasado por `sanear_nombre($nombre, true)`, así que `../../etc/mi foto.png` llega como
 `mi_foto.png` y el original no se guarda—, `tipo` (`text/plain` si la parte no lo dice), `tamano`
 y `contenido()`. Un `filename=""`, que es lo que manda un navegador cuando no se eligió archivo,
-llega como `archivo` y `tamano` 0. `filename*` no se lee: el RFC 7578 §4.2 pide que no se use, y
-los navegadores mandan `filename`.
+llega con `archivo` vacío (`''`) y `tamano` 0: un archivo que no se eligió, distinto de un campo
+(`null`). `filename*` no se lee: el RFC 7578 §4.2 pide que no se use, y los navegadores mandan
+`filename`. La barra invertida no escapa nada, como en el algoritmo de WHATWG que siguen los
+navegadores (que mandan `"` como `%22`): `C:\fakepath\foto.png` llega como `foto.png`.
 
 - **Se lee del cuerpo que ya está en memoria.** El cuerpo de la petición tiene su tope,
   `limiteCuerpo` (10 MiB), y cuenta en el presupuesto del proceso mientras llega, como cualquier
@@ -1273,26 +1290,41 @@ los navegadores mandan `filename`.
   y tarda 0,55 ms.
 - **Topes:** 256 partes, la 257 es 413, como en Java; las cabeceras de una parte, 8 KiB, y pasarse
   es 400. Cada cabecera de parte tiene que ser `nombre: valor` con un nombre `token` y sin
-  caracteres de control.
+  caracteres de control, y ninguna se puede repetir.
 - **Lo mal formado es 400:** sin `boundary`, con uno vacío, de más de 70 caracteres o con
   caracteres que el RFC 2046 no admite; sin delimitador inicial o sin el de cierre; un delimitador
   seguido de otra cosa que no sea espacio y CRLF o `--`; una parte sin cabeceras, sin
-  `Content-Disposition: form-data` o sin `name`. Otro `Content-Type` es 415. El preámbulo y el
-  epílogo se ignoran, y el `boundary` puede ir entre comillas.
+  `Content-Disposition: form-data` o sin `name`; un parámetro repetido (`name`, `boundary`) o una
+  lista de parámetros que no se deja leer entera. Otro `Content-Type` es 415. El preámbulo y el
+  epílogo se ignoran, y el `boundary` puede ir entre comillas. Los parámetros de `Content-Type` y
+  de `Content-Disposition` los lee la misma función, `parametros()`, de izquierda a derecha, así que
+  un `boundary=` dentro de otro parámetro entre comillas no cuenta.
 
 ### gzip
 
-Encendido por defecto, como en Java: una respuesta 200 de texto de 1 KiB o más sale comprimida si
-el cliente la acepta. `->comprimir(0)` lo apaga y `->comprimir(4096)` cambia el mínimo. Usa
-`gzencode`, de la extensión `zlib`; un PHP compilado sin ella no comprime.
+Encendido por defecto, como en Java: una respuesta 200 de texto de entre 1 KiB y 1 MiB sale
+comprimida si el cliente la acepta. `->comprimir(desde: 4096, hasta: 4 << 20, cache: 16 << 20)`
+cambia el mínimo, el máximo y lo que se guarda, y `->comprimir(0)` lo apaga. Usa `gzencode` a
+nivel 4, de la extensión `zlib`; un PHP compilado sin ella no comprime.
 
 - **El cliente decide con `Accept-Encoding` y sus pesos:** `gzip`, `x-gzip` o `*` con `q` mayor
   que 0; `gzip;q=0` gana a `*`. Java solo busca la palabra `gzip`, así que a `gzip;q=0` le manda
   gzip.
 - **Qué se comprime:** `text/*`, JSON, JavaScript, XML, XHTML, SVG, WebAssembly y los tipos
-  `+json` y `+xml`, con estado 200 y el cuerpo en memoria. Nunca un 206 ni nada con
-  `Content-Range`, nada que ya traiga `Content-Encoding`, ni un archivo que sale por trozos. Si
-  comprimido no queda más corto, sale tal cual. Java comprime cualquier estado.
+  `+json` y `+xml`, con estado 200 y el cuerpo en memoria. Nunca `text/event-stream`, nada con
+  `Cache-Control: no-transform`, un 206 ni nada con `Content-Range`, nada que ya traiga
+  `Content-Encoding`, ni un archivo que sale por trozos. Si comprimido no queda más corto, sale tal
+  cual. Java comprime cualquier estado y cualquier tamaño.
+- **Más de 1 MiB no se comprime**, porque se comprime en el bucle (ver abajo): un `/descarga` de
+  32 MiB sale tal cual.
+- **Lo estable se comprime una vez.** Una respuesta con `ETag` —todo estático— guarda su versión
+  comprimida, con la suma `xxh128` del cuerpo como clave, hasta 8 MiB en total contados en el
+  presupuesto del proceso; pasado el tope se suelta la más antigua, y si el presupuesto no da, se
+  comprime y no se guarda. Lo que no lleva `ETag` se comprime cada vez y no se guarda: guardar
+  respuestas dinámicas echaría a las estáticas.
+- **`HEAD` no comprime.** Describe la versión sin comprimir, con su `Content-Length`, su `ETag`
+  fuerte y el `Vary`, que es una de las dos que el servidor puede elegir, y así no paga la
+  compresión para tirarla.
 - **`Vary: Accept-Encoding`** va en toda respuesta que se habría comprimido, la reciba el cliente
   comprimida o no, sumado al `Vary` que ya hubiera (`Origin, Accept-Encoding`).
 - **El `ETag` pasa a débil** (`W/"…"`) en la versión comprimida, porque no es la misma serie de
@@ -1300,20 +1332,24 @@ el cliente la acepta. `->comprimir(0)` lo apaga y `->comprimir(4096)` cambia el 
   Java deja el fuerte.
 - **El mismo camino en los dos protocolos:** la compresión es lo último de `Servidor::responder`,
   después de la guardia, así que HTTP/1.1 y HTTP/2 ven la misma respuesta y la longitud es la
-  comprimida. Un `HEAD` también comprime, para anunciar la misma longitud que el `GET`.
+  comprimida.
 
 **BREACH.** Comprimir una respuesta que lleva un secreto (un token CSRF, un identificador) junto a
 algo que el atacante controla deja adivinar el secreto midiendo el tamaño de lo cifrado, letra a
-letra. Solo importa con TLS, que Cero en PHP todavía no habla, pero detrás de un proxy con TLS sí.
+letra. Solo importa con TLS: con `->tls(...)` o detrás de un proxy que lo termina.
 Se deja encendido por paridad con Java y por lo que se gana en HTML y JSON. Cero no pone secretos
 en los cuerpos que escribe él; una aplicación que mete `token_csrf()` en su HTML sí, y esa página
 se protege poniéndole `Content-Encoding` a mano —no se toca lo que ya trae codificación— o
 apagando todo con `->comprimir(0)`.
 
-**La compresión corre en el bucle.** Medido con `gzencode` a nivel 6 en la misma máquina: 1 MiB de
-JSON repetido, 2,7 ms; 8 MiB, 21,8 ms; 32 MiB, 86,6 ms. Lo peor es un texto que no se deja
-comprimir: 1 MiB de octetos al azar, 16,8 ms. Mientras tanto no se atiende a nadie más, como pasa
-con la acción que construyó esa respuesta.
+**La compresión corre en el bucle**, y mientras tanto no se atiende a nadie más. Medido con
+`gzencode` en la misma máquina, sobre 1 MiB de código fuente del repositorio: nivel 1, 6,8 ms y
+290 KB; nivel 4, 11,7 ms y 246 KB; nivel 6, 22,3 ms y 231 KB. El 4 cuesta la mitad que el 6 y
+sale un 6 % más grande. Lo peor es un texto que no se deja comprimir: 1 MiB de octetos al azar,
+16,8 ms a nivel 6. El tope de 1 MiB acota eso por respuesta; antes, un texto de 32 MiB en base64
+costaba 858 ms por petición. Con `ab -k -c 8 -n 2000` contra un `app.js` de 1 MB servido con
+`estaticos`: **38 pet/s** con gzip antes de guardar la versión comprimida, **1 550** después, y
+1 590 sin gzip.
 
 ## Cómo está hecho
 
@@ -1333,9 +1369,9 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | `Datos.php` | `Db`, `Binario`, `Repositorio`, `Migraciones`, `nombre()` para los identificadores y `sentencias()` para partir un guion |
 | `Seguridad.php`, `Saneado.php`, `Validacion.php` | `Guardia` con `Cabeceras`, `Cors`, `Csrf` y `Limitador`; el saneado; `validado` y `Campo` |
 | `Observabilidad.php` | `Registro`, `Salud`, `Metricas`, `Acceso`, y `prefijos()` para las rutas ignoradas y exentas |
-| `Estaticos.php` | `Estaticos`, los tipos por extensión (`MIME`), los rangos (`rango()`) y `Tramo`, el cuerpo que se lee del disco por trozos y que `Conexion` y `Http2` saben mandar |
+| `Estaticos.php` | `Estaticos`, los tipos por extensión (`MIME`), los rangos (`rango()`), `fecha_http()` y `Tramo`, el cuerpo que se lee del disco por trozos; `largo()`, `en_memoria()` y `trozo()` tratan igual una cadena y un `Tramo`, para que `Conexion` y `Http2` no distingan |
 | `Multiparte.php` | `Parte` y `partes()`, que usa `Peticion::partes` |
-| `Compresion.php` | `comprimida()` y `acepta_gzip()`, lo último de `Servidor::responder` |
+| `Compresion.php` | `Gzip`, que decide, comprime y guarda lo estable, y `acepta_gzip()`; `Gzip::comprimir` es lo último de `Servidor::responder` |
 
 `cero.php` los carga. No hay comentarios en el código, como en el resto del repositorio
 (`python3 ../herramientas/comentarios.py --verificar .`); lo que hay que explicar está aquí.
@@ -1371,7 +1407,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las PRUEBAS pruebas propias: unos 15 s, 24 s con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 402 pruebas propias: unos 17 s, 24 s con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
@@ -1420,5 +1456,6 @@ ab -q -k -c 32 -n 50000 http://127.0.0.1:18931/
 - **Subidas que no caben en memoria:** volcar a un archivo temporal las partes grandes según
   llegan, sin juntar el cuerpo entero. Hoy el tope es `limiteCuerpo`.
 - **Estáticos:** varios intervalos en `multipart/byteranges`, servir un `.gz` ya comprimido junto
-  al original, y `sendfile`.
+  al original, y `sendfile`. `fopen` con `n` se ha probado en macOS; en Linux abre igual con
+  `O_NONBLOCK`, pero no se ha medido allí.
 - **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.

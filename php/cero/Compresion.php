@@ -2,26 +2,78 @@
 
 namespace Cero;
 
-const COMPRIMIBLES = '~^(text/|application/(json|javascript|xml|xhtml\+xml|wasm)\b|image/svg\+xml|[a-z]+/[a-z0-9.+-]+\+(json|xml)\b)~i';
+const COMPRIMIBLES = '~^(text/(?!event-stream)|application/(json|javascript|xml|xhtml\+xml|wasm)\b|image/svg\+xml|[a-z]+/[a-z0-9.+-]+\+(json|xml)\b)~i';
+const NIVEL = 4;
 
-function comprimida(Peticion $peticion, Respuesta $respuesta, int $desde): Respuesta
+final class Gzip
 {
-    $cabeceras = array_change_key_case(array_column($respuesta->cabeceras, 1, 0));
-    if ($desde <= 0 || !is_string($respuesta->cuerpo) || strlen($respuesta->cuerpo) < $desde || $respuesta->estado !== 200
-        || isset($cabeceras['content-encoding']) || isset($cabeceras['content-range'])
-        || !preg_match(COMPRIMIBLES, $cabeceras['content-type'] ?? '') || !extension_loaded('zlib')) {
-        return $respuesta;
+    private array $guardadas = [];
+    private int $guardado = 0;
+
+    public function __construct(private readonly Servidor $servidor, public int $desde = 1024, public int $hasta = 1 << 20, public int $cache = 8 << 20)
+    {
     }
-    $variada = sumar($respuesta, [['Vary', 'Accept-Encoding']]);
-    if (!acepta_gzip($peticion->cabecera('accept-encoding'))) {
-        return $variada;
+
+    public function aplica(string $tipo, int $largo, ?string $cache): bool
+    {
+        return $this->desde > 0 && $largo >= $this->desde && $largo <= $this->hasta && preg_match(COMPRIMIBLES, $tipo)
+            && !in_array('no-transform', fichas($cache), true) && extension_loaded('zlib');
     }
-    $comprimido = gzencode($respuesta->cuerpo, 6);
-    if (strlen($comprimido) >= strlen($respuesta->cuerpo)) {
-        return $variada;
+
+    public function acepta(Peticion $peticion): bool
+    {
+        return $peticion->verbo !== 'HEAD' && acepta_gzip($peticion->cabecera('accept-encoding'));
     }
-    $cabeceras = array_map(fn($c) => strcasecmp($c[0], 'ETag') === 0 && !str_starts_with($c[1], 'W/') ? [$c[0], "W/$c[1]"] : $c, $variada->cabeceras);
-    return new Respuesta(200, [...$cabeceras, ['Content-Encoding', 'gzip']], $comprimido);
+
+    public function comprimir(Peticion $peticion, Respuesta $respuesta): Respuesta
+    {
+        $cabeceras = array_change_key_case(array_column($respuesta->cabeceras, 1, 0));
+        if (!is_string($respuesta->cuerpo) || $respuesta->estado !== 200 || isset($cabeceras['content-encoding']) || isset($cabeceras['content-range'])
+            || !$this->aplica($cabeceras['content-type'] ?? '', strlen($respuesta->cuerpo), $cabeceras['cache-control'] ?? null)) {
+            return $respuesta;
+        }
+        $variada = sumar($respuesta, [['Vary', 'Accept-Encoding']]);
+        if (!$this->acepta($peticion)) {
+            return $variada;
+        }
+        $comprimido = $this->comprimido($respuesta->cuerpo, isset($cabeceras['etag']));
+        if (strlen($comprimido) >= strlen($respuesta->cuerpo)) {
+            return $variada;
+        }
+        $cabeceras = array_map(fn($c) => strcasecmp($c[0], 'ETag') === 0 && !str_starts_with($c[1], 'W/') ? [$c[0], "W/$c[1]"] : $c, $variada->cabeceras);
+        return new Respuesta(200, [...$cabeceras, ['Content-Encoding', 'gzip']], $comprimido);
+    }
+
+    private function comprimido(string $cuerpo, bool $estable): string
+    {
+        $clave = hash('xxh128', $cuerpo);
+        if (isset($this->guardadas[$clave])) {
+            $comprimido = $this->guardadas[$clave];
+            unset($this->guardadas[$clave]);
+            return $this->guardadas[$clave] = $comprimido;
+        }
+        $comprimido = gzencode($cuerpo, NIVEL);
+        $largo = strlen($comprimido);
+        if (!$estable || $largo > $this->cache) {
+            return $comprimido;
+        }
+        while ($this->guardado + $largo > $this->cache) {
+            $this->soltar(array_key_first($this->guardadas));
+        }
+        if ($this->servidor->reservar($largo)) {
+            $this->guardadas[$clave] = $comprimido;
+            $this->guardado += $largo;
+        }
+        return $comprimido;
+    }
+
+    private function soltar(string $clave): void
+    {
+        $largo = strlen($this->guardadas[$clave]);
+        unset($this->guardadas[$clave]);
+        $this->guardado -= $largo;
+        $this->servidor->reservar(-$largo);
+    }
 }
 
 function acepta_gzip(?string $cabecera): bool

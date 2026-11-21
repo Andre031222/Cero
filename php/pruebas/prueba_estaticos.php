@@ -6,34 +6,6 @@ use Cero\Respuesta;
 use Cero\Servidor;
 use Cero\Tramo;
 
-function carpeta_de_estaticos(): string
-{
-    static $carpeta = null;
-    if ($carpeta !== null) {
-        return $carpeta;
-    }
-    $base = sys_get_temp_dir() . '/cero-estaticos-' . getmypid();
-    $carpeta = "$base/sitio";
-    @mkdir("$carpeta/sub", 0777, true);
-    @mkdir("$base/fuera", 0777, true);
-    file_put_contents("$carpeta/index.html", '<h1>inicio</h1>');
-    file_put_contents("$carpeta/sub/index.html", '<h1>sub</h1>');
-    file_put_contents("$carpeta/app.3f9a1c2b.js", 'console.log(1)');
-    file_put_contents("$carpeta/estilo.css", 'body{}');
-    file_put_contents("$carpeta/diez.txt", '0123456789');
-    file_put_contents("$carpeta/vacio.txt", '');
-    file_put_contents("$carpeta/a..b.txt", 'puntos');
-    file_put_contents("$carpeta/.env", 'CLAVE=secreta');
-    file_put_contents("$carpeta/grande.bin", str_repeat(implode('', array_map('chr', range(0, 255))), 3 << 12));
-    file_put_contents("$base/fuera/secreto.txt", 'SECRETO');
-    file_put_contents("$base/sitio-secreto.txt", 'SECRETO');
-    @symlink("$base/fuera", "$carpeta/enlace");
-    @symlink("$base/fuera/secreto.txt", "$carpeta/secreto.txt");
-    @symlink("$carpeta/diez.txt", "$carpeta/dentro.txt");
-    register_shutdown_function(fn() => exec('rm -rf ' . escapeshellarg($base)));
-    return $carpeta;
-}
-
 function con_estaticos(bool $spa = false): Servidor
 {
     return callado()->get('/api/hola', fn() => 'hola')->estaticos('/s', carpeta_de_estaticos(), spa: $spa);
@@ -66,7 +38,7 @@ function prueba_estaticos_no_se_sale_de_la_carpeta(): void
         '/s/../sitio-secreto.txt', '/s/..%2fsitio-secreto.txt', '/s/%2e%2e/sitio-secreto.txt', '/s/%2e%2e%2fsitio-secreto.txt',
         '/s/%2E%2E%2F%2E%2E%2Fetc%2Fpasswd', '/s/..%5csitio-secreto.txt', '/s/sub/..%2f..%2fsitio-secreto.txt',
         '/s/enlace/secreto.txt', '/s/secreto.txt', '/s/diez.txt%00.css', '/s/%00', '/s/%2fetc%2fpasswd', '/s//etc/passwd',
-        '/s/.env', '/s/%2eenv', '/s/sub/%2e', '/s/' . str_repeat('a/', 3000) . 'x',
+        '/s/.env', '/s/%2eenv', '/s/sub/%2e', '/s/pista.txt', '/s/tubo.txt', '/s/noleer.bin', '/s/' . str_repeat('a/', 3000) . 'x',
     ];
     foreach ($ataques as $ataque) {
         $r = pedir(con_estaticos(), 'GET', $ataque);
@@ -103,6 +75,10 @@ function prueba_estaticos_304_por_etag_y_por_fecha(): void
     igual(200, pedir(con_estaticos(), 'GET', '/s/estilo.css', [['If-None-Match', '"otra"']])->estado);
     igual(304, pedir(con_estaticos(), 'GET', '/s/estilo.css', [['If-Modified-Since', cabecera($primera, 'Last-Modified')]])->estado);
     igual(200, pedir(con_estaticos(), 'GET', '/s/estilo.css', [['If-Modified-Since', 'Thu, 01 Jan 1970 00:00:00 GMT']])->estado);
+    foreach (['tomorrow', 'now', '+1 year', '2099-01-01', 'Fri, 31 Dec 2099 23:59:59', 'Fri, 31 Dec 2099 23:59:59 UTC', 'Mon, 31 Dec 2099 23:59:59 GMT'] as $fecha) {
+        igual(200, pedir(con_estaticos(), 'GET', '/s/estilo.css', [['If-Modified-Since', $fecha]])->estado, "'$fecha' no es una fecha HTTP");
+    }
+    igual(304, pedir(con_estaticos(), 'GET', '/s/estilo.css', [['If-Modified-Since', 'Thu, 31 Dec 2099 23:59:59 GMT']])->estado, 'IMF-fixdate posterior');
     igual(200, pedir(con_estaticos(), 'GET', '/s/estilo.css', [['If-None-Match', '"otra"'], ['If-Modified-Since', cabecera($primera, 'Last-Modified')]])->estado, 'If-None-Match manda sobre la fecha');
     $salida = hablarle(con_estaticos(), "GET /s/estilo.css HTTP/1.1\r\nHost: x\r\nIf-None-Match: $etiqueta\r\n\r\n");
     cierto(str_starts_with($salida, 'HTTP/1.1 304 Not Modified') && !str_contains($salida, 'Content-Length'), '304 sin cuerpo ni longitud');
@@ -212,16 +188,46 @@ function prueba_estaticos_un_archivo_grande_sale_por_trozos_dentro_del_presupues
     $r = rango_de('bytes=1000-2099999', 'grande.bin');
     igual(206, $r->estado);
     igual(2099000, $r->largo());
-    igual(substr(file_get_contents($ruta), 1000, 2099000), vaciar_tramo($r->cuerpo));
+    igual(substr(file_get_contents($ruta), 1000, 2099000), $r->cuerpo->leer(0, 3 << 20));
+    igual(substr(file_get_contents($ruta), 1010, 5), $r->cuerpo->leer(10, 5), 'se lee desde donde se pide');
 }
 
-function vaciar_tramo(Tramo $tramo): string
+function prueba_estaticos_un_fifo_no_bloquea_el_bucle(): void
 {
-    $salida = '';
-    while ($tramo->resta > 0) {
-        $salida .= $tramo->leer(100000);
+    $antes = hrtime(true);
+    igual(404, pedir(con_estaticos(), 'GET', '/s/tubo.txt')->estado, 'un FIFO no es un archivo');
+    $ruta = sys_get_temp_dir() . '/cero-fifo-' . getmypid();
+    @mkdir($ruta);
+    file_put_contents("$ruta/x.bin", str_repeat('a', 3 << 20));
+    $c = new Conexion(callado()->estaticos('/', $ruta), 0.0);
+    $c->recibir("GET /x.bin HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+    $c->escrito(strlen($c->porcion(PHP_INT_MAX)), 0.0);
+    unlink("$ruta/x.bin");
+    posix_mkfifo("$ruta/x.bin", 0644);
+    lanza(RuntimeException::class, function () use ($c) {
+        while ($c->pendiente()) {
+            $c->escrito(strlen($c->porcion(PHP_INT_MAX)), 0.0);
+        }
+    }, 'un FIFO puesto en lugar del archivo a mitad corta, no cuelga');
+    unlink("$ruta/x.bin");
+    rmdir($ruta);
+    cierto(hrtime(true) - $antes < 2e9, 'sin esperar a nadie');
+}
+
+function prueba_estaticos_lo_que_no_se_puede_leer_es_404_antes_de_las_cabeceras(): void
+{
+    if (posix_getuid() === 0) {
+        return;
     }
-    return $salida;
+    igual(404, pedir(con_estaticos(), 'GET', '/s/noleer.bin')->estado);
+    igual(404, pedir(con_estaticos(), 'GET', '/s/noleer.bin', [['Range', 'bytes=0-9']])->estado, 'tampoco un trozo');
+}
+
+function prueba_estaticos_un_enlace_a_un_oculto_no_lo_sirve(): void
+{
+    $r = pedir(con_estaticos(), 'GET', '/s/pista.txt');
+    igual(404, $r->estado);
+    cierto(!str_contains($r->cuerpo, 'CLAVE'), 'el destino del enlace también pasa la regla del punto');
 }
 
 function prueba_estaticos_un_archivo_que_cambia_a_mitad_corta_la_conexion(): void
@@ -247,7 +253,7 @@ function prueba_estaticos_un_archivo_que_cambia_a_mitad_corta_la_conexion(): voi
 function prueba_estaticos_por_http2_tambien(): void
 {
     $ruta = carpeta_de_estaticos() . '/grande.bin';
-    $par = new Par(con_estaticos(), ajuste(4, 0x7fffffff));
+    $par = new Par(con_estaticos(), ajuste(4, 0x7fffffff) . ajuste(5, 16777215));
     $par->mandar(ventana(0, 0x7fffffff - 65535));
     $h = $par->h;
     $h->recibir(cab(1, bloque('/s/grande.bin')), 0.0);
@@ -259,8 +265,9 @@ function prueba_estaticos_por_http2_tambien(): void
         $salida .= $porcion;
         $h->escrito(strlen($porcion), 0.0);
     }
-    $cuerpo = implode('', array_map(fn($t) => $t['carga'], array_filter(desarmar($salida), fn($t) => $t['tipo'] === Http2::DATA && $t['flujo'] === 1)));
-    igual(md5_file($ruta), md5($cuerpo));
+    $tramas = array_filter(desarmar($salida), fn($t) => $t['tipo'] === Http2::DATA && $t['flujo'] === 1);
+    igual(md5_file($ruta), md5(implode('', array_column($tramas, 'carga'))));
+    cierto(max(array_map(fn($t) => strlen($t['carga']), $tramas)) <= Tramo::TROZO, 'aunque el cliente admita tramas de 16 MiB, cada DATA lee un trozo');
     cierto($maximo < 256 << 10, "h2 no guarda el archivo: $maximo");
     $par = new Par(con_estaticos());
     $par->mandar(cab(3, bloque('/s/diez.txt', 'GET', [['range', 'bytes=-2']])) . cab(5, bloque('/s/diez.txt', 'HEAD')));

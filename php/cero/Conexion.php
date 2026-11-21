@@ -11,6 +11,7 @@ final class Conexion extends Enlace
     private int $enviado = 0;
     private int $pendientes = 0;
     private int $reserva = 0;
+    private int $leido = 0;
     private string $entrada = '';
     private string $fase = 'espera';
     private ?Peticion $peticion = null;
@@ -247,10 +248,12 @@ final class Conexion extends Enlace
     {
         $tramo = $this->cola[0] ?? null;
         if ($tramo instanceof Tramo) {
-            $trozo = $tramo->leer(Tramo::TROZO);
+            $trozo = $tramo->leer($this->leido, Tramo::TROZO);
+            $this->leido += strlen($trozo);
             $this->pendientes += strlen($trozo);
-            if ($tramo->resta === 0) {
+            if ($this->leido === $tramo->largo) {
                 array_shift($this->cola);
+                $this->leido = 0;
             }
             array_unshift($this->cola, $trozo);
         }

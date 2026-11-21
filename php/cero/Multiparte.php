@@ -61,10 +61,7 @@ function partes(Peticion $peticion): array
 
 function frontera(string $tipo): string
 {
-    if (!preg_match('/;\s*boundary\s*=\s*(?:"([^"]+)"|([^\s;"]+))/i', $tipo, $m)) {
-        throw new Rechazo(400, 'multipart sin boundary');
-    }
-    $frontera = $m[1] !== '' ? $m[1] : $m[2];
+    $frontera = parametros(strstr($tipo, ';') ?: '')['boundary'] ?? throw new Rechazo(400, 'multipart sin boundary');
     if (strlen($frontera) > 70 || !preg_match("/^[0-9A-Za-z'()+_,.\/:=? -]*[0-9A-Za-z'()+_,.\/:=?-]$/", $frontera)) {
         throw new Rechazo(400, 'boundary mal formado');
     }
@@ -73,34 +70,39 @@ function frontera(string $tipo): string
 
 function parte(string $cabeza, string $cuerpo, int $desde, int $tamano): Parte
 {
-    $disposicion = null;
-    $tipo = 'text/plain';
+    $campos = [];
     foreach ($cabeza === '' ? [] : explode("\r\n", $cabeza) as $linea) {
         $dos = strpos($linea, ':');
-        if ($dos === false || !preg_match(Http::TOKEN, substr($linea, 0, $dos)) || preg_match(Http::CONTROL, $linea)) {
-            throw new Rechazo(400, 'cabecera de parte mal formada');
+        $nombre = strtolower(substr($linea, 0, (int) $dos));
+        if ($dos === false || !preg_match(Http::TOKEN, $nombre) || preg_match(Http::CONTROL, $linea) || isset($campos[$nombre])) {
+            throw new Rechazo(400, 'cabecera de parte mal formada o repetida');
         }
-        $valor = trim(substr($linea, $dos + 1), " \t");
-        match (strtolower(substr($linea, 0, $dos))) {
-            'content-disposition' => $disposicion = $valor,
-            'content-type' => $tipo = $valor,
-            default => null,
-        };
+        $campos[$nombre] = trim(substr($linea, $dos + 1), " \t");
     }
-    $parametros = $disposicion !== null && preg_match('/^form-data\s*(;.*)?$/i', $disposicion, $m) ? parametros($m[1] ?? '') : [];
+    $parametros = preg_match('/^form-data\s*(;.*)?$/is', $campos['content-disposition'] ?? '', $m) ? parametros($m[1] ?? '') : [];
     if (!isset($parametros['name'])) {
         throw new Rechazo(400, 'parte multipart sin Content-Disposition: form-data con nombre');
     }
     $archivo = $parametros['filename'] ?? null;
-    return new Parte($parametros['name'], $archivo === null ? null : sanear_nombre($archivo, true), $tipo, $cuerpo, $desde, $tamano);
+    $archivo = $archivo === null || $archivo === '' ? $archivo : sanear_nombre($archivo, true);
+    return new Parte($parametros['name'], $archivo, $campos['content-type'] ?? 'text/plain', $cuerpo, $desde, $tamano);
 }
 
 function parametros(string $lista): array
 {
-    preg_match_all('/;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^\s;]*))/', $lista, $pares, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
     $parametros = [];
-    foreach ($pares as $par) {
-        $parametros[strtolower($par[1])] ??= $par[2] === null ? $par[3] : preg_replace('/\\\\(.)/s', '$1', $par[2]);
+    $lista = rtrim($lista, " \t");
+    $desde = 0;
+    while ($desde < strlen($lista)) {
+        if (!preg_match('/\G\s*;\s*([^\s=;"]+)\s*=\s*(?:"([^"]*)"|([^\s;"]*))\s*/', $lista, $m, PREG_UNMATCHED_AS_NULL, $desde)) {
+            throw new Rechazo(400, 'parámetros mal formados');
+        }
+        $nombre = strtolower($m[1]);
+        if (isset($parametros[$nombre])) {
+            throw new Rechazo(400, "el parámetro $nombre está repetido");
+        }
+        $parametros[$nombre] = $m[2] ?? $m[3];
+        $desde += strlen($m[0]);
     }
     return $parametros;
 }

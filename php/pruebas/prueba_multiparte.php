@@ -34,13 +34,15 @@ function prueba_multiparte_campos_y_archivos(): void
         ['Content-Disposition: form-data; name="titulo"', 'hola, qué tal'],
         ["Content-Disposition: form-data; name=\"foto\"; filename=\"../../etc/mi foto.png\"\r\nContent-Type: image/png", $binario],
         ['Content-Disposition: form-data; name="vacio"', ''],
-        ['content-disposition: FORM-DATA; name=sin_comillas; filename="a\\"b.txt"', 'x'],
+        ['content-disposition: FORM-DATA; name=sin_comillas; filename="C:\\fakepath\\a\\b.txt"', 'x'],
+        ['Content-Disposition: form-data; name="nada"; filename=""', ''],
     ]));
     igual(200, $estado);
     igual(['titulo', null, 'text/plain', 14, 'hola, qué tal'], $partes[0]);
     igual(['foto', 'mi_foto.png', 'image/png', strlen($binario), md5($binario)], $partes[1], 'el nombre pasa por sanear_nombre');
     igual(['vacio', null, 'text/plain', 0, ''], $partes[2]);
-    igual(['sin_comillas', 'a_b.txt'], array_slice($partes[3], 0, 2));
+    igual(['sin_comillas', 'b.txt'], array_slice($partes[3], 0, 2), 'la barra invertida no escapa: se toma el último segmento');
+    igual(['nada', ''], array_slice($partes[4], 0, 2), 'un archivo sin elegir llega con nombre vacío, distinto de un campo');
     $p = callado()->post('/f', fn(Peticion $p) => [$p->parte('foto')?->contenido() === $binario, $p->parte('nada')]);
     igual('[true,null]', pedir($p, 'POST', '/f', [['Content-Type', 'multipart/form-data; boundary="XyZ"']], formulario([["Content-Disposition: form-data; name=\"foto\"; filename=\"f\"", $binario]]))->cuerpo);
 }
@@ -51,6 +53,9 @@ function prueba_multiparte_preambulo_epilogo_y_frontera_entre_comillas(): void
     [$estado, $partes] = subir($cuerpo, 'multipart/form-data; charset=utf-8; boundary="a b:c"');
     igual(200, $estado);
     igual('1', $partes[0][4]);
+    [$estado, $partes] = subir(formulario([['Content-Disposition: form-data; name="a"', '2']]), 'multipart/form-data; foo="; boundary=falso"; boundary=XyZ');
+    igual(200, $estado, 'un boundary dentro de otro parámetro entre comillas no cuenta');
+    igual('2', $partes[0][4]);
 }
 
 function prueba_multiparte_lo_mal_formado_es_400(): void
@@ -70,6 +75,11 @@ function prueba_multiparte_lo_mal_formado_es_400(): void
         'delimitador pegado a la parte' => ["--XyZbasura\r\n", null],
         'cuerpo vacío' => ['', null],
         'termina tras el delimitador' => ['--XyZ', null],
+        'Content-Disposition repetida' => [formulario([["Content-Disposition: form-data; name=\"a\"\r\nContent-Disposition: form-data; name=\"b\"", '1']]), null],
+        'name repetido' => [formulario([['Content-Disposition: form-data; name="a"; name="b"', '1']]), null],
+        'comilla escapada' => [formulario([['Content-Disposition: form-data; name="a"; filename="x\\"y.txt"', '1']]), null],
+        'parámetros con basura' => [formulario([['Content-Disposition: form-data; name="a" basura', '1']]), null],
+        'boundary repetido' => [$bien, 'multipart/form-data; boundary=XyZ; boundary=otro'],
         'cabeceras de más de 8 KiB' => [formulario([["Content-Disposition: form-data; name=\"a\"\r\nX-Relleno: " . str_repeat('r', 9000), '1']]), null],
     ];
     foreach ($casos as $que => [$cuerpo, $tipo]) {

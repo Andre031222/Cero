@@ -213,3 +213,36 @@ function corta(string $octetos, int $flujo, int $codigo, string $que, ?Par $par 
     cierto($par->viva(), "$que: la conexión sigue");
     return $par;
 }
+
+function carpeta_de_estaticos(): string
+{
+    static $carpeta = null;
+    if ($carpeta !== null) {
+        return $carpeta;
+    }
+    $base = sys_get_temp_dir() . '/cero-estaticos-' . getmypid();
+    $carpeta = "$base/sitio";
+    @mkdir("$carpeta/sub", 0777, true);
+    @mkdir("$base/fuera", 0777, true);
+    file_put_contents("$carpeta/index.html", '<h1>inicio</h1>');
+    file_put_contents("$carpeta/sub/index.html", '<h1>sub</h1>');
+    file_put_contents("$carpeta/app.3f9a1c2b.js", 'console.log(1)');
+    file_put_contents("$carpeta/estilo.css", 'body{}');
+    file_put_contents("$carpeta/diez.txt", '0123456789');
+    file_put_contents("$carpeta/vacio.txt", '');
+    file_put_contents("$carpeta/a..b.txt", 'puntos');
+    file_put_contents("$carpeta/.env", 'CLAVE=secreta');
+    file_put_contents("$carpeta/grande.bin", str_repeat(implode('', array_map('chr', range(0, 255))), 3 << 12));
+    file_put_contents("$carpeta/largo.css", str_repeat('a{color:red}', 500));
+    file_put_contents("$carpeta/noleer.bin", str_repeat('n', 2 << 20));
+    chmod("$carpeta/noleer.bin", 0);
+    posix_mkfifo("$carpeta/tubo.txt", 0644);
+    file_put_contents("$base/fuera/secreto.txt", 'SECRETO');
+    file_put_contents("$base/sitio-secreto.txt", 'SECRETO');
+    @symlink("$base/fuera", "$carpeta/enlace");
+    @symlink("$base/fuera/secreto.txt", "$carpeta/secreto.txt");
+    @symlink("$carpeta/diez.txt", "$carpeta/dentro.txt");
+    @symlink("$carpeta/.env", "$carpeta/pista.txt");
+    register_shutdown_function(fn() => exec('rm -rf ' . escapeshellarg($base)));
+    return $carpeta;
+}

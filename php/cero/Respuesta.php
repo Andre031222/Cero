@@ -70,7 +70,7 @@ final class Respuesta
 
     public function largo(): int
     {
-        return $this->cuerpo instanceof Tramo ? $this->cuerpo->resta : strlen($this->cuerpo);
+        return largo($this->cuerpo);
     }
 
     public function llevaCuerpo(): bool
