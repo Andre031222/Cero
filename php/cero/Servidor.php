@@ -482,7 +482,7 @@ function positivos(array $valores, string $de = ''): void
 {
     foreach ($valores as $nombre => $valor) {
         if (!($valor > 0) || !is_finite($valor)) {
-            throw new InvalidArgumentException("$nombre$de tiene que ser mayor que 0, y es $valor");
+            throw new InvalidArgumentException("$nombre$de tiene que ser mayor que 0, y es " . var_export($valor, true));
         }
     }
 }

@@ -13,6 +13,7 @@ use Throwable;
 const NIVELES = ['TRAZA', 'DEPURA', 'INFO', 'AVISO', 'ERROR', 'NADA'];
 const SIN_RUTA = '(sin ruta)';
 const MUESTRAS = 1024;
+const CLF = '/["\\\\]|[^\x21-\x7e]/';
 const ESCAPABLE = '/\\\\|[\x00-\x1f\x7f]|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}|[\x80-\xff]/';
 
 function escapar(string $linea): string
@@ -61,13 +62,17 @@ function interpolar(string $plantilla, mixed ...$valores): string
     return $salida;
 }
 
-function prefijos(array $caminos): ?string
+function prefijos(array $caminos): Closure
 {
     $prefijos = array_map(fn($camino) => implode('/', trozos($camino)), $caminos);
     if (in_array('', $prefijos, true)) {
         throw new InvalidArgumentException('la raíz casa con todos los caminos');
     }
-    return $prefijos ? '#^/*(?:' . implode('|', array_map(fn($p) => preg_quote($p, '#'), $prefijos)) . ')(?:/|$)#' : null;
+    if (!$prefijos) {
+        return fn(string $camino) => false;
+    }
+    $patron = '#^/*(?:' . implode('|', array_map(fn($p) => preg_quote($p, '#'), $prefijos)) . ')(?:/|$)#';
+    return fn(string $camino) => preg_match($patron, $camino) === 1;
 }
 
 final class Sumidero
@@ -75,7 +80,7 @@ final class Sumidero
     private mixed $destino;
     private string $bufer = '';
 
-    public function __construct(mixed $destino, $flujo, private readonly bool $diferido = false)
+    public function __construct(mixed $destino, $flujo, private readonly int $tope = 0)
     {
         if (is_string($destino)) {
             $archivo = @fopen($destino, 'a');
@@ -95,7 +100,7 @@ final class Sumidero
     {
         if (!$this->destino instanceof Closure) {
             $this->bufer .= "$linea\n";
-            if (!$this->diferido || strlen($this->bufer) > 65536) {
+            if (strlen($this->bufer) > $this->tope) {
                 $this->vaciar();
             }
             return;
@@ -172,9 +177,7 @@ final class Salud
         public readonly float $reposo = 10,
         public readonly float $vigencia = 5,
     ) {
-        if (!($plazo > 0) || !($reposo > 0) || !($vigencia > 0) || !is_finite($plazo + $reposo + $vigencia)) {
-            throw new InvalidArgumentException('el plazo, el reposo y la vigencia de la salud tienen que ser mayores que 0 y finitos');
-        }
+        positivos(['plazo' => $plazo, 'reposo' => $reposo, 'vigencia' => $vigencia], ' de la salud');
         $this->arranque = hrtime(true);
     }
 
@@ -243,19 +246,19 @@ final class Metricas
 {
     private const CUANTILES = ['0.5' => 50, '0.95' => 95, '0.99' => 99];
 
-    private readonly ?string $ignoradas;
+    private readonly Closure $ignorada;
     private array $series = [];
     private readonly int $arranque;
 
     public function __construct(array $ignoradas = [])
     {
-        $this->ignoradas = prefijos($ignoradas);
+        $this->ignorada = prefijos($ignoradas);
         $this->arranque = hrtime(true);
     }
 
     public function anotar(?string $patron, string $camino, int $estado, float $milisegundos): void
     {
-        if ($this->ignoradas !== null && preg_match($this->ignoradas, $camino)) {
+        if (($this->ignorada)($camino)) {
             return;
         }
         $serie = $this->series[$patron ?? SIN_RUTA] ??= new Serie();
@@ -308,15 +311,15 @@ final class Metricas
 
 final class Acceso
 {
-    private readonly ?string $ignoradas;
+    private readonly Closure $ignorada;
     private readonly Sumidero $sumidero;
     private int $segundo = 0;
     private string $fecha = '';
 
     public function __construct(mixed $destino = null, array $ignoradas = [], public readonly bool $personales = true, public readonly bool $cliente = false)
     {
-        $this->ignoradas = prefijos($ignoradas);
-        $this->sumidero = new Sumidero($destino, STDOUT, true);
+        $this->ignorada = prefijos($ignoradas);
+        $this->sumidero = new Sumidero($destino, STDOUT, 65536);
     }
 
     public function vaciar(): void
@@ -326,13 +329,13 @@ final class Acceso
 
     public function anotar(?Peticion $peticion, int $estado, int $octetos, ?string $cliente): void
     {
-        if ($peticion !== null && $this->ignoradas !== null && preg_match($this->ignoradas, $peticion->camino)) {
+        if ($peticion !== null && ($this->ignorada)($peticion->camino)) {
             return;
         }
         $destino = $this->personales ? $peticion?->destino : $peticion?->camino;
         $usuario = $this->personales && $peticion?->usuario !== null && $peticion->usuario !== '' ? clf($peticion->usuario) : '-';
         $host = $this->cliente && $cliente !== null ? clf($cliente) : '-';
-        $linea = $peticion === null ? '-' : clf("{$peticion->verbo} $destino {$peticion->version}", true);
+        $linea = $peticion === null ? '-' : implode(' ', array_map(clf(...), [$peticion->verbo, $destino, $peticion->version]));
         if ($this->segundo !== ($ahora = time())) {
             $this->segundo = $ahora;
             $this->fecha = gmdate('d/M/Y:H:i:s', $ahora) . ' +0000';
@@ -341,11 +344,10 @@ final class Acceso
     }
 }
 
-function clf(string $valor, bool $espacio = false): string
+function clf(string $valor): string
 {
-    $patron = $espacio ? '/["\\\\]|[^\x20-\x7e]/' : '/["\\\\]|[^\x21-\x7e]/';
-    if (!preg_match($patron, $valor)) {
+    if (!preg_match(CLF, $valor)) {
         return $valor;
     }
-    return preg_replace_callback($patron, fn($m) => $m[0] === '"' || $m[0] === '\\' ? "\\$m[0]" : sprintf('\x%02x', ord($m[0])), $valor);
+    return preg_replace_callback(CLF, fn($m) => $m[0] === '"' || $m[0] === '\\' ? "\\$m[0]" : sprintf('\x%02x', ord($m[0])), $valor);
 }

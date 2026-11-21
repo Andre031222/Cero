@@ -13,12 +13,12 @@ const RESERVADOS = ['con', 'prn', 'aux', 'nul', 'com1', 'com2', 'com3', 'com4', 
 
 function sanear_html(string $html): string
 {
-    return sanear($html, true);
+    return sanear($html, PERMITIDAS);
 }
 
 function sanear_texto(string $html): string
 {
-    return sanear($html, false);
+    return sanear($html, []);
 }
 
 function sanear_nombre(string $nombre, bool $unicode = false): string
@@ -40,7 +40,7 @@ function sanear_nombre(string $nombre, bool $unicode = false): string
     return $limpio;
 }
 
-function sanear(string $html, bool $marcado): string
+function sanear(string $html, array $permitidas): string
 {
     $salida = '';
     $abiertas = [];
@@ -79,7 +79,7 @@ function sanear(string $html, bool $marcado): string
             } while ($cima !== $nombre);
         } elseif (in_array($nombre, CON_CONTENIDO, true)) {
             $pos = cierre($html, $nombre, $pos);
-        } elseif ($marcado && in_array($nombre, PERMITIDAS, true) && ($nombre === 'br' || count($abiertas) < HONDURA)) {
+        } elseif (in_array($nombre, $permitidas, true) && ($nombre === 'br' || count($abiertas) < HONDURA)) {
             $salida .= "<$nombre" . ($nombre === 'a' ? atributos_de_enlace($m[3]) : '') . '>';
             if ($nombre === 'br') {
                 continue;

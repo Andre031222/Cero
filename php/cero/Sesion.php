@@ -178,14 +178,6 @@ function fundir(array $atributos, array $cambios): array
     return $atributos;
 }
 
-function plazos_validos(float $inactividad, float $vida, int $maximo): void
-{
-    foreach (['inactividad' => $inactividad, 'vida' => $vida, 'maximo' => $maximo] as $nombre => $valor) {
-        if (!($valor > 0) || !is_finite($valor)) {
-            throw new InvalidArgumentException("$nombre de las sesiones tiene que ser un número mayor que 0");
-        }
-    }
-}
 
 final class Memoria implements Almacen
 {
@@ -202,7 +194,7 @@ final class Memoria implements Almacen
         private readonly float $vida = VIDA,
         private readonly int $maximo = 100000,
     ) {
-        plazos_validos($inactividad, $vida, $maximo);
+        positivos(['inactividad' => $inactividad, 'vida' => $vida, 'maximo' => $maximo], ' de las sesiones');
     }
 
     public function atar(Servidor $servidor): void
@@ -325,7 +317,7 @@ final class Tabla implements Almacen
         if (!preg_match('/^(?!sqlite_)[A-Za-z_][A-Za-z0-9_]{0,62}\z/i', $tabla)) {
             throw new InvalidArgumentException("nombre de tabla no admitido: '$tabla'");
         }
-        plazos_validos($inactividad, $vida, $maximo);
+        positivos(['inactividad' => $inactividad, 'vida' => $vida, 'maximo' => $maximo], ' de las sesiones');
         if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             throw new RuntimeException('este PHP no trae pdo_sqlite, que la Tabla de sesiones necesita');
         }
@@ -339,7 +331,7 @@ final class Tabla implements Almacen
     public function recuperar(string $id): ?Sesion
     {
         $ahora = microtime(true);
-        $fila = $this->ejecutar("SELECT atributos, creada, tocada FROM \"$this->tabla\" WHERE id = ?", [$id])->fetch(PDO::FETCH_NUM);
+        $fila = $this->fila($id);
         if ($fila === false) {
             return null;
         }
@@ -366,7 +358,7 @@ final class Tabla implements Almacen
                 $this->filas++;
                 return $id;
             }
-            $fila = $this->ejecutar("SELECT atributos, creada, tocada FROM \"$this->tabla\" WHERE id = ?", [$desde])->fetch(PDO::FETCH_NUM);
+            $fila = $this->fila($desde);
             if ($fila === false || $this->vencida($fila[1], $fila[2], $ahora)) {
                 $this->borrar($desde);
                 $id = null;
@@ -385,6 +377,11 @@ final class Tabla implements Almacen
     public function borrar(string $id): void
     {
         $this->filas -= $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE id = ?", [$id])->rowCount();
+    }
+
+    private function fila(string $id): array|false
+    {
+        return $this->ejecutar("SELECT atributos, creada, tocada FROM \"$this->tabla\" WHERE id = ?", [$id])->fetch(PDO::FETCH_NUM);
     }
 
     private function escribir(string $orden, string $id, callable $valores): string

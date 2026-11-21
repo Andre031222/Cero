@@ -2,6 +2,7 @@
 
 namespace Cero;
 
+use Closure;
 use InvalidArgumentException;
 
 const SEGUROS = ['GET', 'HEAD', 'OPTIONS', 'TRACE'];
@@ -84,23 +85,23 @@ final class Cors
 
     private function admite(string $metodo, string $cabeceras): bool
     {
-        $pedidas = array_filter(array_map(fn($c) => strtolower(trim($c)), explode(',', $cabeceras)));
+        $pedidas = array_filter(fichas($cabeceras));
         return in_array($metodo, $this->metodos, true) && !array_diff($pedidas, $this->admitidas);
     }
 }
 
 final class Csrf
 {
-    private readonly ?string $exentas;
+    private readonly Closure $exenta;
 
     public function __construct(array $exentas = [])
     {
-        $this->exentas = prefijos($exentas);
+        $this->exenta = prefijos($exentas);
     }
 
     public function admite(Peticion $peticion): bool
     {
-        if (in_array($peticion->verbo, SEGUROS, true) || ($this->exentas !== null && preg_match($this->exentas, $peticion->camino))) {
+        if (in_array($peticion->verbo, SEGUROS, true) || ($this->exenta)($peticion->camino)) {
             return true;
         }
         $esperado = $peticion->sesion()?->leer(CSRF);
@@ -131,11 +132,7 @@ final class Limitador
 
     public function __construct(public readonly int $cupo, private readonly float $ventana, private readonly int $maximo = 100000)
     {
-        foreach (['cupo' => $cupo, 'ventana' => $ventana, 'maximo' => $maximo] as $nombre => $valor) {
-            if (!($valor > 0) || !is_finite($valor)) {
-                throw new InvalidArgumentException("$nombre del limitador tiene que ser mayor que 0");
-            }
-        }
+        positivos(['cupo' => $cupo, 'ventana' => $ventana, 'maximo' => $maximo], ' del limitador');
     }
 
     public function atar(Servidor $servidor): void
@@ -251,6 +248,5 @@ function sumar(Respuesta $respuesta, array $extra): Respuesta
 
 function vary(string $actual, string $mas): string
 {
-    $tokens = array_map(fn($t) => strtolower(trim($t)), explode(',', $actual));
-    return in_array(strtolower($mas), $tokens, true) ? $actual : "$actual, $mas";
+    return in_array(strtolower($mas), fichas($actual), true) ? $actual : "$actual, $mas";
 }
