@@ -54,6 +54,9 @@ $servidor = Servidor::vacio()
         $registro->escribir($nivel, 'conforme', 'valor={} y {}', [$valor]);
         return null;
     });
+if ($entorno('CERO_CONF_CERTIFICADO') !== null) {
+    $servidor->tls($entorno('CERO_CONF_CERTIFICADO'), (string) $entorno('CERO_CONF_CLAVE'));
+}
 if (isset($argv[2])) {
     $plazo = (int) $argv[2] / 1000;
     $servidor->plazos(espera: $plazo, inactividad: 2 * $plazo);
@@ -61,7 +64,7 @@ if (isset($argv[2])) {
 try {
     $servidor->validar();
 } catch (InvalidArgumentException $fallo) {
-    fwrite(STDERR, "cero no arranca: plazo inválido: {$fallo->getMessage()}\n");
+    fwrite(STDERR, "cero no arranca: {$fallo->getMessage()}\n");
     exit(2);
 }
 $puerto = (int) ($argv[1] ?? 8777);

@@ -5,11 +5,12 @@ código de otro lenguaje: la referencia son los requisitos numerados, y el juez 
 vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje está escrito quien
 responde.
 
-**Estado: completa.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad, y una capa de datos sobre PDO. **23 de 23 vectores del banco**, 11 de 11 ataques,
-h2spec 145 de 146, 359 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El
-framework son 17 archivos y 4 666 líneas en `cero/`; las pruebas, 15 archivos y 5 002 líneas en
-`pruebas/` (`wc -l cero/*.php pruebas/*.php`).
+**Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
+seguridad transversal y observabilidad, y una capa de datos sobre PDO. **23 de 23 vectores del
+banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre TLS, 369 pruebas
+propias y 177 requisitos citados en ellas, todos los aplicables. El framework son 18 archivos
+y 4 768 líneas en `cero/`; las pruebas, 16 archivos y 5 278 líneas en `pruebas/` (`wc -l
+cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -20,8 +21,10 @@ framework son 17 archivos y 4 666 líneas en `cero/`; las pruebas, 15 archivos y
 | 5 | Salud, registro por niveles, métricas de Prometheus y acceso en CLF | `OBS-001`–`OBS-023` |
 | datos | `Db` sobre PDO, transacciones con puntos de guardado, `Repositorio` y `Migraciones`, probados en SQLite, PostgreSQL 16 y MySQL 8 | sin requisitos en `spec/` |
 | h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-055` |
+| tls | HTTPS con TLS 1.2 y 1.3, h2 por ALPN y certificado que se cambia sin reiniciar | h2spec 146 de 146 sobre TLS · `SES-009` y `SEG-005` por el socket |
 
-Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*). Ni
+Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*, y
+`openssl` para TLS). Ni
 Composer, ni PHPUnit, ni php-fpm, ni Apache, ni `php -S`: Cero trae su propio servidor, como en los
 otros lenguajes.
 
@@ -259,7 +262,7 @@ curl --http2 127.0.0.1:8777/rut/a/7                     # x=7, tras un 101
   respuesta del flujo 1; después se espera el preámbulo, y uno malo recibe GOAWAY `PROTOCOL_ERROR`.
   Tampoco hay ascenso si la conexión tiene algo pendiente de mandar, que solo pasa con un
   `100 Continue` que el cliente aún no ha leído.
-- **ALPN sobre TLS** no está: este servidor no habla TLS.
+- **ALPN sobre TLS**, en [TLS](#tls). Sobre TLS no hay ni conocimiento previo ni `Upgrade: h2c`.
 
 El contrato no tiene todavía requisitos numerados para el ascenso, así que sus pruebas, en
 `prueba_h2c.php`, no citan ninguno; cada regla tiene la suya (`solo_se_asciende_desde_http11`,
@@ -362,6 +365,103 @@ como los demás.
 - **El GOAWAY del cliente** se comprueba y no cambia nada: se siguen atendiendo sus flujos.
 - **Medio cierre del cliente**: si cierra su mitad de escritura, se manda lo que ya estaba en la
   cola del socket y se cierra; los cuerpos que esperaban crédito se descartan.
+
+## TLS
+
+```php
+Servidor::vacio()
+    ->tls('/etc/cero/certificado.pem', '/etc/cero/clave.pem')
+    ->get('/', fn() => 'hola')
+    ->escuchar(8443);
+```
+
+Hace falta la extensión `openssl`, que viene con PHP casi siempre (`php -m | grep openssl`). Está
+probado con PHP 8.5.10 y OpenSSL 3.6.3 (`php -r 'echo OPENSSL_VERSION_TEXT;'`).
+
+**En el mismo bucle.** El oyente sigue siendo `tcp://`, no `ssl://`, porque `ssl://` hace el saludo
+dentro de `stream_socket_accept` y bloquea. Cada conexión aceptada empieza como un `Saludo`, que
+llama a `stream_socket_enable_crypto` con el socket en modo no bloqueante cada vez que
+`stream_select` dice que hay algo que leer. Si devuelve `0`, faltan octetos y se espera; si
+devuelve `false`, se cierra; si termina, mira qué protocolo eligió ALPN y pone en su lugar un
+`Http2` o una `Conexion`, en el mismo turno, que lee lo que ya hubiera llegado.
+
+- **Plazo y tope.** El saludo entero tiene `plazoCabecera` (10 s) contado desde que se acepta, y
+  no se alarga con cada octeto: un cliente mudo y uno que manda el ClientHello octeto a octeto se
+  cierran a los 10 s. Un saludo a medias ocupa un sitio de `maximoConexiones`, como cualquier
+  conexión. Con el tope lleno, en TLS se cierra sin el `503`, que saldría en claro.
+- **Versiones y cifrados.** TLS 1.2 y 1.3, nada más viejo. Para 1.2, `ECDHE+AESGCM:ECDHE+CHACHA20`:
+  secreto hacia adelante y cifrado autenticado, ninguno de la lista negra de HTTP/2 (RFC 9113
+  §9.2.2); los de 1.3 son los de OpenSSL. Sin compresión (CRIME) y sin certificado de cliente.
+- **ALPN.** Se anuncian `h2` y `http/1.1`, en ese orden. PHP sí elige protocolo del lado del
+  servidor (`alpn_protocols` en el contexto) y dice cuál quedó en
+  `stream_get_meta_data($socket)['crypto']['alpn_protocol']`. Con `h2`, la conexión es un `Http2`
+  desde el primer octeto; con `http/1.1` o sin ALPN, una `Conexion`.
+- **Ni `Upgrade: h2c` ni conocimiento previo sobre TLS.** `h2c` es HTTP/2 en claro (RFC 7540 §3.3);
+  para h2 sobre TLS está ALPN. El `Upgrade` se ignora y la petición se atiende en HTTP/1.1, y el
+  preámbulo es una petición más, que recibe `505`.
+- **`Peticion->segura`** vale `true`: la cookie de sesión sale `Secure` (`SES-009`) y sale HSTS
+  (`SEG-005`). En claro sigue en `false`.
+- **Un registro partido no es un cierre.** Si un registro TLS llega en dos paquetes, `fread`
+  devuelve `''` sin que el otro lado haya cerrado. Por eso `Servidor::atender` mira `feof` antes de
+  dar la conexión por terminada; en claro, un `''` tras `stream_select` ya era el fin, y `feof` lo
+  confirma.
+
+**El certificado se cambia sin reiniciar, y sin código.** PHP crea un contexto de OpenSSL por
+conexión y lee `local_cert` y `local_pk` del disco en cada saludo: basta con cambiar los archivos,
+sin señal ni reinicio. Las conexiones abiertas siguen con el viejo; la siguiente ya lleva el nuevo.
+Hay que cambiarlos con `rename`, que es atómico (certbot lo hace con enlaces): copiar encima deja un
+instante en que un saludo lee medio archivo, o el certificado nuevo con la clave vieja, y ese saludo
+falla. El precio es leer dos PEM por conexión nueva.
+
+**Un par malo no arranca.** `validar()`, que corre `escuchar`, lanza `InvalidArgumentException`
+con la ruta si el certificado no existe o no es PEM, si la clave no existe, no es PEM o lleva
+contraseña, o si no son pareja. `conforme.php` lo dice en una línea (`cero no arranca: la clave
+… no corresponde al certificado …`) y sale con 2.
+
+`conforme.php` habla TLS si se le dan `CERO_CONF_CERTIFICADO` y `CERO_CONF_CLAVE`:
+
+```bash
+cd php
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+    -keyout /tmp/cero.key -out /tmp/cero.crt
+CERO_CONF_CERTIFICADO=/tmp/cero.crt CERO_CONF_CLAVE=/tmp/cero.key php conforme.php 8443 &
+h2spec -t -k -h 127.0.0.1 -p 8443 --timeout 5        # 146 tests, 146 passed
+curl -k --http2 https://127.0.0.1:8443/rut/a/7       # x=7, por h2
+curl -k --http1.1 -I https://127.0.0.1:8443/         # con Strict-Transport-Security
+```
+
+h2spec da 146 de 146 sobre TLS: el `3.5.2` que en claro no se va a arreglar aquí sí pasa, porque
+una conexión que eligió `h2` por ALPN no puede ser HTTP/1.1 y un preámbulo malo recibe GOAWAY.
+
+`prueba_tls.php` genera dos certificados con `openssl req` en una carpeta temporal y arranca el
+servidor en otro proceso: una petición por TLS con su cookie `Secure` y su HSTS, TLS 1.0 y 1.1
+rechazados por versión (`openssl s_client -tls1_1`), h2 y http/1.1 por ALPN con `curl`, `Upgrade:
+h2c` y preámbulo ignorados, 4 MiB por HTTP/1.1 y por h2, dos peticiones en un mismo registro, un
+registro partido en dos paquetes, HTTP en claro al puerto TLS (se cierra enseguida y el servidor
+sigue), un cliente mudo y otro que saluda octeto a octeto (llenan el tope y se cierran al plazo), el
+cambio de certificado con `rename` y los cuatro pares malos.
+
+Caudal con `ab -k -c 32 -n 50000`, `conforme.php`, en el Apple M1 Pro con macOS 26.6.2, PHP 8.5.10
+y OpenSSL 3.6.3, en la misma corrida: en claro, 30 200 y 31 100 pet/s; sobre TLS 1.2
+(`ECDHE-ECDSA-AES256-GCM-SHA384`), 27 000 y 28 300. Con una conexión nueva por petición (`ab -c 1
+-n 2000`, sin `-k`), entre 187 y 222 pet/s en dos corridas, alternadas con otras dos contra
+`openssl s_server -www` con el mismo certificado, que dio entre 107 y 245: el saludo cuesta lo que
+cuesta en OpenSSL. La máquina no estaba en reposo, y se nota en la dispersión.
+
+```bash
+CERO_CONF_CERTIFICADO=/tmp/cero.crt CERO_CONF_CLAVE=/tmp/cero.key php conforme.php 18932 > /dev/null 2>&1 &
+ab -q -k -c 32 -n 50000 https://127.0.0.1:18932/
+```
+
+Lo que no hay:
+
+- **Certificado de cliente** (TLS mutuo), **SNI con varios certificados** y **OCSP stapling**.
+- **Claves con contraseña.** Se rechazan al arrancar; habría que pasar `passphrase` al contexto.
+- **Un par malo puesto en caliente** no se detecta: los saludos fallan, en silencio, hasta que se
+  arregla. Comprobarlo al cambiar pediría vigilar los archivos o guardar una copia de la clave.
+- **Un saludo que espera para escribir.** Solo se vigila la lectura: si el cliente no lee el
+  ServerHello y el búfer de envío se llena, el saludo espera a que el cliente mande algo, o al
+  plazo.
 
 ## Sesiones
 
@@ -1064,6 +1164,7 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | `Servidor.php` | la configuración, el bucle (`escuchar`, `vuelta`, `vigilar`, `atender`), `responder` —guardia, middleware, sesión, manejadores de error— y `rehusada()`, de donde sale toda respuesta de error que no escribe la aplicación. `positivos()` comprueba los ajustes numéricos de servidor, sesiones, limitador y salud |
 | `Enlace.php` | lo que comparten `Conexion` y `Http2`: la cuenta en el presupuesto del proceso, el plazo de escritura que se reinicia cada 16 KiB, y el camino de una respuesta (`contestar`, `rechazada`): validación de estado y cabeceras con `Respuesta::campos`, presupuesto y observación, una línea de acceso y sus métricas por petición o por flujo |
 | `Http.php` | el parser de HTTP/1.1 (`Http::cabeza`, `Trozos`) y las reglas que usa también HTTP/2: el método (`token`, `destino`), el destino, el `Content-Length` (`longitud`) y los caracteres de control (`CONTROL`) |
+| `Tls.php` | `Tls`, las opciones del contexto y la comprobación del par al arrancar, y `Saludo`, la conexión mientras dura el saludo TLS |
 | `Conexion.php` | una conexión HTTP/1.1, como máquina de estados: recibe octetos y una hora, deja en cola lo que sale y, si ve el preámbulo o un `Upgrade: h2c`, deja el relevo en `$relevo`, que `Servidor::atender` pone en su lugar en el mismo turno |
 | `Http2.php`, `Hpack.php` | la conexión HTTP/2 entera, con la misma forma que `Conexion`, y HPACK |
 | `Peticion.php`, `Respuesta.php` | lo que ve la aplicación; `fichas()` parte las listas separadas por comas de `Connection`, `Upgrade`, `Transfer-Encoding`, `Vary` y CORS |
@@ -1107,7 +1208,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 359 pruebas propias: unos 11 s, 20 s con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 369 pruebas propias: unos 15 s, 24 s con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
@@ -1140,8 +1241,6 @@ ab -q -k -c 32 -n 50000 http://127.0.0.1:18931/
   salida para una acción, una comprobación de salud o un candado de SQLite que bloquean el bucle.
   Con varios procesos, cada uno tendría sus métricas, sus cuentas del limitador y su `Memoria` de
   sesiones; `Tabla` sí se comparte.
-- **TLS:** sin él no hay HSTS ni cookie `Secure` por el socket, ni ALPN, y ningún navegador llega
-  por HTTP/2.
 - **Detrás de un proxy** todas las peticiones llegan de la misma dirección y comparten cupo. Leer
   `X-Forwarded-For` solo vale si el proxy es de confianza, y eso lo tiene que decir la aplicación.
 - **Un almacén de sesiones entre máquinas**, que con `Almacen` es una clase de tres métodos.

@@ -11,6 +11,7 @@ abstract class Enlace
     public bool $cerrando = false;
     public bool $cortada = false;
     public bool $finLectura = false;
+    public bool $segura = false;
     public float $limiteLectura;
     public float $limiteEscritura = INF;
     private int $cuenta = 0;
@@ -80,6 +81,7 @@ abstract class Enlace
     protected function contestar(Peticion $peticion, int $inicio): array
     {
         $peticion->cliente = $this->cliente;
+        $peticion->segura = $this->segura;
         $respuesta = $this->servidor->responder($peticion);
         $sana = true;
         try {

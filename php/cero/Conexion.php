@@ -112,7 +112,7 @@ final class Conexion extends Enlace
                     if ($this->pendiente() || $this->entrada === '') {
                         return;
                     }
-                    if (!$this->estrenada && Http2::conPreambulo($this->entrada)) {
+                    if (!$this->estrenada && !$this->segura && Http2::conPreambulo($this->entrada)) {
                         if (strlen($this->entrada) >= strlen(Http2::PREAMBULO)) {
                             $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $this->cliente));
                         }
@@ -192,7 +192,7 @@ final class Conexion extends Enlace
         $this->peticion = $this->trozos = null;
         $this->reserva = 0;
         $this->fase = 'espera';
-        $ajustes = $this->pendiente() ? null : Http2::ascenso($peticion);
+        $ajustes = $this->pendiente() || $this->segura ? null : Http2::ascenso($peticion);
         if ($ajustes !== null) {
             $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $this->cliente, $peticion, $ajustes));
             return;

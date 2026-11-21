@@ -33,6 +33,7 @@ final class Servidor
     private ?Closure $porDefecto = null;
     private ?Closure $cadena = null;
     private ?Almacen $sesiones = null;
+    private ?Tls $tls = null;
     public readonly Guardia $guardia;
 
     public function __construct(private readonly Router $router = new Router())
@@ -203,6 +204,12 @@ final class Servidor
         $this->acceso?->anotar($peticion, $estado, $octetos, $cliente);
     }
 
+    public function tls(string $certificado, string $clave): self
+    {
+        $this->tls = new Tls($certificado, $clave);
+        return $this;
+    }
+
     public function direccion(string $direccion): self
     {
         $this->direccion = $direccion;
@@ -332,12 +339,13 @@ final class Servidor
         if ($this->maximoConexiones > self::SELECT) {
             throw new InvalidArgumentException('maximoConexiones no puede pasar de ' . self::SELECT . ': stream_select usa select(), que no ve más allá de 1024 descriptores');
         }
+        $this->tls?->comprobar();
     }
 
     public function escuchar(int $puerto): never
     {
         $this->validar();
-        $contexto = stream_context_create(['socket' => ['backlog' => 511]]);
+        $contexto = stream_context_create(['socket' => ['backlog' => 511], 'ssl' => $this->tls?->opciones() ?? []]);
         $oyente = @stream_socket_server("tcp://{$this->direccion}:$puerto", $codigo, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $contexto);
         if ($oyente === false) {
             $motivo = in_array($codigo, [48, 98, 10048], true) || stripos($error, 'in use') !== false ? 'el puerto está ocupado' : $error;
@@ -422,6 +430,10 @@ final class Servidor
 
     private function atender($socket, Enlace &$conexion, bool $escribible, bool $legible, float $ahora): bool
     {
+        if ($conexion instanceof Saludo) {
+            $conexion = $legible ? $conexion->avanzar($socket, $ahora) : $conexion;
+            $legible = $legible && !$conexion instanceof Saludo;
+        }
         if ($escribible) {
             $n = @fwrite($socket, $conexion->porcion(self::PORCION));
             if ($n === false) {
@@ -431,7 +443,7 @@ final class Servidor
         }
         if ($legible && $conexion->leyendo()) {
             $datos = @fread($socket, self::LECTURA);
-            $datos === false || $datos === '' ? $conexion->fin($ahora) : $conexion->recibir($datos, $ahora);
+            $datos === false || ($datos === '' && feof($socket)) ? $conexion->fin($ahora) : $conexion->recibir($datos, $ahora);
         }
         if ($conexion instanceof Conexion && $conexion->relevo !== null) {
             $conexion = $conexion->relevo;
@@ -453,13 +465,15 @@ final class Servidor
             $aceptadas++;
             stream_set_blocking($socket, false);
             if (count($abiertas) >= $this->maximoConexiones || !visible($socket)) {
-                @fwrite($socket, $this->rehusada(503, 'demasiadas conexiones')->serializar('close'));
+                if ($this->tls === null) {
+                    @fwrite($socket, $this->rehusada(503, 'demasiadas conexiones')->serializar('close'));
+                }
                 fclose($socket);
                 continue;
             }
             stream_set_write_buffer($socket, 0);
             stream_set_read_buffer($socket, 0);
-            $conexion = new Conexion($this, $ahora);
+            $conexion = $this->tls === null ? new Conexion($this, $ahora) : new Saludo($this, $ahora);
             if ($this->acceso?->cliente || $this->guardia->limitador !== null) {
                 $conexion->cliente = preg_replace('/^\[?(.*?)\]?:\d+$/', '$1', (string) @stream_socket_get_name($socket, true));
             }
