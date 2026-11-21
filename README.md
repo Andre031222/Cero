@@ -114,7 +114,7 @@ Tres principios:
 | [Rust](rust/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 182 de 182 |
 | [C++](c++/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 175 de 175 aplicables |
 | [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
-| [PHP](php/) | en marcha | 23 de 23 | 11 de 11 | 145 de 146 | 149 citados; falta la seguridad transversal |
+| [PHP](php/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 177 de 177 aplicables |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 11 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -125,8 +125,9 @@ Tres principios:
 - **Python** tiene HTTP/1.1, ruteo y despacho, sesiones, seguridad y observabilidad. Le falta
   HTTP/2: los 55 `H2-` y la mitad de `SES-010` que solo se prueba sobre h2. De los siete que se
   retiran cita `SES-011` y `SES-013`, que ya probaba, y no los cinco de `RUT-`; de ahí 122.
-- **PHP** tiene HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones y observabilidad, sobre un solo
-  proceso con `stream_select`. Le falta la seguridad transversal.
+- **PHP** cumple los 177 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
+  cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
+  `RUT-037`); de ahí 177 y no 182.
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es
@@ -245,7 +246,7 @@ java/         Implementación en Java: siete módulos
 rust/         Implementación en Rust
 c++/          Implementación en C++
 python/       Implementación en Python, en marcha
-php/          Implementación en PHP, en marcha
+php/          Implementación en PHP
 ejemplos/     La misma API de tres rutas en cada lenguaje
 herramientas/ Comprobaciones del repositorio
 benchmarks/   Comparativa entre frameworks y prueba de carga sostenida
