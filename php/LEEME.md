@@ -6,10 +6,11 @@ vectores de conformidad, bytes sobre un socket que no saben en qué lenguaje est
 responde.
 
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
-seguridad transversal, observabilidad, estáticos, subidas y gzip, y una capa de datos sobre PDO.
+seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
+y una capa de datos sobre PDO.
 **23 de 23 vectores del banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 402 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
-son 21 archivos y 5 258 líneas en `cero/`; las pruebas, 20 archivos y 5 888 líneas en
+TLS, 447 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
+son 26 archivos y 6 057 líneas en `cero/`; las pruebas, 22 archivos y 6 827 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
@@ -23,6 +24,7 @@ son 21 archivos y 5 258 líneas en `cero/`; las pruebas, 20 archivos y 5 888 lí
 | h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-055` |
 | tls | HTTPS con TLS 1.2 y 1.3, h2 por ALPN y certificado que se cambia sin reiniciar | h2spec 146 de 146 sobre TLS · `SES-009` y `SEG-005` por el socket |
 | 6 | Estáticos con rangos y validadores, subidas `multipart/form-data` y gzip, en los dos protocolos | 31 pruebas · sin requisitos numerados todavía: ver [Estáticos, subidas y gzip](#estáticos-subidas-y-gzip) |
+| 7 | WebSocket (RFC 6455), también sobre TLS, y eventos del servidor por HTTP/1.1 y HTTP/2, con una sola cola de salida | 182 de 182 casos al estilo Autobahn · sin requisitos numerados todavía |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*, y
 `openssl` para TLS). Ni
@@ -1593,7 +1595,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 402 pruebas propias: unos 17 s, 24 s con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 447 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
