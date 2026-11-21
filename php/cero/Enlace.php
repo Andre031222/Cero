@@ -93,12 +93,12 @@ abstract class Enlace
             $sana = false;
         }
         $cuerpo = $peticion->verbo === 'HEAD' || !$respuesta->llevaCuerpo() ? '' : $respuesta->cuerpo;
-        if (!$this->cabe(strlen($cuerpo))) {
+        if (!$this->cabe($cuerpo instanceof Tramo ? Tramo::TROZO : strlen($cuerpo))) {
             $respuesta = $this->servidor->rehusada(503, 'el servidor no tiene memoria para esta respuesta ahora');
             $cuerpo = $peticion->verbo === 'HEAD' ? '' : $respuesta->cuerpo;
             $sana = false;
         }
-        $this->servidor->observar($peticion, $respuesta->estado, strlen($cuerpo), $inicio, $this->cliente);
+        $this->servidor->observar($peticion, $respuesta->estado, $cuerpo === '' ? 0 : $respuesta->largo(), $inicio, $this->cliente);
         return [$respuesta, $cuerpo, $sana];
     }
 }

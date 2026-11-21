@@ -20,6 +20,7 @@ final class Servidor
     public int $limiteCuerpo = Http::CUERPO;
     public int $maximoConexiones = 256;
     public int $respuestasEnVuelo = 32 << 20;
+    public int $comprimirDesde = 1024;
     public ?int $memoria = null;
     public int $enVuelo = 0;
     private int $recogido = 0;
@@ -74,6 +75,20 @@ final class Servidor
     public function ruta(string $verbo, string $patron, callable $accion): self
     {
         $this->router->agregar($verbo, $patron, $accion);
+        return $this;
+    }
+
+    public function estaticos(string $prefijo, string $carpeta, bool $spa = false, string $indice = 'index.html', string $cache = 'no-cache', string $documento = 'no-cache'): self
+    {
+        $estaticos = new Estaticos($carpeta, $spa, $indice, $cache, $documento);
+        $servir = fn(Peticion $p) => $estaticos->servir($p);
+        $base = rtrim($prefijo, '/');
+        return $this->get($base === '' ? '/' : $base, $servir)->get("$base/*", $servir);
+    }
+
+    public function comprimir(int $desde): self
+    {
+        $this->comprimirDesde = $desde;
         return $this;
     }
 
@@ -219,7 +234,7 @@ final class Servidor
     public function responder(Peticion $peticion): Respuesta
     {
         [$corte, $extra] = $this->guardia->antes($peticion);
-        return $this->guardia->blindar($corte ?? $this->contestar($peticion), $extra, $peticion->segura);
+        return comprimida($peticion, $this->guardia->blindar($corte ?? $this->contestar($peticion), $extra, $peticion->segura), $this->comprimirDesde);
     }
 
     private function contestar(Peticion $peticion): Respuesta

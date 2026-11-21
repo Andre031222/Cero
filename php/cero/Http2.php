@@ -22,7 +22,7 @@ final class Flujo
     public array $campos = [];
     public int $peso = 0;
     public string $cuerpo = '';
-    public ?string $respuesta = null;
+    public string|Tramo|null $respuesta = null;
     public int $desde = 0;
     public int $debe = 0;
     public float $limite = INF;
@@ -31,6 +31,25 @@ final class Flujo
     public function __construct(public int $entrada, public int $ventana)
     {
         $this->inicio = hrtime(true);
+    }
+
+    public function retenido(): int
+    {
+        return is_string($this->respuesta) ? strlen($this->respuesta) : 0;
+    }
+
+    public function resta(): int
+    {
+        return $this->respuesta instanceof Tramo ? $this->respuesta->resta : strlen($this->respuesta) - $this->desde;
+    }
+
+    public function sacar(int $n): string
+    {
+        if ($this->respuesta instanceof Tramo) {
+            return $this->respuesta->leer($n);
+        }
+        $this->desde += $n;
+        return substr($this->respuesta, $this->desde - $n, $n);
     }
 }
 
@@ -67,6 +86,7 @@ final class Http2 extends Enlace
     public const PRIORIDAD = 0x20;
     public const NINGUNO = 0x0;
     public const PROTOCOLO = 0x1;
+    public const INTERNO = 0x2;
     public const CONTROL_DE_FLUJO = 0x3;
     public const FLUJO_CERRADO = 0x5;
     public const TAMANO = 0x6;
@@ -830,7 +850,9 @@ final class Http2 extends Enlace
         } else {
             [$respuesta, $cuerpo] = $this->contestar($peticion, $inicio);
         }
-        if ($cuerpo !== '' && $this->retenido > 0 && $this->retenido + strlen($cuerpo) > $this->servidor->respuestasEnVuelo) {
+        $largo = $cuerpo === '' ? 0 : $respuesta->largo();
+        $retenido = is_string($cuerpo) ? $largo : 0;
+        if ($retenido > 0 && $this->retenido > 0 && $this->retenido + $retenido > $this->servidor->respuestasEnVuelo) {
             throw new FalloH2(self::CALMA, 'las respuestas en vuelo pasan del presupuesto de la conexión');
         }
         $this->cabezas($id, self::campos($respuesta), $cuerpo === '');
@@ -840,9 +862,9 @@ final class Http2 extends Enlace
         }
         $flujo = $this->flujos[$id];
         $flujo->respuesta = $cuerpo;
-        $flujo->debe = min(strlen($cuerpo), $this->maxTrama);
+        $flujo->debe = min($largo, $this->maxTrama);
         $flujo->limite = $this->ahora + $this->servidor->espera;
-        $this->retenido += strlen($cuerpo);
+        $this->retenido += $retenido;
     }
 
     private static function campos(Respuesta $respuesta): array
@@ -891,7 +913,7 @@ final class Http2 extends Enlace
     {
         $flujo = $this->flujos[$id] ?? null;
         if ($flujo !== null) {
-            $this->retenido -= strlen($flujo->respuesta ?? '');
+            $this->retenido -= $flujo->retenido();
             $this->guardado -= strlen($flujo->cuerpo) + $flujo->peso;
             unset($this->flujos[$id]);
         }
@@ -909,10 +931,16 @@ final class Http2 extends Enlace
                 if ($flujo->respuesta === null || $flujo->ventana <= 0) {
                     continue;
                 }
-                $resta = strlen($flujo->respuesta) - $flujo->desde;
+                $resta = $flujo->resta();
                 $n = min($resta, $flujo->ventana, $this->ventana, $this->maxTrama);
-                $this->poner(self::trama(self::DATA, $n === $resta ? self::FIN_FLUJO : 0, $id, substr($flujo->respuesta, $flujo->desde, $n)));
-                $flujo->desde += $n;
+                try {
+                    $datos = $flujo->sacar($n);
+                } catch (RuntimeException $fallo) {
+                    $this->servidor->anotar('no se pudo seguir enviando una respuesta', $fallo);
+                    $this->cancelar($id, self::INTERNO);
+                    continue;
+                }
+                $this->poner(self::trama(self::DATA, $n === $resta ? self::FIN_FLUJO : 0, $id, $datos));
                 $flujo->ventana -= $n;
                 $this->ventana -= $n;
                 $movido = true;

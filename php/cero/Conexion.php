@@ -66,6 +66,7 @@ final class Conexion extends Enlace
         $this->enviado += $octetos;
         while ($this->cola && $this->enviado >= strlen($this->cola[0])) {
             $this->enviado -= strlen(array_shift($this->cola));
+            $this->cargar();
         }
         $this->avance($octetos, $ahora);
         if (!$this->pendiente() && !$this->cerrando && $this->fase === 'espera') {
@@ -228,13 +229,30 @@ final class Conexion extends Enlace
         $this->peticion = $this->trozos = null;
     }
 
-    private function poner(string $datos, float $ahora): void
+    private function poner(string|Tramo $datos, float $ahora): void
     {
         if ($datos === '') {
             return;
         }
         $this->encolar($ahora);
         $this->cola[] = $datos;
-        $this->pendientes += strlen($datos);
+        if (is_string($datos)) {
+            $this->pendientes += strlen($datos);
+        } elseif (count($this->cola) === 1) {
+            $this->cargar();
+        }
+    }
+
+    private function cargar(): void
+    {
+        $tramo = $this->cola[0] ?? null;
+        if ($tramo instanceof Tramo) {
+            $trozo = $tramo->leer(Tramo::TROZO);
+            $this->pendientes += strlen($trozo);
+            if ($tramo->resta === 0) {
+                array_shift($this->cola);
+            }
+            array_unshift($this->cola, $trozo);
+        }
     }
 }

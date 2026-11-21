@@ -23,6 +23,7 @@ final class Peticion
     public ?Almacen $almacen = null;
     private ?Sesion $abierta = null;
     private bool $buscada = false;
+    private ?array $partes = null;
 
     public function __construct(
         public readonly string $verbo,
@@ -70,6 +71,21 @@ final class Peticion
     public function json(): mixed
     {
         return leer_json($this->cuerpo);
+    }
+
+    public function partes(): array
+    {
+        return $this->partes ??= partes($this);
+    }
+
+    public function parte(string $nombre): ?Parte
+    {
+        foreach ($this->partes() as $parte) {
+            if ($parte->nombre === $nombre) {
+                return $parte;
+            }
+        }
+        return null;
     }
 
     public function sesion(): ?Sesion
