@@ -21,10 +21,12 @@ function codigo_de_fallo(callable $codigo): ?int
 
 function prueba_hpack_el_codigo_de_huffman_es_un_prefijo_completo(): void
 {
-    igual(1.0, Hpack::kraft(), 'suma de Kraft');
-    igual(61, count(Hpack::estatica()));
-    igual([':authority', ''], Hpack::estatica()[0]);
-    igual(['www-authenticate', ''], Hpack::estatica()[60]);
+    $constante = fn(string $nombre) => (new ReflectionClassConstant(Hpack::class, $nombre))->getValue();
+    igual(1.0, array_sum(array_map(fn($l) => 2 ** -$l, $constante('LARGO'))), 'suma de Kraft');
+    $estatica = $constante('ESTATICA');
+    igual(61, count($estatica));
+    igual([':authority', ''], $estatica[0]);
+    igual(['www-authenticate', ''], $estatica[60]);
 }
 
 function prueba_hpack_c2_representaciones_sueltas(): void

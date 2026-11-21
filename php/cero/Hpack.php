@@ -158,7 +158,7 @@ final class Hpack
         return $campos;
     }
 
-    public function redimensionar(int $nuevo): void
+    private function redimensionar(int $nuevo): void
     {
         if ($nuevo > $this->maximo) {
             throw new FalloH2(Http2::COMPRESION, 'actualización de tabla mayor que la negociada');
@@ -364,15 +364,5 @@ final class Hpack
         return strlen($comprimido) < strlen($texto)
             ? self::numero(strlen($comprimido), 7, 0x80) . $comprimido
             : self::numero(strlen($texto), 7, 0) . $texto;
-    }
-
-    public static function kraft(): float
-    {
-        return array_sum(array_map(fn($l) => 2 ** -$l, self::LARGO));
-    }
-
-    public static function estatica(): array
-    {
-        return self::ESTATICA;
     }
 }

@@ -10,7 +10,7 @@ final class Http
     public const CABEZA = 65536;
     public const CUERPO = 10 * 1024 * 1024;
     public const TOKEN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/';
-    private const CONTROL = '/[\x00-\x08\x0a-\x1f\x7f]/';
+    public const CONTROL = '/[\x00-\x08\x0a-\x1f\x7f]/';
 
     public static function cabeza(string $entrada): ?array
     {
@@ -20,61 +20,16 @@ final class Http
         if (preg_match('/\r(?!\n|$)|(?<!\r)\n/', $cabeza)) {
             throw new Rechazo(400, 'la línea no termina en CRLF');
         }
-        if ($fin === false) {
-            $primera = strpos($cabeza, "\n");
-            if (strlen($cabeza) > self::CABEZA || ($primera === false && strlen($cabeza) > self::LINEA)) {
-                throw new Rechazo(431, 'cabecera demasiado larga');
-            }
-            return null;
-        }
-        if (strlen($cabeza) > self::CABEZA) {
+        if (strlen($cabeza) > self::CABEZA || ($fin === false && !str_contains($cabeza, "\n") && strlen($cabeza) > self::LINEA)) {
             throw new Rechazo(431, 'cabecera demasiado larga');
         }
+        if ($fin === false) {
+            return null;
+        }
         $lineas = explode("\r\n", $cabeza);
-        $linea = array_shift($lineas);
-        if (strlen($linea) > self::LINEA) {
-            throw new Rechazo(431, 'línea de petición demasiado larga');
-        }
-        $partes = explode(' ', $linea);
-        if (count($partes) !== 3 || in_array('', $partes, true)) {
-            throw new Rechazo(400, 'línea de petición mal formada');
-        }
-        [$verbo, $destino, $version] = $partes;
-        if (!preg_match(self::TOKEN, $verbo)) {
-            throw new Rechazo(400, 'método mal formado');
-        }
-        if (!preg_match('/^HTTP\/[0-9]\.[0-9]$/', $version)) {
-            throw new Rechazo(400, 'versión mal formada');
-        }
-        if ($version !== 'HTTP/1.1' && $version !== 'HTTP/1.0') {
-            throw new Rechazo(505, 'versión no admitida');
-        }
-        if (!in_array($verbo, self::METODOS, true)) {
-            throw new Rechazo(501, 'método no implementado');
-        }
+        [$verbo, $destino, $version] = self::linea(array_shift($lineas));
         [$camino, $consulta] = self::destino($verbo, $destino);
-        if (count($lineas) > self::CABECERAS) {
-            throw new Rechazo(431, 'demasiadas cabeceras');
-        }
-        $cabeceras = [];
-        foreach ($lineas as $l) {
-            if (strlen($l) > self::LINEA) {
-                throw new Rechazo(431, 'cabecera demasiado larga');
-            }
-            if ($l === '' || $l[0] === ' ' || $l[0] === "\t") {
-                throw new Rechazo(400, 'cabecera plegada');
-            }
-            $dos = strpos($l, ':');
-            if ($dos === false || !preg_match(self::TOKEN, substr($l, 0, $dos))) {
-                throw new Rechazo(400, 'nombre de cabecera mal formado');
-            }
-            $valor = trim(substr($l, $dos + 1), " \t");
-            if (preg_match(self::CONTROL, $valor)) {
-                throw new Rechazo(400, 'valor de cabecera con caracteres de control');
-            }
-            $cabeceras[] = [strtolower(substr($l, 0, $dos)), $valor];
-        }
-        $peticion = new Peticion($verbo, $destino, $camino, $consulta, $version, $cabeceras);
+        $peticion = new Peticion($verbo, $destino, $camino, $consulta, $version, self::campos($lineas));
         $hosts = count($peticion->todas('host'));
         if ($hosts > 1 || ($version === 'HTTP/1.1' && $hosts === 0)) {
             throw new Rechazo(400, 'Host ausente o duplicado');
@@ -82,8 +37,63 @@ final class Http
         return [$peticion, $fin + 4];
     }
 
+    private static function linea(string $linea): array
+    {
+        if (strlen($linea) > self::LINEA) {
+            throw new Rechazo(431, 'línea de petición demasiado larga');
+        }
+        $partes = explode(' ', $linea);
+        if (count($partes) !== 3 || in_array('', $partes, true)) {
+            throw new Rechazo(400, 'línea de petición mal formada');
+        }
+        self::token($partes[0]);
+        if (!preg_match('/^HTTP\/[0-9]\.[0-9]$/', $partes[2])) {
+            throw new Rechazo(400, 'versión mal formada');
+        }
+        if ($partes[2] !== 'HTTP/1.1' && $partes[2] !== 'HTTP/1.0') {
+            throw new Rechazo(505, 'versión no admitida');
+        }
+        return $partes;
+    }
+
+    private static function campos(array $lineas): array
+    {
+        if (count($lineas) > self::CABECERAS) {
+            throw new Rechazo(431, 'demasiadas cabeceras');
+        }
+        $campos = [];
+        foreach ($lineas as $linea) {
+            if (strlen($linea) > self::LINEA) {
+                throw new Rechazo(431, 'cabecera demasiado larga');
+            }
+            if ($linea === '' || $linea[0] === ' ' || $linea[0] === "\t") {
+                throw new Rechazo(400, 'cabecera plegada');
+            }
+            $dos = strpos($linea, ':');
+            if ($dos === false || !preg_match(self::TOKEN, substr($linea, 0, $dos))) {
+                throw new Rechazo(400, 'nombre de cabecera mal formado');
+            }
+            $valor = trim(substr($linea, $dos + 1), " \t");
+            if (preg_match(self::CONTROL, $valor)) {
+                throw new Rechazo(400, 'valor de cabecera con caracteres de control');
+            }
+            $campos[] = [strtolower(substr($linea, 0, $dos)), $valor];
+        }
+        return $campos;
+    }
+
+    public static function token(string $verbo): void
+    {
+        if (!preg_match(self::TOKEN, $verbo)) {
+            throw new Rechazo(400, 'método mal formado');
+        }
+    }
+
     public static function destino(string $verbo, string $destino): array
     {
+        if (!in_array($verbo, self::METODOS, true)) {
+            throw new Rechazo(501, 'método no implementado');
+        }
         if ($destino === '*') {
             if ($verbo !== 'OPTIONS') {
                 throw new Rechazo(400, 'el destino * solo vale para OPTIONS');
@@ -99,9 +109,13 @@ final class Http
         if ($destino[0] !== '/') {
             throw new Rechazo(400, 'destino mal formado');
         }
-        $destino = explode('#', $destino, 2)[0];
-        [$camino, $consulta] = array_pad(explode('?', $destino, 2), 2, '');
-        return [$camino, $consulta];
+        return array_pad(explode('?', explode('#', $destino, 2)[0], 2), 2, '');
+    }
+
+    public static function longitud(array $valores): ?string
+    {
+        $distintos = array_unique(array_map(fn($v) => trim($v, " \t"), explode(',', implode(',', $valores))));
+        return count($distintos) === 1 && preg_match('/^[0-9]+$/', $distintos[0]) ? $distintos[0] : null;
     }
 
     public static function tamano(string $cifras, int $base, int $limite): int
@@ -121,16 +135,12 @@ final class Http
             if (!$longitudes) {
                 return 0;
             }
-            $valores = array_unique(array_map(fn($v) => trim($v, " \t"), explode(',', implode(',', $longitudes))));
-            if (count($valores) !== 1 || !preg_match('/^[0-9]+$/', $valores[0])) {
-                throw new Rechazo(400, 'Content-Length inválido');
-            }
-            return self::tamano($valores[0], 10, $limite);
+            return self::tamano(self::longitud($longitudes) ?? throw new Rechazo(400, 'Content-Length inválido'), 10, $limite);
         }
         if ($longitudes) {
             throw new Rechazo(400, 'Content-Length y Transfer-Encoding juntos');
         }
-        $lista = array_map(fn($c) => strtolower(trim($c, " \t")), explode(',', implode(',', $codificaciones)));
+        $lista = fichas(implode(',', $codificaciones));
         if (end($lista) !== 'chunked' || count(array_keys($lista, 'chunked', true)) !== 1) {
             throw new Rechazo(400, 'chunked debe ser la última codificación');
         }
@@ -192,7 +202,7 @@ final class Trozos
             }
             [$tamano, $extension] = array_pad(explode(';', $linea, 2), 2, '');
             $tamano = rtrim($tamano, " \t");
-            if (!preg_match('/^[0-9A-Fa-f]+$/', $tamano) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $extension)) {
+            if (!preg_match('/^[0-9A-Fa-f]+$/', $tamano) || preg_match(Http::CONTROL, $extension)) {
                 throw new Rechazo(400, 'línea de trozo mal formada');
             }
             $this->resta = Http::tamano($tamano, 16, $this->limite - strlen($this->cuerpo));

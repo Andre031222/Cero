@@ -104,7 +104,7 @@ final class Peticion
 
     public function persistente(): bool
     {
-        $conexion = array_map(fn($t) => strtolower(trim($t)), explode(',', $this->cabecera('connection') ?? ''));
+        $conexion = fichas($this->cabecera('connection'));
         return $this->version === 'HTTP/1.1' ? !in_array('close', $conexion, true) : in_array('keep-alive', $conexion, true);
     }
 }
@@ -114,4 +114,9 @@ function de_formulario(string $codificado, string $nombre): ?string
     parse_str($codificado, $valores);
     $valor = $valores[$nombre] ?? null;
     return is_string($valor) ? $valor : null;
+}
+
+function fichas(?string $lista): array
+{
+    return array_map(fn($ficha) => strtolower(trim($ficha)), explode(',', $lista ?? ''));
 }

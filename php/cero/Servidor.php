@@ -9,6 +9,8 @@ use Throwable;
 final class Servidor
 {
     private const PORCION = 262144;
+    private const LECTURA = 65536;
+    private const SELECT = 1000;
 
     public float $espera = 30;
     public float $plazoCabecera = 10;
@@ -20,9 +22,7 @@ final class Servidor
     public ?int $memoria = null;
     public int $enVuelo = 0;
     private int $recogido = 0;
-    public ?int $puerto = null;
     private string $direccion = '127.0.0.1';
-    private bool $parado = false;
     private float $pausa = 0;
     private ?Registro $registro = null;
     private ?Metricas $metricas = null;
@@ -287,21 +287,29 @@ final class Servidor
         if ($fallo instanceof Rechazo) {
             return Respuesta::texto($fallo->motivo, $fallo->estado);
         }
-        $ruta = "{$peticion->verbo} {$peticion->camino}";
         foreach ($this->manejadores as [$clase, $manejador]) {
             if ($fallo instanceof $clase) {
                 try {
                     return Respuesta::de($manejador($fallo, $peticion));
                 } catch (Throwable $otro) {
-                    $peticion->soltarSesion();
-                    $this->anotar("$ruta: el manejador de " . $fallo::class . ' falló', $otro);
-                    return Respuesta::texto("error interno en $ruta", 500);
+                    return $this->interno($peticion, ': el manejador de ' . $fallo::class . ' falló', $otro);
                 }
             }
         }
+        return $this->interno($peticion, ' falló', $fallo);
+    }
+
+    private function interno(Peticion $peticion, string $que, Throwable $fallo): Respuesta
+    {
+        $ruta = "{$peticion->verbo} {$peticion->camino}";
         $peticion->soltarSesion();
-        $this->anotar("$ruta falló", $fallo);
+        $this->anotar("$ruta$que", $fallo);
         return Respuesta::texto("error interno en $ruta", 500);
+    }
+
+    public function rehusada(int $estado, string $motivo = ''): Respuesta
+    {
+        return $this->guardia->blindar($motivo === '' ? new Respuesta($estado) : Respuesta::texto($motivo, $estado));
     }
 
     public function anotar(string $mensaje, Throwable $fallo): void
@@ -311,31 +319,21 @@ final class Servidor
 
     public function validar(): void
     {
-        $ajustes = [
+        positivos([
             'espera' => $this->espera, 'inactividad' => $this->inactividad, 'plazoCabecera' => $this->plazoCabecera,
             'plazoCuerpo' => $this->plazoCuerpo, 'limiteCuerpo' => $this->limiteCuerpo,
             'maximoConexiones' => $this->maximoConexiones, 'presupuesto' => $this->presupuesto(),
             'respuestasEnVuelo' => $this->respuestasEnVuelo,
-        ];
-        foreach ($ajustes as $nombre => $valor) {
-            if (!($valor > 0) || !is_finite($valor)) {
-                throw new InvalidArgumentException("$nombre tiene que ser mayor que 0, y es $valor");
-            }
-        }
+        ]);
         if ($this->enVuelo > $this->presupuesto()) {
             throw new InvalidArgumentException("lo reservado al configurar ({$this->enVuelo} octetos) no cabe en el presupuesto de memoria ({$this->presupuesto()})");
         }
-        if ($this->maximoConexiones > 1000) {
-            throw new InvalidArgumentException("maximoConexiones no puede pasar de 1000: stream_select usa select(), que no ve más allá de 1024 descriptores");
+        if ($this->maximoConexiones > self::SELECT) {
+            throw new InvalidArgumentException('maximoConexiones no puede pasar de ' . self::SELECT . ': stream_select usa select(), que no ve más allá de 1024 descriptores');
         }
     }
 
-    public function parar(): void
-    {
-        $this->parado = true;
-    }
-
-    public function escuchar(int $puerto): void
+    public function escuchar(int $puerto): never
     {
         $this->validar();
         $contexto = stream_context_create(['socket' => ['backlog' => 511]]);
@@ -349,15 +347,10 @@ final class Servidor
             throw new RuntimeException("no se puede escuchar en {$this->direccion}:$puerto: el descriptor del oyente pasa de 1024 y stream_select no lo ve");
         }
         stream_set_blocking($oyente, false);
-        $this->puerto = (int) substr(strrchr(stream_socket_get_name($oyente, false), ':'), 1);
         $abiertas = [];
-        while (!$this->parado) {
+        while (true) {
             $this->vuelta($oyente, $abiertas);
         }
-        foreach ($abiertas as [$socket]) {
-            fclose($socket);
-        }
-        fclose($oyente);
     }
 
     private function vuelta($oyente, array &$abiertas): void
@@ -432,7 +425,7 @@ final class Servidor
             $conexion->escrito($n, $ahora);
         }
         if ($legible && $conexion->leyendo()) {
-            $datos = @fread($socket, 65536);
+            $datos = @fread($socket, self::LECTURA);
             $datos === false || $datos === '' ? $conexion->fin($ahora) : $conexion->recibir($datos, $ahora);
         }
         if ($conexion instanceof Conexion && $conexion->relevo !== null) {
@@ -453,13 +446,12 @@ final class Servidor
         $aceptadas = 0;
         while (($socket = @stream_socket_accept($oyente, 0)) !== false) {
             $aceptadas++;
+            stream_set_blocking($socket, false);
             if (count($abiertas) >= $this->maximoConexiones || !visible($socket)) {
-                stream_set_blocking($socket, false);
-                @fwrite($socket, $this->guardia->blindar(Respuesta::texto('demasiadas conexiones', 503))->serializar(false, 'close'));
+                @fwrite($socket, $this->rehusada(503, 'demasiadas conexiones')->serializar('close'));
                 fclose($socket);
                 continue;
             }
-            stream_set_blocking($socket, false);
             stream_set_write_buffer($socket, 0);
             stream_set_read_buffer($socket, 0);
             $conexion = new Conexion($this, $ahora);
@@ -484,6 +476,15 @@ function visible($socket): bool
     $leer = [$socket];
     $escribir = $excepto = null;
     return @stream_select($leer, $escribir, $excepto, 0) !== false;
+}
+
+function positivos(array $valores, string $de = ''): void
+{
+    foreach ($valores as $nombre => $valor) {
+        if (!($valor > 0) || !is_finite($valor)) {
+            throw new InvalidArgumentException("$nombre$de tiene que ser mayor que 0, y es $valor");
+        }
+    }
 }
 
 function octetos(string $valor): int

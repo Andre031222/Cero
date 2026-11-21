@@ -80,7 +80,7 @@ final class Respuesta
         }
         $campos = [['Date', gmdate('D, d M Y H:i:s') . ' GMT']];
         foreach ($this->cabeceras as [$nombre, $valor]) {
-            if (!preg_match(Http::TOKEN, $nombre) || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $valor)) {
+            if (!preg_match(Http::TOKEN, $nombre) || preg_match(Http::CONTROL, $valor)) {
                 throw new InvalidArgumentException("cabecera de respuesta imposible de enviar: '$nombre'");
             }
             if (!in_array(strtolower($nombre), self::ENCUADRE, true)) {
@@ -105,8 +105,8 @@ final class Respuesta
         return $cabeza . "\r\n";
     }
 
-    public function serializar(bool $sinCuerpo = false, ?string $conexion = null): string
+    public function serializar(?string $conexion = null): string
     {
-        return $this->cabeza($conexion) . ($this->llevaCuerpo() && !$sinCuerpo ? $this->cuerpo : '');
+        return $this->cabeza($conexion) . ($this->llevaCuerpo() ? $this->cuerpo : '');
     }
 }

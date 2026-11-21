@@ -112,7 +112,7 @@ final class Conexion extends Enlace
                     if ($this->pendiente() || $this->entrada === '') {
                         return;
                     }
-                    if (!$this->estrenada && str_starts_with(Http2::PREAMBULO, substr($this->entrada, 0, strlen(Http2::PREAMBULO)))) {
+                    if (!$this->estrenada && Http2::conPreambulo($this->entrada)) {
                         if (strlen($this->entrada) >= strlen(Http2::PREAMBULO)) {
                             $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $this->cliente));
                         }
@@ -178,17 +178,11 @@ final class Conexion extends Enlace
             $this->peticion->cuerpo = $this->trozos->cuerpo;
             return true;
         }
-        $largo = strlen($this->entrada);
-        if ($largo < $this->forma) {
+        if (strlen($this->entrada) < $this->forma) {
             return false;
         }
-        if ($largo === $this->forma) {
-            $this->peticion->cuerpo = $this->entrada;
-            $this->entrada = '';
-        } else {
-            $this->peticion->cuerpo = substr($this->entrada, 0, $this->forma);
-            $this->entrada = substr($this->entrada, $this->forma);
-        }
+        $this->peticion->cuerpo = substr($this->entrada, 0, $this->forma);
+        $this->entrada = substr($this->entrada, $this->forma);
         return true;
     }
 
@@ -225,8 +219,7 @@ final class Conexion extends Enlace
 
     private function rechazar(Rechazo $rechazo, float $ahora): void
     {
-        $this->servidor->observar($this->peticion, $rechazo->estado, strlen($rechazo->motivo), $this->inicio, $this->cliente);
-        $this->poner($this->rehusada($rechazo->estado, $rechazo->motivo)->serializar(false, 'close'), $ahora);
+        $this->poner($this->rechazada($rechazo, $this->inicio, $this->peticion)->serializar('close'), $ahora);
         $this->cerrando = true;
         $this->entrada = '';
         $this->reserva = 0;
