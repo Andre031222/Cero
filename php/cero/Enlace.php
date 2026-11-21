@@ -86,6 +86,9 @@ abstract class Enlace
         $sana = true;
         try {
             $respuesta->campos();
+            if ($respuesta->estado === 101 && !$peticion->canal instanceof Socket) {
+                throw new InvalidArgumentException('101 sin WebSocket');
+            }
         } catch (InvalidArgumentException $fallo) {
             $ruta = "{$peticion->verbo} {$peticion->camino}";
             $this->servidor->anotar("$ruta: respuesta imposible de enviar", $fallo);

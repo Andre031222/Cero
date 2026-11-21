@@ -29,6 +29,9 @@ final class Servidor
     private ?Metricas $metricas = null;
     private ?Acceso $acceso = null;
     private array $capas = [];
+    private array $tareas = [];
+    private array $avisos = [];
+    private int $hondo = 0;
     private array $manejadores = [];
     private ?Closure $porDefecto = null;
     private ?Closure $cadena = null;
@@ -93,6 +96,45 @@ final class Servidor
         $this->gzip->hasta = $hasta ?? $this->gzip->hasta;
         $this->gzip->cache = $cache ?? $this->gzip->cache;
         return $this;
+    }
+
+    public function websocket(string $patron, callable $alAbrir, mixed ...$ajustes): self
+    {
+        return $this->get($patron, Socket::ruta($this, $alAbrir, ...$ajustes));
+    }
+
+    public function eventos(string $patron, callable $alAbrir, mixed ...$ajustes): self
+    {
+        return $this->get($patron, Eventos::ruta($this, $alAbrir, ...$ajustes));
+    }
+
+    public function cada(float $segundos, callable $tarea): Tarea
+    {
+        positivos(['segundos' => $segundos], ' de la tarea');
+        return $this->tareas[] = new Tarea($segundos, $tarea(...), reloj() + $segundos);
+    }
+
+    public function aparte(Closure $trabajo): mixed
+    {
+        $this->hondo++;
+        try {
+            return $trabajo();
+        } finally {
+            if (--$this->hondo === 0) {
+                while ($this->avisos) {
+                    $this->aparte(array_shift($this->avisos));
+                }
+            }
+        }
+    }
+
+    public function avisar(Closure $aviso): void
+    {
+        if ($this->hondo > 0) {
+            $this->avisos[] = $aviso;
+        } else {
+            $this->aparte($aviso);
+        }
     }
 
     public function plazos(?float $espera = null, ?float $inactividad = null, ?float $cabecera = null, ?float $cuerpo = null): self
@@ -385,6 +427,29 @@ final class Servidor
 
     private function vuelta($oyente, array &$abiertas): void
     {
+        $this->aparte(function () use ($oyente, &$abiertas) {
+            $this->turno($oyente, $abiertas);
+        });
+    }
+
+    private function latir(float $ahora): void
+    {
+        $this->tareas = array_values(array_filter($this->tareas, fn(Tarea $t) => !$t->cancelada));
+        foreach ($this->tareas as $tarea) {
+            if (!$tarea->cancelada && $ahora >= $tarea->cuando) {
+                $tarea->cuando += $tarea->cada * (floor(($ahora - $tarea->cuando) / $tarea->cada) + 1);
+                try {
+                    ($tarea->accion)();
+                } catch (Throwable $fallo) {
+                    $this->anotar('falló una tarea periódica', $fallo);
+                }
+            }
+        }
+    }
+
+    private function turno($oyente, array &$abiertas): void
+    {
+        $this->latir(reloj());
         [$leer, $escribir, $espera] = $this->vigilar($oyente, $abiertas, reloj());
         if (!$leer && !$escribir) {
             usleep((int) ($espera * 1e6));
@@ -418,7 +483,7 @@ final class Servidor
     {
         $leer = $ahora >= $this->pausa ? [0 => $oyente] : [];
         $escribir = [];
-        $proximo = $leer ? $ahora + 1 : min($ahora + 1, $this->pausa);
+        $proximo = min([$leer ? $ahora + 1 : min($ahora + 1, $this->pausa), ...array_map(fn(Tarea $t) => $t->cuando, $this->tareas)]);
         foreach ($abiertas as $id => [$socket, $conexion]) {
             if ($conexion->leyendo()) {
                 $leer[$id] = $socket;

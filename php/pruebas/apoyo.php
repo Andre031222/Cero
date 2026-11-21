@@ -8,6 +8,7 @@ use Cero\Metricas;
 use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
+use Cero\Socket;
 
 function eco(): Servidor
 {
@@ -245,4 +246,81 @@ function carpeta_de_estaticos(): string
     @symlink("$carpeta/.env", "$carpeta/pista.txt");
     register_shutdown_function(fn() => exec('rm -rf ' . escapeshellarg($base)));
     return $carpeta;
+}
+
+const CLAVE_WS = 'dGhlIHNhbXBsZSBub25jZQ==';
+
+function ws_pedido(array $extra = [], string $camino = '/ws'): string
+{
+    $lineas = ["GET $camino HTTP/1.1", 'Host: x', 'Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Key: ' . CLAVE_WS, 'Sec-WebSocket-Version: 13', ...$extra];
+    return implode("\r\n", $lineas) . "\r\n\r\n";
+}
+
+function ws_marco(int $codigo, string $carga = '', bool $fin = true, string $mascara = "\x12\x34\x56\x78"): string
+{
+    $n = strlen($carga);
+    $largo = $n < 126 ? chr(0x80 | $n) : ($n < 65536 ? chr(0x80 | 126) . pack('n', $n) : chr(0x80 | 127) . pack('J', $n));
+    return chr(($fin ? 0x80 : 0) | $codigo) . $largo . $mascara . ($carga ^ str_repeat($mascara, ($n >> 2) + 1));
+}
+
+function ws_desarmar(string &$octetos): array
+{
+    $marcos = [];
+    while (strlen($octetos) >= 2) {
+        $n = ord($octetos[1]) & 0x7f;
+        $desde = [126 => 4, 127 => 10][$n] ?? 2;
+        if (strlen($octetos) < $desde) {
+            break;
+        }
+        $n = match ($desde) {
+            4 => unpack('n', $octetos, 2)[1],
+            10 => unpack('J', $octetos, 2)[1],
+            default => $n,
+        };
+        if (strlen($octetos) < $desde + $n) {
+            break;
+        }
+        $marcos[] = ['codigo' => ord($octetos[0]) & 0x0f, 'fin' => (ord($octetos[0]) & 0x80) !== 0, 'carga' => substr($octetos, $desde, $n)];
+        $octetos = substr($octetos, $desde + $n);
+    }
+    return $marcos;
+}
+
+function cierre_de(array $marcos): ?int
+{
+    foreach ($marcos as $m) {
+        if ($m['codigo'] === Socket::CIERRE) {
+            return strlen($m['carga']) >= 2 ? unpack('n', $m['carga'])[1] : 0;
+        }
+    }
+    return null;
+}
+
+function ws_cliente(int $puerto, string $camino = '/ws', $s = null)
+{
+    $s ??= conectar($puerto);
+    fwrite($s, ws_pedido([], $camino));
+    $cabeza = '';
+    while (!str_contains($cabeza, "\r\n\r\n") && ($linea = fgets($s)) !== false) {
+        $cabeza .= $linea;
+    }
+    cierto(str_starts_with($cabeza, 'HTTP/1.1 101'), $cabeza);
+    return $s;
+}
+
+function ws_leer($s, int $cuantos = 1): array
+{
+    $resto = '';
+    $marcos = [];
+    $limite = microtime(true) + 5;
+    while (count($marcos) < $cuantos && microtime(true) < $limite && !feof($s)) {
+        $resto .= fread($s, 65536);
+        array_push($marcos, ...ws_desarmar($resto));
+    }
+    return $marcos;
+}
+
+function latir(Servidor $servidor, float $ahora): void
+{
+    (fn() => $this->latir($ahora))->call($servidor);
 }

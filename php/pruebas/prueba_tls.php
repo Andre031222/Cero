@@ -299,3 +299,26 @@ function prueba_tls_una_clave_que_otros_pueden_leer_se_avisa(): void
         parar($servidor);
     }
 }
+
+function prueba_tls_websocket_por_wss(): void
+{
+    $servidor = servidor_tls('->websocket("/ws", fn(Cero\\Socket $s) => $s->alMensaje(fn(string $m) => $s->enviar("eco:" . $m)))');
+    try {
+        $s = cliente_tls($servidor[1]);
+        ws_cliente($servidor[1], '/ws', $s);
+        fwrite($s, ws_marco(1, 'hola'));
+        igual('eco:hola', ws_leer($s)[0]['carga'] ?? null, 'el eco va y vuelve cifrado');
+        fclose($s);
+        $origen = function (string $origen) use ($servidor) {
+            $s = cliente_tls($servidor[1]);
+            fwrite($s, ws_pedido(["Origin: $origen"]));
+            $linea = (string) fgets($s);
+            fclose($s);
+            return substr($linea, 9, 3);
+        };
+        igual('101', $origen('https://x'), 'por TLS el mismo origen es https');
+        igual('403', $origen('http://x'), 'y uno http es otro origen');
+    } finally {
+        parar($servidor);
+    }
+}

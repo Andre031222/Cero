@@ -470,6 +470,188 @@ Lo que no hay:
   ServerHello y el búfer de envío se llena, el saludo espera a que el cliente mande algo, o al
   plazo.
 
+## WebSocket y eventos del servidor
+
+Las dos cosas que dejan una conexión abierta para que la aplicación escriba cuando quiera. Corren en
+el mismo bucle que todo lo demás, así que **escribir no bloquea**: deja los octetos en la cola de esa
+conexión y el bucle los manda cuando el socket los acepta.
+
+### WebSocket (RFC 6455)
+
+```php
+$sala = new SplObjectStorage();
+$servidor = Servidor::vacio()->websocket('/chat', function (Socket $s) use ($sala) {
+    $sala->offsetSet($s);
+    $s->alMensaje(fn(string $mensaje, bool $binario) => Socket::difundir($sala, $mensaje));
+    $s->alCerrar(fn(int $codigo, string $motivo) => $sala->offsetUnset($s));
+});
+$servidor->cada(30, fn() => Socket::difundir($sala, 'sigo aquí'));
+$servidor->escuchar(8080);
+```
+
+`websocket()` es una ruta `GET` más: pasa por la guardia, el middleware y el limitador, así que la
+autenticación va en un middleware, como en cualquier ruta. `alAbrir` recibe el `Socket` cuando ya
+salió el 101, y ahí se registran `alMensaje` y `alCerrar`. El `Socket` se puede guardar: cualquier
+acción o tarea puede escribir en él después.
+
+| Método | Qué hace |
+|---|---|
+| `enviar(string $mensaje, bool $binario = false): bool` | un mensaje; un texto que no es UTF-8 es `InvalidArgumentException`. `false` si ya está cerrado |
+| `Socket::difundir(iterable $sockets, string $mensaje, bool $binario = false): int` | el mismo marco a todos, armado una sola vez y contado una sola vez en el presupuesto; recorre una copia de la lista y cuenta a cuántos llegó |
+| `ping(string $datos = '')`, `cerrar(int $codigo = 1000, string $motivo = '')` | un ping de hasta 125 octetos; el cierre, con un código que se puede mandar y un motivo de hasta 123 |
+| `abierto()`, `peticion`, `datos` | si sigue abierto; la petición del apretón; un arreglo para lo que la aplicación quiera guardar |
+
+**El apretón.** `GET`, HTTP/1.1, `websocket` entre las fichas de `Upgrade` y `upgrade` entre las de
+`Connection`: si no, 400. Sin `Sec-WebSocket-Key`, 400; una versión que no es 13, 426 con
+`Sec-WebSocket-Version: 13`; más de una clave o una que no son 16 octetos en base64, 400. El
+`Origin`, como en Java: sin `Origin` o vacío entra, porque no hay navegador de por medio; si no, tiene
+que ser exactamente `http://` y el `Host`, o `https://` y el `Host` si la conexión llegó por TLS (las
+mayúsculas no cuentan; el puerto sí), o estar en la lista de `origenes:`. Otro esquema, un camino o
+un origen sin forma de origen no entran. Es la defensa contra el secuestro del WebSocket desde otra
+página (CSWSH), y está puesta por omisión. En su lugar se puede dar una función, `origenes:
+fn(?string $origen, Peticion $p): bool`. El rechazo es 403 y no devuelve ni el origen ni el `Host`.
+Por HTTP/2 no hay WebSocket (RFC 8441 no está): la misma ruta responde 400. Por TLS (`wss://`) va por
+el mismo camino que por TCP.
+
+**El traspaso.** La acción de la ruta comprueba el apretón, deja un `Socket` en `Peticion::$canal` y
+devuelve un 101. Si lo que sale de la guardia y del middleware sigue siendo un 101, `Conexion` le
+pasa la conexión al socket, con lo que haya llegado detrás de la cabeza y lo que quedara en su cola,
+por el mismo `Conexion::$relevo` del ascenso a `h2c`. Un 101 que no viene de una ruta `websocket()` es una respuesta imposible: 500, por
+HTTP/1.1 y por HTTP/2.
+
+**Los marcos.** `Socket` es una máquina de estados como `Conexion`: recibe octetos y una hora y deja
+en su cola lo que sale. Cierra con **1002** un marco sin máscara, con bits reservados (no se
+negocian extensiones), un código de operación desconocido, un marco de control fragmentado o de más
+de 125 octetos, una continuación sin mensaje, un mensaje nuevo con otro a medias, una longitud que no
+es la mínima, un cierre de un octeto o un código de cierre que no se puede mandar (`0`–`999`,
+`1004`–`1006`, `1015`–`2999`, `5000` en adelante); con **1007** un texto o un motivo de cierre que no
+es UTF-8, también a mitad de un mensaje fragmentado: cada fragmento se valida en cuanto llega,
+incluido un carácter a medias que ya no puede terminar bien; con **1009** un mensaje que pasa de
+`maximo:` (los marcos de control entre fragmentos no cuentan), mirando solo la cabecera del marco y
+sin reservar nada; con **1013** uno que no cabe en el
+presupuesto del proceso, y con **1011** una excepción en `alAbrir` o `alMensaje`, que queda en el
+registro. Los ping se contestan con un pong con la misma carga, y un ping o un pong pueden ir entre
+los fragmentos de un mensaje. Un cierre del cliente se devuelve con el mismo código y la aplicación
+lo ve en `alCerrar` (1005 si vino sin código); tras mandar el cierre se cierra la mitad de escritura
+y se espera un segundo al cliente, como en un rechazo de HTTP/1.1. Un corte sin cierre llega a
+`alCerrar` como 1006.
+
+| Límite | Defecto | Qué corta |
+|---|---|---|
+| `maximo:` | 1 MiB | el mensaje entero, sumando fragmentos: 1009 |
+| `tope:` | 1 MiB | la cola de salida de un socket: al pasarla se descarta, sale un 1008 y se cierra |
+| `inactividad:` | 60 s | sin nada del cliente se le manda un ping; si pasa otro plazo entero sin nada, 1001 |
+| `espera` | 30 s | la del servidor: un cliente que no acepta nada de lo que tiene pendiente se corta |
+| `memoria` | la del servidor | la entrada sin leer, el mensaje a medias y la cola de salida cuentan en el presupuesto |
+
+```php
+->websocket('/chat', $alAbrir, origenes: ['https://panel.ejemplo.pe'], maximo: 64 << 10, tope: 256 << 10, inactividad: 30)
+```
+
+`tope:` es la respuesta a un lector lento en una difusión: su cola no crece sin fin, se suelta entera
+y la conexión se cierra, mientras a los demás les sigue llegando todo. Los pongs también van a esa
+cola, así que un cliente que manda pings y no lee tampoco la hace crecer. `tope:` cuenta lo que hay
+en la cola de ese socket; el presupuesto del proceso cuenta una sola vez un marco difundido, que es
+una sola cadena compartida por todas las colas, y lo suelta cuando la última lo manda o lo descarta.
+
+**`alCerrar` llega después.** Dentro de una vuelta del bucle, de una acción, de una tarea o de un
+`difundir`, `alCerrar` no se llama en el momento en que el canal se cierra, sino al terminar esa
+operación: así un `foreach` que difunde y un `alCerrar` que quita al socket de la misma lista no se
+pisan, y no se pierde ni se repite un mensaje. `abierto()` sí cambia en el momento.
+
+### Eventos del servidor (SSE)
+
+```php
+$oyentes = new SplObjectStorage();
+$servidor = Servidor::vacio()
+    ->eventos('/avisos', function (Eventos $e) use ($oyentes) {
+        $oyentes->offsetSet($e);
+        $e->alCerrar(fn() => $oyentes->offsetUnset($e));
+        $e->reintento(5000);
+    })
+    ->post('/avisar', function (Peticion $p) use ($oyentes) {
+        foreach ($oyentes as $e) {
+            $e->enviar($p->cuerpo, 'aviso');
+        }
+        return null;
+    });
+$reloj = $servidor->cada(60, function () use ($oyentes) {
+    foreach ($oyentes as $e) {
+        $e->enviar(date('c'), 'hora');
+    }
+});
+$servidor->escuchar(8080);
+```
+
+Una acción no puede quedarse escribiendo, porque bloquearía el bucle. Por eso la ruta no devuelve un
+flujo: `alAbrir` recibe un `Eventos`, la aplicación lo guarda y escribe en él desde otra petición o
+desde una tarea de `Servidor::cada(segundos, tarea)`, que corre en el mismo bucle. `cada` devuelve
+una `Tarea` que se para con `cancelar()`. Cada vez se cuenta desde la hora prevista, no desde que
+corrió, así que no se atrasa; si el bucle estuvo parado más de un plazo, corre una vez y vuelve a su
+compás, sin ponerse al día con las que perdió. Una tarea que lanza queda en el registro y no para a
+las demás. **Una tarea que tarda para el bucle entero**, como una acción: todo lo que haga tiene que
+ser corto.
+
+| Método | Sale |
+|---|---|
+| `enviar(string $datos, ?string $evento = null, ?string $id = null): bool` | `id:`, `event:` y una línea `data:` por cada línea de `$datos` (`\n`, `\r\n` y `\r` parten) |
+| `comentario(string $texto = '')` | `: texto`; el servidor manda uno vacío solo cada `latido:` |
+| `reintento(int $milisegundos)` | `retry:` |
+| `cerrar()`, `abierto()`, `alCerrar()`, `peticion`, `datos` | como en `Socket` |
+
+Un `$evento` o un `$id` con un salto de línea o un nulo es `InvalidArgumentException`: si no, la
+aplicación podría inyectar campos. `Last-Event-ID` se lee de `$e->peticion`.
+
+La respuesta es 200 con `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache` y
+`X-Accel-Buffering: no`. Por **HTTP/1.1** sale sin `Content-Length` y con `Connection: close`: el
+cuerpo termina cuando se cierra la conexión, que desde ese momento es de los eventos; lo que mande el
+cliente se lee y se descarta, y cuando corta, `alCerrar` se entera. Por **HTTP/2** es un flujo que no
+termina: la cabeza sin `END_STREAM`, un DATA por evento con el control de flujo de cualquier
+respuesta, y un `END_STREAM` al `cerrar()`. Un RST del cliente, un GOAWAY o la conexión que se cae
+llegan a `alCerrar`, y mientras haya un flujo de eventos abierto la conexión no cuenta como ociosa.
+Un `HEAD` responde las cabeceras y no abre nada. El flujo se abre solo si lo que sale del middleware
+sigue siendo un 200 sin cuerpo y con el mismo `Content-Type`; un middleware que suma cabeceras (CORS,
+una cookie) no lo impide, y uno que pone otra respuesta la manda entera, con su cuerpo. No se puede
+comparar el objeto mismo, porque la guardia siempre devuelve una copia con sus cabeceras.
+
+`latido:` (30 s) manda un comentario vacío cada tanto. Mantiene vivos a los proxies y descubre a un
+par muerto: si el comentario no sale, la `espera` del servidor corta la conexión. Por HTTP/2 el
+latido no está; ahí la conexión se vigila entera.
+
+`tope:` (1 MiB) acota lo que espera sin salir: al pasarlo, por HTTP/1.1 la cola se suelta y la
+conexión se cierra, y por HTTP/2 el flujo recibe un RST `CANCEL`. Por HTTP/2 vale además
+`respuestasEnVuelo` de la conexión entera, como para cualquier respuesta: cien flujos de eventos en
+una conexión no se llevan el presupuesto del proceso. En los dos casos `enviar` da
+`false` y `alCerrar` se entera. `espera` vale igual: un flujo de HTTP/2 con eventos pendientes y sin
+crédito del cliente pasado ese plazo se corta.
+
+### Medido
+
+En el Apple M1 Pro con macOS 26.6.2 y PHP 8.5.10, con los dos servidores de `medir/` y sus clientes
+en Python, sin bibliotecas:
+
+| Qué | Resultado |
+|---|---|
+| Casos al estilo de Autobahn (`wstest` no está instalado): eco de 0 a 64 KiB, también de a 997 octetos y de a uno; ping y pong; bits reservados; códigos de operación; fragmentación y control entre fragmentos; UTF-8 válido e inválido, entero, octeto a octeto y a medias; cierres y sus códigos; mensajes de 64 KiB a 16 MiB, y 4 MiB en fragmentos de 64 B a 4 MiB | **182 de 182** |
+| Eco de un mensaje de 16 MiB | 0,2 s |
+| 1000 mensajes de 16 octetos de ida y vuelta | 8 ms |
+| 999 WebSocket ociosos | el montón de PHP pasa de 1,64 a 5,86 MiB (4,3 KiB cada uno) y el RSS de 27,4 a 31,7 MiB |
+| 999 flujos de eventos ociosos | el montón pasa de 1,78 a 5,73 MiB (4,0 KiB cada uno) |
+| 64 KiB a todos cada 10 ms, con un cliente que no lee (`SO_RCVBUF` de 4 KiB) y otro que sí | el lento se cierra antes del primer medio segundo; el montón se queda en 1,72 MiB los 5 s, y al rápido le llegan 27 MiB, lo mismo con WebSocket que con eventos |
+
+```bash
+cd php
+php medir/eco.php 9001 &
+python3 medir/autobahn.py 9001
+ulimit -n 4096; php medir/sala.php 9002 &
+python3 medir/sala.py 9002 ociosas 999          # con /e al final, flujos de eventos
+php medir/sala.php 9003 0.01 65536 &
+python3 medir/sala.py 9003 lento                # con /e al final, flujos de eventos
+```
+
+La tarea periódica en el bucle no cambia el caudal de `conforme.php`: 30 500–32 600 pet/s en tres
+corridas con `ab -q -k -c 32 -n 50000`.
+
 ## Sesiones
 
 `SES-001`–`SES-013`, en `pruebas/prueba_sesion.php`, que corre sola con `php pruebas/correr.php
@@ -1363,6 +1545,10 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | `Tls.php` | `Tls`, las opciones del contexto y la comprobación del par al arrancar, y `Saludo`, la conexión mientras dura el saludo TLS |
 | `Conexion.php` | una conexión HTTP/1.1, como máquina de estados: recibe octetos y una hora, deja en cola lo que sale y, si ve el preámbulo o un `Upgrade: h2c`, deja el relevo en `$relevo`, que `Servidor::atender` pone en su lugar en el mismo turno |
 | `Http2.php`, `Hpack.php` | la conexión HTTP/2 entera, con la misma forma que `Conexion`, y HPACK |
+| `Cola.php` | la cola de salida de `Conexion` y de `Canal`: una lista de cadenas con lo enviado de la primera, que se vacía en tiempo lineal y junta varias en una escritura, y `Difusion`, la cuenta única de un marco compartido |
+| `Canal.php` | lo que comparten `Socket` y `Eventos`: el `tope`, el traspaso desde `Conexion`, los plazos, `alCerrar`, que se llama una sola vez y después de la operación en curso, y las acciones de la aplicación, que si lanzan cierran el canal y quedan en el registro |
+| `Tarea.php` | lo que devuelve `Servidor::cada`, con su hora prevista y `cancelar()` |
+| `Socket.php`, `Eventos.php` | el apretón y los marcos de WebSocket, como máquina de estados; los eventos del servidor, que por HTTP/2 escriben en su flujo con `Http2::empujar` |
 | `Peticion.php`, `Respuesta.php` | lo que ve la aplicación; `fichas()` parte las listas separadas por comas de `Connection`, `Upgrade`, `Transfer-Encoding`, `Vary` y CORS |
 | `Ruta.php`, `Vinculo.php`, `Dependencias.php` | patrones y `Router`, la vinculación por tipo y el contenedor de dependencias |
 | `Sesion.php` | `Sesion`, `Memoria` y `Tabla` |
@@ -1459,3 +1645,9 @@ ab -q -k -c 32 -n 50000 http://127.0.0.1:18931/
   al original, y `sendfile`. `fopen` con `n` se ha probado en macOS; en Linux abre igual con
   `O_NONBLOCK`, pero no se ha medido allí.
 - **Un solo archivo:** PHP trae `Phar`, que es a PHP lo que `zipapp` a Python.
+- **Requisitos para WebSocket y eventos del servidor:** el contrato no los numera, así que
+  `prueba_websocket.php` y `prueba_sse.php` no citan ninguno; los casos de `medir/autobahn.py`
+  podrían ser el juez común.
+- **WebSocket:** ni subprotocolos (`Sec-WebSocket-Protocol`), ni `permessage-deflate`, ni WebSocket
+  sobre HTTP/2 (RFC 8441), ni `wstest` de Autobahn corrido de verdad. No hay un tope por marco
+  aparte del de mensaje.

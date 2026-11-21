@@ -23,6 +23,7 @@ final class Flujo
     public int $peso = 0;
     public string $cuerpo = '';
     public string|Tramo|null $respuesta = null;
+    public ?Eventos $eventos = null;
     public int $desde = 0;
     public int $debe = 0;
     public float $limite = INF;
@@ -269,6 +270,12 @@ final class Http2 extends Enlace
         }
         $this->cuadrar();
         return false;
+    }
+
+    public function soltar(): void
+    {
+        $this->despedir();
+        parent::soltar();
     }
 
     public function ocupado(): int
@@ -830,6 +837,11 @@ final class Http2 extends Enlace
             $cuerpo = $respuesta->cuerpo;
         } else {
             [$respuesta, $cuerpo] = $this->contestar($peticion, $inicio);
+            if ($peticion->canal instanceof Eventos && $peticion->canal->propia($respuesta)) {
+                $this->cabezas($id, self::campos($respuesta, false), false);
+                $this->abrirEventos($id, $peticion->canal);
+                return;
+            }
         }
         $retenido = en_memoria($cuerpo);
         if ($retenido > 0 && $this->retenido > 0 && $this->retenido + $retenido > $this->servidor->respuestasEnVuelo) {
@@ -847,10 +859,45 @@ final class Http2 extends Enlace
         $this->retenido += $retenido;
     }
 
-    private static function campos(Respuesta $respuesta): array
+    private function abrirEventos(int $id, Eventos $eventos): void
+    {
+        $flujo = $this->flujos[$id];
+        $flujo->respuesta = '';
+        $flujo->eventos = $eventos;
+        $eventos->atar(fn(?string $octetos) => $this->empujar($id, $octetos));
+    }
+
+    private function empujar(int $id, ?string $octetos): bool
+    {
+        $flujo = $this->flujos[$id] ?? null;
+        if ($flujo?->eventos === null || $this->cerrando) {
+            return false;
+        }
+        $this->ahora = reloj();
+        $resta = strlen($flujo->respuesta) - $flujo->desde;
+        if ($octetos === null) {
+            $flujo->eventos = null;
+        } elseif ($resta + strlen($octetos) > $flujo->eventos->tope || $this->retenido + strlen($octetos) > $this->servidor->respuestasEnVuelo
+            || !$this->cabe(strlen($octetos))) {
+            $this->cancelar($id, self::CANCELADO);
+        } else {
+            $this->retenido += strlen($octetos) - $flujo->desde;
+            $flujo->respuesta = substr($flujo->respuesta, $flujo->desde) . $octetos;
+            $flujo->desde = 0;
+        }
+        if ($resta === 0 && isset($this->flujos[$id])) {
+            $flujo->debe = min(strlen($flujo->respuesta), $this->maxTrama);
+            $flujo->limite = $this->ahora + $this->servidor->espera;
+        }
+        $this->repartir();
+        $this->cuadrar();
+        return isset($this->flujos[$id]);
+    }
+
+    private static function campos(Respuesta $respuesta, bool $largo = true): array
     {
         $campos = [[':status', (string) $respuesta->estado]];
-        foreach ($respuesta->campos() as [$nombre, $valor]) {
+        foreach ($respuesta->campos($largo) as [$nombre, $valor]) {
             $nombre = strtolower($nombre);
             if (!in_array($nombre, self::DE_CONEXION, true)) {
                 $campos[] = [$nombre, $valor];
@@ -896,6 +943,9 @@ final class Http2 extends Enlace
             $this->retenido -= en_memoria($flujo->respuesta ?? '');
             $this->guardado -= strlen($flujo->cuerpo) + $flujo->peso;
             unset($this->flujos[$id]);
+            $eventos = $flujo->eventos;
+            $flujo->eventos = null;
+            $eventos?->perdido();
         }
         $this->cerrados[$id] = $nuestro;
         if (count($this->cerrados) > self::RECUERDO) {
@@ -913,11 +963,12 @@ final class Http2 extends Enlace
         while (!$this->cerrando && strlen($this->salida) < self::LLENO && $this->ventana > 0) {
             $movido = false;
             foreach ($this->flujos as $id => $flujo) {
-                if ($flujo->respuesta === null || $flujo->ventana <= 0) {
+                $resta = largo($flujo->respuesta ?? '') - $flujo->desde;
+                if ($flujo->respuesta === null || $flujo->ventana <= 0 || ($resta === 0 && $flujo->eventos !== null)) {
                     continue;
                 }
-                $resta = largo($flujo->respuesta) - $flujo->desde;
                 $n = min($resta, $flujo->ventana, $this->ventana, $this->tramaDeDatos());
+                $fin = $n === $resta && $flujo->eventos === null;
                 try {
                     $datos = trozo($flujo->respuesta, $flujo->desde, $n);
                 } catch (RuntimeException $fallo) {
@@ -925,13 +976,15 @@ final class Http2 extends Enlace
                     $this->cancelar($id, self::INTERNO);
                     continue;
                 }
-                $this->poner(self::trama(self::DATA, $n === $resta ? self::FIN_FLUJO : 0, $id, $datos));
+                $this->poner(self::trama(self::DATA, $fin ? self::FIN_FLUJO : 0, $id, $datos));
                 $flujo->desde += $n;
                 $flujo->ventana -= $n;
                 $this->ventana -= $n;
                 $movido = true;
-                if ($n === $resta) {
+                if ($fin) {
                     $this->olvidar($id, false);
+                } elseif ($n === $resta) {
+                    $flujo->limite = INF;
                 } elseif (($flujo->debe -= $n) <= 0) {
                     $flujo->debe = min($resta - $n, $this->tramaDeDatos());
                     $flujo->limite = $this->ahora + $this->servidor->espera;

@@ -21,6 +21,7 @@ final class Peticion
     public bool $segura = false;
     public ?string $cliente = null;
     public ?Almacen $almacen = null;
+    public Socket|Eventos|null $canal = null;
     private ?Sesion $abierta = null;
     private bool $buscada = false;
     private ?array $partes = null;

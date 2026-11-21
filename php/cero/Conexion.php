@@ -4,14 +4,12 @@ namespace Cero;
 
 final class Conexion extends Enlace
 {
-    public ?Http2 $relevo = null;
+    use Cola;
+
+    public ?Enlace $relevo = null;
     private int $inicio = 0;
     private bool $estrenada = false;
-    private array $cola = [];
-    private int $enviado = 0;
-    private int $pendientes = 0;
     private int $reserva = 0;
-    private int $leido = 0;
     private string $entrada = '';
     private string $fase = 'espera';
     private ?Peticion $peticion = null;
@@ -22,16 +20,6 @@ final class Conexion extends Enlace
     {
         parent::__construct($servidor);
         $this->limiteLectura = $ahora + $servidor->plazoCabecera;
-    }
-
-    public function pendiente(): bool
-    {
-        return $this->pendientes > 0;
-    }
-
-    public function porcion(int $maximo): string
-    {
-        return substr($this->cola[0], $this->enviado, $maximo);
     }
 
     public function leyendo(): bool
@@ -63,12 +51,7 @@ final class Conexion extends Enlace
 
     public function escrito(int $octetos, float $ahora): void
     {
-        $this->pendientes -= $octetos;
-        $this->enviado += $octetos;
-        while ($this->cola && $this->enviado >= strlen($this->cola[0])) {
-            $this->enviado -= strlen(array_shift($this->cola));
-            $this->cargar();
-        }
+        $this->retirar($octetos);
         $this->avance($octetos, $ahora);
         if (!$this->pendiente() && !$this->cerrando && $this->fase === 'espera') {
             $this->limiteLectura = $ahora + $this->servidor->inactividad;
@@ -95,7 +78,7 @@ final class Conexion extends Enlace
 
     public function ocupado(): int
     {
-        return $this->pendientes + $this->enviado + max(strlen($this->entrada), $this->reserva)
+        return $this->encolado() + max(strlen($this->entrada), $this->reserva)
             + ($this->trozos === null ? 0 : strlen($this->trozos->cuerpo));
     }
 
@@ -204,6 +187,10 @@ final class Conexion extends Enlace
         $seguir = $peticion->persistente();
         $modo = !$seguir ? 'close' : ($peticion->version === 'HTTP/1.0' ? 'keep-alive' : null);
         [$respuesta, $cuerpo, $sana] = $this->contestar($peticion, $this->inicio);
+        if ($peticion->canal?->tomar($respuesta, $this->porcion(PHP_INT_MAX), $this->entrada, $ahora)) {
+            $this->relevar($peticion->canal);
+            return;
+        }
         $seguir = $seguir && $sana;
         $this->poner($respuesta->cabeza($sana ? $modo : 'close'), $ahora);
         $this->poner($cuerpo, $ahora);
@@ -213,7 +200,7 @@ final class Conexion extends Enlace
         }
     }
 
-    private function relevar(Http2 $relevo): void
+    private function relevar(Enlace $relevo): void
     {
         $this->relevo = $relevo;
         $this->cerrando = true;
@@ -228,34 +215,5 @@ final class Conexion extends Enlace
         $this->entrada = '';
         $this->reserva = 0;
         $this->peticion = $this->trozos = null;
-    }
-
-    private function poner(string|Tramo $datos, float $ahora): void
-    {
-        if ($datos === '') {
-            return;
-        }
-        $this->encolar($ahora);
-        $this->cola[] = $datos;
-        if (is_string($datos)) {
-            $this->pendientes += strlen($datos);
-        } elseif (count($this->cola) === 1) {
-            $this->cargar();
-        }
-    }
-
-    private function cargar(): void
-    {
-        $tramo = $this->cola[0] ?? null;
-        if ($tramo instanceof Tramo) {
-            $trozo = $tramo->leer($this->leido, Tramo::TROZO);
-            $this->leido += strlen($trozo);
-            $this->pendientes += strlen($trozo);
-            if ($this->leido === $tramo->largo) {
-                array_shift($this->cola);
-                $this->leido = 0;
-            }
-            array_unshift($this->cola, $trozo);
-        }
     }
 }
