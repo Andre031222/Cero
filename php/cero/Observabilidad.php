@@ -288,9 +288,9 @@ final class Metricas
             $lineas[] = "cero_request_errors_total{{$etiquetas[$ruta]}} $serie->errores";
         }
         $familia('cero_all_requests_total', 'counter', 'Peticiones atendidas en total');
-        $lineas[] = 'cero_all_requests_total ' . array_sum(array_map(fn($s) => $s->peticiones, $this->series));
+        $lineas[] = 'cero_all_requests_total ' . array_sum(array_column($this->series, 'peticiones'));
         $familia('cero_all_request_errors_total', 'counter', 'Respuestas 4xx o 5xx en total');
-        $lineas[] = 'cero_all_request_errors_total ' . array_sum(array_map(fn($s) => $s->errores, $this->series));
+        $lineas[] = 'cero_all_request_errors_total ' . array_sum(array_column($this->series, 'errores'));
         $familia('cero_request_duration_ms', 'summary', 'Latencia en milisegundos; cuantiles de las últimas ' . MUESTRAS . ' peticiones');
         foreach ($this->series as $ruta => $serie) {
             $ordenadas = $serie->recientes;

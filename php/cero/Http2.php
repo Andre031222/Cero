@@ -735,6 +735,11 @@ final class Http2 extends Enlace
             $this->cortar($id, self::FLUJO_CERRADO);
             return;
         }
+        $this->acumular($id, $flujo, $largo, $datos, $fin);
+    }
+
+    private function acumular(int $id, Flujo $flujo, int $largo, string $datos, bool $fin): void
+    {
         if ($largo > $flujo->entrada) {
             throw new FalloH2(self::CONTROL_DE_FLUJO, 'el cliente se pasó de la ventana del flujo');
         }

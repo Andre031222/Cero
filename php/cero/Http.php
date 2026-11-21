@@ -132,10 +132,7 @@ final class Http
         $codificaciones = $peticion->todas('transfer-encoding');
         $longitudes = $peticion->todas('content-length');
         if (!$codificaciones) {
-            if (!$longitudes) {
-                return 0;
-            }
-            return self::tamano(self::longitud($longitudes) ?? throw new Rechazo(400, 'Content-Length inválido'), 10, $limite);
+            return $longitudes ? self::tamano(self::longitud($longitudes) ?? throw new Rechazo(400, 'Content-Length inválido'), 10, $limite) : 0;
         }
         if ($longitudes) {
             throw new Rechazo(400, 'Content-Length y Transfer-Encoding juntos');
