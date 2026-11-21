@@ -7,8 +7,8 @@ responde.
 
 **Estado: completa.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
 observabilidad, y una capa de datos sobre PDO. **23 de 23 vectores del banco**, 11 de 11 ataques,
-h2spec 145 de 146, 356 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El
-framework son 17 archivos y 4 572 líneas en `cero/`; las pruebas, 15 archivos y 4 861 líneas en
+h2spec 145 de 146, 359 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El
+framework son 17 archivos y 4 666 líneas en `cero/`; las pruebas, 15 archivos y 5 002 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
@@ -488,11 +488,25 @@ Servidor::vacio()
 
 - **Todo va por sentencias preparadas**, sin emular (`ATTR_EMULATE_PREPARES` en falso): los valores
   viajan aparte del SQL. Los parámetros son `?` con una lista o `:nombre` con un arreglo asociativo;
-  `null`, `bool` e `int` se atan con su tipo, y lo demás como texto. Lo que no puede ir como
-  parámetro —tablas y columnas de `insertar`, `actualizar`, `borrar`, `Repositorio` y la tabla de
-  `Migraciones`— se valida con `^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$` y, si no cuadra, lanza
-  `InvalidArgumentException`. El `donde` de `actualizar` y `borrar` es SQL de la aplicación, con sus
-  `?`; nunca texto del cliente.
+  `null`, `bool` e `int` se atan con su tipo, y lo demás como texto. En MySQL además se apagan las
+  sentencias múltiples (`ATTR_MULTI_STATEMENTS`), así que ni `directa` corre dos de una vez. Lo que
+  no puede ir como parámetro —tablas y columnas de `insertar`, `actualizar`, `borrar`, `Repositorio`
+  y la tabla de `Migraciones`— se valida con `^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$` y, si no cuadra,
+  lanza `InvalidArgumentException`. El `donde` de `actualizar` y `borrar` es SQL de la aplicación,
+  con sus `?`; nunca texto del cliente.
+- **Las columnas las elige la aplicación.** `insertar`, `actualizar` y `guardar` escriben todas las
+  claves de la fila que reciben: pasarles el JSON del cliente tal cual deja que el cliente fije
+  `es_admin` o `precio`. Se arma la fila con las columnas que se admiten, o se vincula a una clase
+  con solo esos campos.
+- **Octetos.** Una cadena con un NUL o que no es UTF-8 válido se ata como `PARAM_LOB`, así que llega
+  entera a un `BYTEA` o un `BLOB`; como texto, PostgreSQL la cortaba en el NUL o la rechazaba. Una
+  cadena que sí es texto pero va a un `BYTEA` se envuelve en `new Binario($octetos)`: si no,
+  PostgreSQL lee `\x41` como hexadecimal. Al leer, el `BYTEA` que PDO da como flujo vuelve como
+  cadena en los tres motores. Unos octetos que no son UTF-8 no se pueden escribir en JSON:
+  `json_encode` falla, y hay que pasarlos a `base64_encode` antes de responder.
+- **`directa($sql)`** corre una sentencia sin parámetros y sin preparar, con `PDO::exec`. Es para lo
+  que no se puede preparar o se lee mal al preparar: DDL, `CREATE INDEX … ((d ? 'k'))` con el
+  operador `?` de `jsonb`, que PDO tomaría por un parámetro. Las migraciones van por aquí.
 - **Las filas son arreglos asociativos** con las columnas en minúsculas en los tres motores
   (`ATTR_CASE`): un `AS Total` es `total` también en MySQL y SQLite, como en PostgreSQL. Salen como
   JSON tal cual. `consultar` da la lista, `una` la primera o `null`, `valor` la primera columna de la
@@ -506,10 +520,13 @@ Servidor::vacio()
   depende de eso.
 - **`insertar` devuelve la clave.** Si la fila la trae, esa; si no, la generada: `RETURNING` en
   PostgreSQL y `lastInsertId()` en los otros. La columna es `id` salvo que se diga otra; con `null`
-  no devuelve nada, para una tabla de PostgreSQL sin esa columna.
+  no devuelve nada, para una tabla de PostgreSQL sin esa columna. Una clave `BIGINT UNSIGNED` de
+  MySQL que no cabe en un `int` de PHP vuelve como cadena, en vez de recortarse.
 - **`pagina($sql, $valores, $pagina, $tamano)`** cuenta con `SELECT COUNT(*) FROM (…)` y trae la
   página con `LIMIT … OFFSET …`, que van escritos en el SQL porque son enteros de PHP. Devuelve
-  `filas`, `pagina`, `tamano`, `total` y `paginas`. Una página o un tamaño menores que 1 lanzan.
+  `filas`, `pagina`, `tamano`, `total` y `paginas`. Una página o un tamaño menores que 1, o un
+  desplazamiento que no cabe en un entero (`?pagina=9223372036854775807`), lanzan
+  `InvalidArgumentException`.
 - **`Repositorio($db, $tabla, $clave = 'id')`** tiene `buscar`, `guardar` y `borrar` por clave. No es
   `final`: las consultas propias de una tabla van en una subclase, con `$this->db`. `guardar`
   actualiza si la fila trae clave y existe, y si no la inserta; con dos procesos guardando la misma
@@ -521,10 +538,21 @@ Servidor::vacio()
 excepción; devuelve lo que devuelva el trabajo. **Anidada, es un punto de guardado**
 (`SAVEPOINT cero_1`, `cero_2`…): si la de dentro falla, se deshace solo lo suyo, y la de fuera, si
 atrapa la excepción, sigue y confirma lo demás. En Java la anidada se une a la de fuera y la
-condena; aquí no hace falta, porque los tres motores tienen puntos de guardado. La salvedad es
-MySQL con DDL: un `CREATE` o un `ALTER` confirma la transacción en curso y borra sus puntos de
-guardado, así que lo anterior ya no se puede deshacer; por eso una transacción que el motor ya
-cerró no se confirma otra vez, en vez de fallar.
+condena; aquí no hace falta, porque los tres motores tienen puntos de guardado.
+
+**Una sentencia que falló condena a su transacción**, aunque la aplicación atrape la excepción y
+siga. Al terminar, la transacción se deshace y lanza `RuntimeException` («la transacción se
+deshace…»), en los tres motores. Así se comportan igual: PostgreSQL ya abortaba la transacción por
+su cuenta, y PDO daba el `COMMIT` por bueno aunque el servidor hubiera deshecho todo; MySQL y SQLite
+habrían confirmado la mitad. Para que un fallo esperado no condene lo de fuera, la sentencia va en
+su propia `transaccion()` anidada: el punto de guardado deshace solo eso, también en PostgreSQL.
+
+**MySQL y el DDL.** Un `CREATE` o un `ALTER` confirma la transacción en curso y borra sus puntos de
+guardado. En una de primer nivel no pasa nada más: lo que vino antes queda confirmado y no se intenta
+confirmar otra vez. En una anidada, en cambio, la de fuera ya no existe aunque la aplicación crea
+que sí, así que `transaccion()` lanza `LogicException` («el motor confirmó la transacción…») en vez
+de fingir. Lo mismo pasa con `Migraciones::correr()` dentro de una transacción de la aplicación: en
+MySQL las migraciones se corren fuera de cualquier transacción.
 
 ### Un proceso, una conexión
 
@@ -533,6 +561,10 @@ antes de la siguiente, así que nunca hay dos consultas a la vez que se repartan
 pool de una sería más código para lo mismo. Por la misma razón una transacción no se cruza con la
 de otra petición: empieza y termina dentro de una acción. Con varios procesos, cada uno tendría su
 conexión.
+
+La contraseña no queda en ninguna propiedad: vive solo dentro del cierre que abre la conexión, y
+`__debugInfo` enseña el motor y la profundidad. Ni `print_r`, ni `var_dump`, ni `var_export` de un
+`Db` la muestran, y `#[SensitiveParameter]` la saca de las trazas.
 
 **PDO bloquea el bucle.** Mientras una consulta espera al motor no se atiende ninguna otra conexión,
 igual que con el candado de SQLite de las sesiones o con un `sleep` en una acción. Una consulta lenta
@@ -552,9 +584,17 @@ argumento, junto con cualquier otro atributo de PDO. El juego de caracteres de M
   transacción termina, para que lo que siga dentro no corra en otra conexión en modo automático;
   al terminar, el `ROLLBACK` falla y la conexión se suelta.
 
-Se reconoce por el código: 2006 y 2013 en MySQL; en PostgreSQL, el estado `HY000` que pone PDO
-cuando el servidor no llega a contestar, y las clases `08` y `57P0`. Las pruebas matan la conexión
-desde otra con `pg_terminate_backend` y `KILL`.
+Se reconoce por el código: 2006, 2013 y 4031 (la que MySQL 8.0.24 y siguientes cierran por
+inactividad) en MySQL; en PostgreSQL, el estado `HY000` que pone PDO cuando el servidor no llega a
+contestar, y las clases `08` y `57P0`. Las pruebas matan la conexión desde otra con
+`pg_terminate_backend` y `KILL`, y bajan `wait_timeout` a 1 s.
+
+La conexión nueva empieza limpia: lo que la aplicación fijó en la vieja con `SET` (`search_path`,
+zona horaria), las tablas temporales y las sentencias `PREPARE` se pierden, y un `SELECT` que
+repite una función con efectos (`nextval`, una función propia que escribe) los hace dos veces. Lo
+que la sesión necesita va en el DSN o en `$opciones` (`Mysql::ATTR_INIT_COMMAND`,
+`options='-c search_path=…'`), que se aplican en cada conexión; y lo que no se puede repetir no va
+en un `SELECT`.
 
 ### Migraciones
 
@@ -570,10 +610,25 @@ volver a correrlo no hace nada. `aplicadas()` las lista.
   en PostgreSQL y en SQLite, que tienen DDL transaccional; en MySQL cada DDL confirma, y una
   migración que crea una tabla y falla después deja la tabla. Las pruebas lo comprueban en los tres.
   La regla es la de Java: una migración, un cambio.
-- **El guion se parte en sentencias** respetando literales con `''`, identificadores entre comillas
-  dobles, comentarios `--` y `/* */` —anidados, como en PostgreSQL— y cuerpos `$$ … $$` o
-  `$etiqueta$ … $etiqueta$`. Se parte porque una sentencia preparada es una sola, y porque
-  `PDO::exec` con varias en MySQL solo informa del error de la primera.
+- **Cada sentencia va por `directa`**, sin preparar: así el `?` de `jsonb` es un operador y no un
+  parámetro.
+- **Una migración cuyo nombre lleva `sin_transaccion`** (`004_indice_sin_transaccion.sql`) corre
+  fuera de transacción, para lo que el motor no admite dentro de una: `CREATE INDEX CONCURRENTLY`,
+  `VACUUM`, `ALTER TYPE … ADD VALUE` en versiones viejas. Se anota al terminar; si falla a medias,
+  lo hecho se queda y no se anota, así que conviene que sea de una sola sentencia.
+- **El guion se parte en sentencias según el motor**, con una sola función y una tabla de qué
+  reconoce cada uno. En los tres: literales con `''`, identificadores entre comillas dobles y entre
+  acentos graves, comentarios `--` y `/* */`. PostgreSQL añade los comentarios de bloque anidados,
+  las cadenas `E'…'` con barra invertida y los cuerpos `$$ … $$` o `$etiqueta$ … $etiqueta$` (un `$`
+  dentro de un identificador, como `a$b`, no abre nada). MySQL añade la barra invertida en todas las
+  cadenas, los comentarios `#`, el `--` que solo comenta si lo sigue un espacio (`SELECT 5--1` es
+  `5 - -1`) y los comentarios `/*! … */` y `/*+ … */`, que se conservan porque el motor los ejecuta.
+  Los demás comentarios se quitan. Recorre el guion con `strcspn` en vez de una expresión regular:
+  una expresión con recursión agotaba la pila de PCRE con un comentario de 9 KB, devolvía cero
+  sentencias y la migración quedaba anotada sin haber corrido nada.
+- **No se entiende:** `DELIMITER` (es del cliente `mysql`, no del servidor), el `BEGIN ATOMIC … END`
+  de PostgreSQL 14 (su `;` interior parte la sentencia; se escribe con `AS $$ … $$`), el modo
+  `NO_BACKSLASH_ESCAPES` ni `ANSI_QUOTES` de MySQL, ni los identificadores `[…]` de SQLite.
 - **El fallo dice en qué migración y en qué sentencia**, con el mensaje del motor.
 - No hay candado: dos procesos que migran a la vez pueden aplicar la misma, y el segundo falla al
   anotarla. Se migra desde uno, al arrancar. Para probar el lote entero en integración continua
@@ -589,7 +644,8 @@ PostgreSQL o MySQL, como `JdbcSessions` en Java, sería una clase `Almacen` de t
 ### Pruebas
 
 `pruebas/prueba_datos.php`. La misma batería —claves generadas, tipos, minúsculas, parámetros con
-nombre, un valor con SQL dentro, páginas, transacciones y anidadas, repositorio y migraciones— corre
+nombre, un valor con SQL dentro, octetos, páginas, transacciones, anidadas y condenadas, DDL en una
+anidada, repositorio y migraciones— corre
 siempre contra SQLite en memoria, y contra PostgreSQL 16 en `127.0.0.1:55432` y MySQL 8 en
 `127.0.0.1:53306` (base `ceropruebas`; `postgres` y `root`, clave `cero`) si responden. Si no, la
 prueba escribe `omitido: … no está accesible` y pasa, como en Java. La reconexión solo se prueba en
@@ -1013,7 +1069,7 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | `Peticion.php`, `Respuesta.php` | lo que ve la aplicación; `fichas()` parte las listas separadas por comas de `Connection`, `Upgrade`, `Transfer-Encoding`, `Vary` y CORS |
 | `Ruta.php`, `Vinculo.php`, `Dependencias.php` | patrones y `Router`, la vinculación por tipo y el contenedor de dependencias |
 | `Sesion.php` | `Sesion`, `Memoria` y `Tabla` |
-| `Datos.php` | `Db`, `Repositorio`, `Migraciones`, `nombre()` para los identificadores y `sentencias()` para partir un guion |
+| `Datos.php` | `Db`, `Binario`, `Repositorio`, `Migraciones`, `nombre()` para los identificadores y `sentencias()` para partir un guion |
 | `Seguridad.php`, `Saneado.php`, `Validacion.php` | `Guardia` con `Cabeceras`, `Cors`, `Csrf` y `Limitador`; el saneado; `validado` y `Campo` |
 | `Observabilidad.php` | `Registro`, `Salud`, `Metricas`, `Acceso`, y `prefijos()` para las rutas ignoradas y exentas |
 
@@ -1051,7 +1107,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 356 pruebas propias, unos 13 s
+php pruebas/correr.php                       # las 359 pruebas propias: unos 11 s, 20 s con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php

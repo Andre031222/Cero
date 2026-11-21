@@ -1,5 +1,6 @@
 <?php
 
+use Cero\Binario;
 use Cero\Db;
 use Cero\Migraciones;
 use Cero\Repositorio;
@@ -36,7 +37,7 @@ function bateria_de_datos(string $nombre): void
     if ($db === null) {
         return;
     }
-    foreach (['articulos', 'inventario', 'rota_a', 'cero_mig_prueba'] as $tabla) {
+    foreach (['articulos', 'inventario', 'rota_a', 'cero_mig_prueba', 'binarios', 'anidada_ddl', 'cero_mig_dentro', 'cero_mig_sin', 'sin_tx', 'jx', 'sin_signo'] as $tabla) {
         $db->ejecutar("DROP TABLE IF EXISTS $tabla");
     }
     $db->ejecutar('CREATE TABLE articulos (id ' . serial_de($db) . ', titulo VARCHAR(120) NOT NULL, precio_venta DECIMAL(10, 2) NOT NULL, publicado BOOLEAN NOT NULL, creado DATE NOT NULL)');
@@ -46,6 +47,11 @@ function bateria_de_datos(string $nombre): void
     transacciones($db);
     repositorio($db);
     migraciones($db);
+    binarios($db);
+    transacciones_honestas($db);
+    ddl_anidado($db);
+    migraciones_especiales($db);
+    paginas_enormes($db);
 }
 
 function escritura_y_claves(Db $db): void
@@ -228,21 +234,28 @@ function reconexion(string $nombre): void
     cortar($db, $verdugo);
     $db->transaccion(fn(Db $db) => $db->ejecutar('INSERT INTO cortes VALUES (4)'));
     igual(4, $db->valor('SELECT n FROM cortes'), 'una transacción que empieza sin conexión la reabre');
+    if ($db->motor === 'mysql') {
+        $db->ejecutar('SET SESSION wait_timeout = 1');
+        sleep(2);
+        igual(1, $db->valor('SELECT 1'), 'tras wait_timeout (4031) la lectura se repite');
+    }
     $db->ejecutar('DROP TABLE cortes');
 }
 
 function prueba_datos_sentencias(): void
 {
-    igual(["insert into t values ('a;b')"], sentencias("insert into t values ('a;b');"), 'un literal con punto y coma');
-    igual(["insert into t values ('a''b;c')"], sentencias("insert into t values ('a''b;c');"), "las comillas escapadas ('')");
-    igual(['create table "raro;nombre" (id int)'], sentencias('create table "raro;nombre" (id int);'), 'un identificador entre comillas dobles');
-    igual(['select 1', 'select 2'], sentencias("select 1; -- ojo; aquí\nselect 2;"), 'un comentario de línea');
-    igual(['select 1'], sentencias('/* ojo; aquí */ select 1;'), 'un comentario de bloque');
-    igual(['select 1'], sentencias('/* fuera /* dentro; */ sigue; */ select 1;'), 'los de bloque anidan, como en PostgreSQL');
-    igual(1, count(sentencias('create function f() returns int as $$ begin a; b; end; $$ language plpgsql;')), 'un cuerpo $$ … $$ llega entero');
-    igual(1, count(sentencias('create function f() as $cuerpo$ x; $$ y; $cuerpo$;')), 'y con etiqueta');
-    igual(['select $1', 'select 2'], sentencias('select $1; select 2'), 'un $1 no abre nada, y la última no necesita punto y coma');
-    igual([], sentencias(" ;\n-- nada\n; "), 'sin sentencias');
+    foreach (['sqlite', 'pgsql', 'mysql'] as $motor) {
+        igual(["insert into t values ('a;b')"], sentencias("insert into t values ('a;b');", $motor), "un literal con punto y coma en $motor");
+        igual(["insert into t values ('a''b;c')"], sentencias("insert into t values ('a''b;c');", $motor), "las comillas escapadas ('') en $motor");
+        igual(['create table "raro;nombre" (id int)'], sentencias('create table "raro;nombre" (id int);', $motor), "un identificador entre comillas dobles en $motor");
+        igual(['select 1', 'select 2'], sentencias("select 1; -- ojo; aquí\nselect 2;", $motor), "un comentario de línea en $motor");
+        igual(['select 1'], sentencias('/* ojo; aquí */ select 1;', $motor), "un comentario de bloque en $motor");
+        igual([], sentencias(" ;\n-- nada\n; ", $motor), "sin sentencias en $motor");
+    }
+    igual(['select 1'], sentencias('/* fuera /* dentro; */ sigue; */ select 1;', 'pgsql'), 'los de bloque anidan, como en PostgreSQL');
+    igual(1, count(sentencias('create function f() returns int as $$ begin a; b; end; $$ language plpgsql;', 'pgsql')), 'un cuerpo $$ … $$ llega entero');
+    igual(1, count(sentencias('create function f() as $cuerpo$ x; $$ y; $cuerpo$;', 'pgsql')), 'y con etiqueta');
+    igual(['select $1', 'select 2'], sentencias('select $1; select 2', 'pgsql'), 'un $1 no abre nada, y la última no necesita punto y coma');
 }
 
 function prueba_datos_sqlite(): void
@@ -268,4 +281,132 @@ function prueba_datos_reconexion_postgresql(): void
 function prueba_datos_reconexion_mysql(): void
 {
     reconexion('MySQL');
+}
+
+function binarios(Db $db): void
+{
+    $tipo = ['sqlite' => 'BLOB', 'pgsql' => 'BYTEA', 'mysql' => 'BLOB'][$db->motor];
+    $db->ejecutar('CREATE TABLE binarios (id ' . serial_de($db) . ", b $tipo)");
+    foreach (["\x00\xff\\x41'", "PNG\x89\x00\x01", "ab\x00cd"] as $bytes) {
+        $id = $db->insertar('binarios', ['b' => $bytes]);
+        igual($bytes, $db->valor('SELECT b FROM binarios WHERE id = ?', [$id]), 'unos octetos que no son texto vuelven enteros: ' . bin2hex($bytes));
+    }
+    $id = $db->insertar('binarios', ['b' => new Binario('\x4142')]);
+    igual(['b' => '\x4142'], $db->una('SELECT b FROM binarios WHERE id = ?', [$id]), 'un Binario que parece un escape hexadecimal llega tal cual, y se lee como cadena');
+    igual(1, count($db->consultar('SELECT id FROM binarios WHERE b = ?', [new Binario('\x4142')])), 'y sirve como parámetro de búsqueda');
+}
+
+function transacciones_honestas(Db $db): void
+{
+    $antes = (int) $db->valor('SELECT COUNT(*) FROM articulos');
+    try {
+        $db->transaccion(function (Db $db) {
+            $db->insertar('articulos', articulo('Con un fallo atrapado'));
+            try {
+                $db->valor('SELECT * FROM no_existe');
+            } catch (PDOException) {
+            }
+            return 'nada';
+        });
+        throw new Fallo('una transacción con una sentencia fallida no puede confirmarse');
+    } catch (RuntimeException $fallo) {
+        cierto(str_contains($fallo->getMessage(), 'se deshace'), "lo dice: {$fallo->getMessage()}");
+    }
+    igual($antes, (int) $db->valor('SELECT COUNT(*) FROM articulos'), 'y no queda nada, en ningún motor');
+    $db->transaccion(function (Db $db) {
+        $db->insertar('articulos', articulo('Fuera honesta'));
+        try {
+            $db->transaccion(fn(Db $db) => $db->valor('SELECT * FROM no_existe'));
+        } catch (PDOException) {
+        }
+        $db->insertar('articulos', articulo('Después del punto'));
+    });
+    igual($antes + 2, (int) $db->valor('SELECT COUNT(*) FROM articulos'), 'un fallo dentro de su propia anidada no condena a la de fuera');
+    lanza(RuntimeException::class, fn() => $db->transaccion(fn(Db $db) => $db->transaccion(function (Db $db) {
+        try {
+            $db->valor('SELECT * FROM no_existe');
+        } catch (PDOException) {
+        }
+    })), 'una anidada que se come su fallo tampoco confirma');
+    igual(1, $db->valor('SELECT 1'), 'y la conexión sigue útil');
+}
+
+function ddl_anidado(Db $db): void
+{
+    $anidado = fn() => $db->transaccion(fn(Db $db) => $db->transaccion(fn(Db $db) => $db->ejecutar('CREATE TABLE anidada_ddl (a INT)')));
+    $dentro = fn() => $db->transaccion(fn(Db $db) => (new Migraciones($db, ['1.sql' => 'CREATE TABLE IF NOT EXISTS anidada_ddl (a INT)'], 'cero_mig_dentro'))->correr());
+    if ($db->motor !== 'mysql') {
+        $anidado();
+        igual(1, $dentro(), 'DDL dentro de una anidada, y migraciones dentro de una transacción');
+        return;
+    }
+    foreach (['DDL en una anidada' => $anidado, 'migraciones dentro de una transacción' => $dentro] as $que => $codigo) {
+        try {
+            $codigo();
+            throw new Fallo("$que en MySQL tenía que fallar");
+        } catch (LogicException $fallo) {
+            cierto(str_contains($fallo->getMessage(), 'confirmó'), "$que en MySQL lo dice: {$fallo->getMessage()}");
+        }
+        $db->ejecutar('DROP TABLE IF EXISTS anidada_ddl');
+    }
+}
+
+function migraciones_especiales(Db $db): void
+{
+    $indice = $db->motor === 'pgsql' ? 'CREATE INDEX CONCURRENTLY sin_tx_a ON sin_tx (a)' : 'CREATE INDEX sin_tx_a ON sin_tx (a)';
+    igual(2, (new Migraciones($db, ['001_tabla.sql' => 'CREATE TABLE sin_tx (a INT)', '002_indice_sin_transaccion.sql' => $indice], 'cero_mig_sin'))->correr(), 'una migración marcada sin_transaccion corre fuera de transacción');
+    if ($db->motor === 'pgsql') {
+        igual(1, (new Migraciones($db, ['003_jsonb.sql' => "CREATE TABLE jx (d jsonb); CREATE INDEX jxi ON jx ((d ? 'k'))"], 'cero_mig_sin'))->correr(), 'el operador ? de jsonb en una migración');
+    }
+    if ($db->motor === 'mysql') {
+        $db->ejecutar('CREATE TABLE sin_signo (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, x INT)');
+        $db->ejecutar('INSERT INTO sin_signo VALUES (18446744073709551610, 1)');
+        igual('18446744073709551611', $db->insertar('sin_signo', ['x' => 2]), 'una clave sin signo que no cabe en un int vuelve como cadena');
+    }
+}
+
+function paginas_enormes(Db $db): void
+{
+    lanza(InvalidArgumentException::class, fn() => $db->pagina('SELECT 1', [], PHP_INT_MAX, 2), 'una página cuyo desplazamiento no cabe');
+}
+
+function prueba_datos_sentencias_largas(): void
+{
+    foreach (['sqlite', 'pgsql', 'mysql'] as $motor) {
+        igual(['SELECT 1', 'SELECT 2'], sentencias('/*' . str_repeat('a', 100000) . '*/ SELECT 1; SELECT 2', $motor), "un comentario de 100 KB en $motor");
+        igual([], sentencias(str_repeat('/* ', 100000), $motor), "un comentario anidado sin cerrar en $motor");
+        igual(["SELECT '" . str_repeat('a', 100000) . "'", 'SELECT 2'], sentencias("SELECT '" . str_repeat('a', 100000) . "'; SELECT 2", $motor), "un literal de 100 KB en $motor");
+        igual(100000, count(sentencias(str_repeat("INSERT INTO t VALUES (1, 'x'); -- c\n", 100000), $motor)), "cien mil sentencias en $motor");
+    }
+    igual(['SELECT $$' . str_repeat('a', 100000) . '$$', 'SELECT 2'], sentencias('SELECT $$' . str_repeat('a', 100000) . '$$; SELECT 2', 'pgsql'), 'un cuerpo $$ de 100 KB');
+    $db = new Db('sqlite::memory:');
+    $guion = "/*\n" . str_repeat("Esta migración crea la tabla de clientes con sus índices y restricciones.\n", 120) . "*/\nCREATE TABLE clientes (id INTEGER PRIMARY KEY);\n";
+    (new Migraciones($db, ['001_clientes.sql' => $guion]))->correr();
+    igual(1, (int) $db->valor("SELECT COUNT(*) FROM sqlite_master WHERE name = 'clientes'"), 'una migración con un comentario de 9 KB sí crea la tabla');
+}
+
+function prueba_datos_sentencias_por_motor(): void
+{
+    igual(["INSERT INTO t VALUES ('a\\'; b')", 'SELECT 2'], sentencias("INSERT INTO t VALUES ('a\\'; b'); SELECT 2", 'mysql'), 'MySQL escapa con barra');
+    igual(["INSERT INTO t VALUES ('a\\'", "b'); SELECT 2"], sentencias("INSERT INTO t VALUES ('a\\'; b'); SELECT 2", 'pgsql'), 'PostgreSQL no, en un literal normal');
+    igual(["INSERT INTO t VALUES (E'it\\'s; x')", 'SELECT 2'], sentencias("INSERT INTO t VALUES (E'it\\'s; x'); SELECT 2", 'pgsql'), "pero sí en E'…'");
+    igual(['SELECT 1', 'SELECT 2'], sentencias("# don't; split\nSELECT 1; SELECT 2", 'mysql'), 'el # de MySQL comenta');
+    igual(['SELECT 5--1', 'SELECT 2'], sentencias("SELECT 5--1;\nSELECT 2", 'mysql'), 'en MySQL, -- sin espacio detrás no comenta');
+    igual(1, count(sentencias("SELECT 5--1;\nSELECT 2", 'pgsql')), 'en PostgreSQL sí');
+    igual(['CREATE TABLE `a;b` (x int)', 'SELECT 2'], sentencias('CREATE TABLE `a;b` (x int); SELECT 2', 'mysql'), 'un identificador entre acentos graves');
+    igual(['/*!40101 SET NAMES utf8mb4 */', 'SELECT 2'], sentencias('/*!40101 SET NAMES utf8mb4 */; SELECT 2', 'mysql'), 'el comentario condicional de MySQL se conserva y corre');
+    igual(['SELECT 2'], sentencias('/*!40101 SET NAMES utf8mb4 */; SELECT 2', 'pgsql'), 'en otro motor es un comentario');
+    igual(['SELECT a$b$c FROM t', 'SELECT 2', 'SELECT $b$'], sentencias('SELECT a$b$c FROM t; SELECT 2; SELECT $b$', 'pgsql'), 'un $ dentro de un identificador no abre nada');
+    igual(['SELECT 1', 'SELECT 2'], sentencias('/* a /* b; */ c; */ SELECT 1; SELECT 2', 'pgsql'), 'en PostgreSQL los de bloque anidan');
+    igual(['c', '*/ SELECT 1'], sentencias('/* a /* b; */ c; */ SELECT 1', 'mysql'), 'en MySQL no');
+}
+
+function prueba_datos_la_contrasena_no_se_ve(): void
+{
+    $db = new Db('sqlite::memory:', 'quien', 'clave-que-no-se-ve');
+    cierto(!str_contains(print_r($db, true), 'clave-que-no-se-ve'), 'print_r');
+    cierto(!str_contains(var_export($db, true), 'clave-que-no-se-ve'), 'var_export');
+    ob_start();
+    var_dump($db);
+    cierto(!str_contains(ob_get_clean(), 'clave-que-no-se-ve'), 'var_dump');
 }
