@@ -36,6 +36,8 @@ construir() {
             sed "${LOCAL:+s|git+$REPO|git+file://$RAIZ|}" requirements.txt >"$TMP/requisitos-locales.txt"
             "$TMP/venv/bin/pip" install -q -r "$TMP/requisitos-locales.txt"
             "$TMP/venv/bin/python" -I -c 'import cero.servidor' ;;
+    php)    grep -o "git clone .*$REPO.* set php" "$TMP/demo-php.log" | sed "${LOCAL:+s|$REPO|file://$RAIZ|}" >"$TMP/traer.sh" &&
+            sh "$TMP/traer.sh" && php prueba_punta_a_punta.php ;;
   esac
 }
 
@@ -45,6 +47,7 @@ arrancar() {
     rust)   PUERTO=$3 exec "./target/release/$2" ;;
     c++)    PUERTO=$3 exec ./build/hola ;;
     python) PUERTO=$3 exec "$TMP/venv/bin/python" -B app.py ;;
+    php)    PUERTO=$3 exec php app.php ;;
   esac
 }
 
@@ -71,7 +74,7 @@ probar() {
   esac
 }
 
-for lenguaje in ${*:-java rust c++ python}; do
+for lenguaje in ${*:-java rust c++ python php}; do
   if probar "$lenguaje"; then
     echo "  ok cero new --lenguaje $lenguaje"
   else

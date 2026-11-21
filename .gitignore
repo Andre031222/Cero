@@ -24,6 +24,7 @@ venv/
 .venv/
 *.egg-info/
 *.pyz
+*.phar
 
 benchmarks/docker/apps/*/lib/
 

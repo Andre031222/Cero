@@ -86,6 +86,11 @@ function NuevoDesdeEjemplo([string] $lenguaje, [string] $destino) {
             Set-Content -Path (Join-Path $destino 'requirements.txt') -Value "cero @ git+$Repo#subdirectory=python"
             $pasos = @('pip install -r requirements.txt', 'python app.py')
         }
+        'php' {
+            Set-Content -NoNewline -Path (Join-Path $destino 'app.php') -Value (Get-Content -Raw (Join-Path $origen 'app.php')).Replace('/../../php/cero.php', '/vendor/cero/php/cero.php')
+            Copy-Item (Join-Path $origen 'prueba_punta_a_punta.php') $destino
+            $pasos = @("git clone --depth 1 --filter=blob:none --sparse $Repo vendor/cero; git -C vendor/cero sparse-checkout set php", 'php app.php')
+        }
     }
     Write-Host ''
     Write-Host "    cd $destino"
@@ -610,13 +615,13 @@ switch -Regex ($Orden) {
         $libres = @()
         for ($i = 0; $i -lt $Resto.Count; $i++) {
             if ($Resto[$i] -in '--lenguaje', '--language') {
-                if ($i + 1 -ge $Resto.Count) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python]' }
+                if ($i + 1 -ge $Resto.Count) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php]' }
                 $lenguaje = $Resto[++$i]
             }
             elseif ($Resto[$i] -match '^--(lenguaje|language)=(.+)$') { $lenguaje = $Matches[2] }
             else { $libres += $Resto[$i] }
         }
-        if ($libres.Count -eq 0 -or $libres[0].StartsWith('-')) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python]' }
+        if ($libres.Count -eq 0 -or $libres[0].StartsWith('-')) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php]' }
         switch ($lenguaje) {
             'java' {
                 Requisitos
@@ -624,8 +629,8 @@ switch -Regex ($Orden) {
                 Azul "creando $($libres[0])…"
                 & java -cp (Join-Path $JavaDir 'cero-launcher\target\classes') 'cero.launcher.Nuevo' @libres
             }
-            { $_ -in 'rust', 'c++', 'python' } { NuevoDesdeEjemplo $lenguaje $libres[0] }
-            default { Malo "no hay plantilla en ${lenguaje}: elige java, rust, c++ o python" }
+            { $_ -in 'rust', 'c++', 'python', 'php' } { NuevoDesdeEjemplo $lenguaje $libres[0] }
+            default { Malo "no hay plantilla en ${lenguaje}: elige java, rust, c++, python o php" }
         }
     }
 
@@ -736,7 +741,7 @@ switch -Regex ($Orden) {
     default {
         Azul 'cero — órdenes de Cero'
         Write-Host ''
-        Write-Host ('  {0,-24} {1}' -f 'cero new <nombre>',    'crea un proyecto listo para arrancar; --lenguaje java|rust|c++|python')
+        Write-Host ('  {0,-24} {1}' -f 'cero new <nombre>',    'crea un proyecto listo para arrancar; --lenguaje java|rust|c++|python|php')
         Write-Host ('  {0,-24} {1}' -f 'cero run [puerto]',    'arranca la aplicación de ejemplo')
         Write-Host ('  {0,-24} {1}' -f 'cero test [módulo]',   'corre las pruebas')
         Write-Host ('  {0,-24} {1}' -f 'cero package',         'genera los JAR y muestra sus tamaños')
