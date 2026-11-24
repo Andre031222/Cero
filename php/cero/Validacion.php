@@ -59,7 +59,7 @@ function validado(array $esquema, callable $accion): Closure
 {
     return function (Peticion $peticion) use ($esquema, $accion) {
         if ($peticion->tipo() !== 'application/json') {
-            return Respuesta::texto('el cuerpo debe ser application/json', 415);
+            return texto('el cuerpo debe ser application/json', 415);
         }
         $datos = leer_json($peticion->cuerpo, 0);
         if (!is_object($datos)) {
@@ -83,5 +83,5 @@ function validado(array $esquema, callable $accion): Closure
 
 function invalido(string $error, array $campos): Respuesta
 {
-    return Respuesta::json(['error' => $error, 'campos' => (object) $campos], 422);
+    return json(['error' => $error, 'campos' => (object) $campos], 422);
 }

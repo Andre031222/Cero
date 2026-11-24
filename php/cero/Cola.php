@@ -109,7 +109,7 @@ trait Cola
         if (!$tramo instanceof Tramo) {
             return;
         }
-        $trozo = $tramo->leer($this->leido, Tramo::TROZO);
+        $trozo = $tramo->leer($this->leido, TROZO);
         $this->leido += strlen($trozo);
         $this->pendientes += strlen($trozo);
         if ($this->leido === $tramo->largo) {

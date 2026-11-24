@@ -5,9 +5,9 @@ require __DIR__ . '/apoyo.php';
 
 use Cero\Conexion;
 use Cero\Enlace;
-use Cero\Http;
 use Cero\Respuesta;
 use Cero\Servidor;
+use function Cero\{cabeza, servidor};
 
 final class Fallo extends Exception
 {
@@ -100,13 +100,13 @@ function hablar(int $puerto, string $peticion): string
 
 function callado(): Servidor
 {
-    return Servidor::vacio()->registro(fn() => null);
+    return servidor()->registro(fn() => null);
 }
 
 function pedir(Servidor $servidor, string $verbo, string $destino, array $cabeceras = [], string $cuerpo = '', ?string $cliente = null): Respuesta
 {
     $lineas = implode('', array_map(fn($c) => "$c[0]: $c[1]\r\n", $cabeceras));
-    [$peticion] = Http::cabeza("$verbo $destino HTTP/1.1\r\nHost: x\r\n$lineas\r\n");
+    [$peticion] = cabeza("$verbo $destino HTTP/1.1\r\nHost: x\r\n$lineas\r\n");
     $peticion->cuerpo = $cuerpo;
     $peticion->cliente = $cliente;
     return $servidor->responder($peticion);

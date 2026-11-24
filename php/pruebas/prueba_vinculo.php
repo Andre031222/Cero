@@ -5,8 +5,7 @@ use Cero\Ciclo;
 use Cero\Dependencias;
 use Cero\Peticion;
 use Cero\Rechazo;
-use Cero\Respuesta;
-use Cero\Servidor;
+use function Cero\{descarga, json, redirigir, servidor, texto};
 
 final class Direccion
 {
@@ -81,17 +80,17 @@ function prueba_rut_017_el_cuerpo_json_se_vincula_a_una_clase(): void
 
 function prueba_rut_017_un_tipo_que_no_se_puede_leer_falla_al_registrar(): void
 {
-    lanza(InvalidArgumentException::class, fn() => Servidor::vacio()->post('/x', fn(DateTimeZone|int $z) => 1), 'tipo compuesto');
-    lanza(InvalidArgumentException::class, fn() => Servidor::vacio()->get('/x/{d}', fn(Alta $d) => 1), 'una clase no sale de la ruta');
+    lanza(InvalidArgumentException::class, fn() => servidor()->post('/x', fn(DateTimeZone|int $z) => 1), 'tipo compuesto');
+    lanza(InvalidArgumentException::class, fn() => servidor()->get('/x/{d}', fn(Alta $d) => 1), 'una clase no sale de la ruta');
 }
 
 function prueba_rut_018_una_cabecera_ausente_queda_sin_valor(): void
 {
     $s = callado()->get('/h', fn(#[Cabecera('X-Cuenta')] ?int $cuenta, #[Cabecera('X-Nombre')] ?string $nombre) => [$cuenta, $nombre]);
     igual([null, null], json_de(pedir($s, 'GET', '/h')));
-    $peticion = Cero\Http::cabeza("GET /h HTTP/1.1\r\nHost: x\r\nX-Cuenta: 7\r\nX-Nombre: ana\r\n\r\n")[0];
+    $peticion = Cero\cabeza("GET /h HTTP/1.1\r\nHost: x\r\nX-Cuenta: 7\r\nX-Nombre: ana\r\n\r\n")[0];
     igual([7, 'ana'], json_de($s->responder($peticion)));
-    $peticion = Cero\Http::cabeza("GET /h HTTP/1.1\r\nHost: x\r\nX-Cuenta: siete\r\n\r\n")[0];
+    $peticion = Cero\cabeza("GET /h HTTP/1.1\r\nHost: x\r\nX-Cuenta: siete\r\n\r\n")[0];
     igual(400, $s->responder($peticion)->estado, 'una cabecera que no convierte');
 }
 
@@ -103,10 +102,10 @@ function prueba_la_peticion_llega_sin_declararla_como_dependencia(): void
 
 function prueba_rut_021_la_redireccion_codifica_lo_que_no_es_ascii_visible(): void
 {
-    igual('/%E2%98%83', cabecera(Respuesta::redirigir('/☃'), 'Location'));
-    igual('/a%0D%0ASet-Cookie:x', cabecera(Respuesta::redirigir("/a\r\nSet-Cookie:x"), 'Location'));
-    igual('/a?b=1&c=%2F#f', cabecera(Respuesta::redirigir('/a?b=1&c=%2F#f'), 'Location'), 'lo ya codificado no se toca');
-    igual('/100%25', cabecera(Respuesta::redirigir('/100%'), 'Location'));
+    igual('/%E2%98%83', cabecera(redirigir('/☃'), 'Location'));
+    igual('/a%0D%0ASet-Cookie:x', cabecera(redirigir("/a\r\nSet-Cookie:x"), 'Location'));
+    igual('/a?b=1&c=%2F#f', cabecera(redirigir('/a?b=1&c=%2F#f'), 'Location'), 'lo ya codificado no se toca');
+    igual('/100%25', cabecera(redirigir('/100%'), 'Location'));
 }
 
 function prueba_rut_022_la_descarga_sanea_el_nombre(): void
@@ -123,16 +122,16 @@ function prueba_rut_022_la_descarga_sanea_el_nombre(): void
         'año informe.csv' => "attachment; filename=\"a_o_informe.csv\"; filename*=UTF-8''a%C3%B1o_informe.csv",
     ];
     foreach ($casos as $nombre => $esperado) {
-        igual($esperado, cabecera(Respuesta::descarga('x', $nombre), 'Content-Disposition'), $nombre);
+        igual($esperado, cabecera(descarga('x', $nombre), 'Content-Disposition'), $nombre);
     }
 }
 
 function prueba_rut_027_un_manejador_fija_estado_y_cuerpo(): void
 {
     $s = callado()->get('/u/{id}', fn(int $id) => throw new NoEncontrado("usuario $id"))
-        ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => Respuesta::json(['error' => $e->getMessage()], 404))
+        ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => json(['error' => $e->getMessage()], 404))
         ->get('/sub', fn() => throw new LogicException('x'))
-        ->manejar(RuntimeException::class, fn() => Respuesta::texto('general', 503));
+        ->manejar(RuntimeException::class, fn() => texto('general', 503));
     $r = pedir($s, 'GET', '/u/7');
     igual(404, $r->estado);
     igual(['error' => 'usuario 7'], json_de($r));
@@ -195,7 +194,7 @@ function prueba_rut_030_el_manejador_por_defecto_lleva_las_cabeceras_del_middlew
 {
     $s = callado()->usar(fn(Peticion $p, callable $siguiente) => $siguiente($p)->con('X-Capa', 'si'))
         ->get('/', fn() => 'ok')
-        ->porDefecto(fn(Peticion $p) => Respuesta::texto("spa para {$p->camino}"));
+        ->porDefecto(fn(Peticion $p) => texto("spa para {$p->camino}"));
     $r = pedir($s, 'GET', '/cualquier/cosa');
     igual(200, $r->estado);
     igual('spa para /cualquier/cosa', $r->cuerpo);

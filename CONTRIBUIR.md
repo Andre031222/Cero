@@ -27,6 +27,9 @@ Cero en un lenguaje nuevo. Las comprobaciones automáticas están en `./cero ver
     (`tipos.hpp`). Sin `::` delante de los nombres: las llamadas al sistema que chocan con un
     nombre propio se envuelven con otro nombre, como `enlazar()`. Sin `return 0;` en `main`.
   - Rust: `use` en vez de rutas largas.
+  - PHP: sin `::`. Lo que no necesita un objeto es una función o una `const` del espacio `Cero`,
+    no un método estático ni una constante de clase; se trae con `use function` y `use const`. Se
+    quedan `::class`, `parent::` y las constantes de PDO.
 - **Simple, pero completo y seguro.** Menos líneas no justifica quitar una validación, un límite o
   un plazo.
 - **La API publicada no se rompe** dentro de una versión. Si hay que romperla, se anota en

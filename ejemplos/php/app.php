@@ -3,11 +3,10 @@
 require __DIR__ . '/../../php/cero.php';
 
 use Cero\Peticion;
-use Cero\Respuesta;
-use Cero\Servidor;
+use function Cero\{json, servidor};
 
-Servidor::vacio()
+servidor()
     ->get('/', fn() => ['hola' => 'mundo'])
     ->get('/saludo/{nombre}', fn(Peticion $p) => ['saludo' => 'hola, ' . $p->variable('nombre')])
-    ->post('/eco', fn(Peticion $p) => Respuesta::json($p->json()))
+    ->post('/eco', fn(Peticion $p) => json($p->json()))
     ->escuchar((int) (getenv('PUERTO') ?: 8080));

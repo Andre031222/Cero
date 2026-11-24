@@ -103,7 +103,7 @@ final class Peticion
         if ($this->almacen === null) {
             throw new RuntimeException('esta petición no tiene almacén de sesiones');
         }
-        return $this->abierta = Sesion::nueva($this->almacen);
+        return $this->abierta = nueva_sesion($this->almacen);
     }
 
     public function soltarSesion(): ?Sesion

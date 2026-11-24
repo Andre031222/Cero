@@ -2,12 +2,12 @@
 
 use Cero\Acceso;
 use Cero\Conexion;
-use Cero\Http;
 use Cero\Metricas;
 use Cero\Registro;
 use Cero\Respuesta;
 use Cero\Salud;
 use Cero\Servidor;
+use function Cero\{cabeza, servidor};
 use function Cero\interpolar;
 
 const CLF = '/^(\S+) - (\S+) \[(\d{2}\/[A-Z][a-z]{2}\/\d{4}:\d{2}:\d{2}:\d{2} \+0000)\] "((?:[^"\\\\]|\\\\.)*)" (\d{3}) (\d+|-)$/';
@@ -54,7 +54,7 @@ function observado(array $ignoradas = [], array $acceso = []): array
 {
     [$lineas, $destino] = lineas();
     $metricas = new Metricas(ignoradas: $ignoradas);
-    $servidor = Servidor::vacio()->registro(fn() => null)
+    $servidor = servidor()->registro(fn() => null)
         ->get('/', fn() => 'ok')
         ->get('/rut/a/{x}', fn(string $x) => "x=$x")
         ->get('/falla', fn() => throw new RuntimeException('SECRETO-7f3'))
@@ -267,7 +267,7 @@ function prueba_obs_010_el_error_lleva_tipo_y_mensaje_de_la_excepcion(): void
 function prueba_obs_010_el_servidor_registra_la_excepcion_no_controlada(): void
 {
     [$lineas, $destino] = lineas();
-    $servidor = Servidor::vacio()->registro(new Registro($destino))->get('/falla', fn() => throw new RuntimeException('SECRETO-7f3'));
+    $servidor = servidor()->registro(new Registro($destino))->get('/falla', fn() => throw new RuntimeException('SECRETO-7f3'));
     $salida = pide($servidor, 'GET', '/falla');
     cierto(str_starts_with($salida, 'HTTP/1.1 500') && !str_contains($salida, 'SECRETO'), $salida);
     cierto(str_contains($lineas[0], 'ERROR cero GET /falla falló | RuntimeException: SECRETO-7f3'), $lineas[0]);
@@ -553,7 +553,7 @@ function prueba_acceso_escapa_comillas_y_controles(): void
 {
     $lineas = new ArrayObject();
     $acceso = new Acceso(fn($l) => $lineas->append($l));
-    [$peticion] = Http::cabeza("GET /a\"b\\c%0a HTTP/1.1\r\nHost: x\r\n\r\n");
+    [$peticion] = cabeza("GET /a\"b\\c%0a HTTP/1.1\r\nHost: x\r\n\r\n");
     $acceso->anotar($peticion, 200, 0, null);
     cierto((bool) preg_match(CLF, $lineas[0], $m), $lineas[0]);
     igual('GET /a\"b\\\\c%0a HTTP/1.1', $m[4]);
@@ -569,7 +569,7 @@ function prueba_observar_un_destino_que_falla_no_cambia_la_respuesta(): void
         if ($caso === 'cerrado') {
             fclose($destino);
         }
-        $servidor = Servidor::vacio()->registro($registro)->acceso($acceso)->metricas(new Metricas())
+        $servidor = servidor()->registro($registro)->acceso($acceso)->metricas(new Metricas())
             ->get('/', fn() => 'ok')
             ->get('/falla', fn() => throw new RuntimeException('x'));
         cierto(str_starts_with(pide($servidor, 'GET', '/'), 'HTTP/1.1 200'), 'el 200 sigue siendo 200');
@@ -583,7 +583,7 @@ function prueba_observar_un_archivo_recibe_las_lineas_al_final_de_cada_vuelta():
     $archivo = tempnam(sys_get_temp_dir(), 'cero');
     try {
         $acceso = new Acceso($archivo);
-        $servidor = Servidor::vacio()->acceso($acceso)->get('/', fn() => 'ok');
+        $servidor = servidor()->acceso($acceso)->get('/', fn() => 'ok');
         pide($servidor, 'GET', '/');
         igual('', file_get_contents($archivo), 'la vuelta todavía no terminó');
         $acceso->vaciar();

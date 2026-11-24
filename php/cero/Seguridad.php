@@ -120,11 +120,11 @@ function token_csrf(Sesion $sesion): string
     return $token;
 }
 
+const CUENTA = 128;
+const RANURAS = 256;
+
 final class Limitador
 {
-    public const CUENTA = 128;
-    public const RANURAS = 256;
-
     private array $cuentas = [];
     private array $desbordes = [];
     private float $fin = 0;
@@ -153,7 +153,7 @@ final class Limitador
 
     private function reserva(): int
     {
-        return ($this->maximo + self::RANURAS) * self::CUENTA;
+        return ($this->maximo + RANURAS) * CUENTA;
     }
 
     public function cuantas(): int
@@ -172,7 +172,7 @@ final class Limitador
         if (isset($this->cuentas[$clave]) || count($this->cuentas) < $this->maximo) {
             $usadas = $this->cuentas[$clave] = ($this->cuentas[$clave] ?? 0) + 1;
         } else {
-            $ranura = crc32(substr($clave, 0, strlen($clave) === 4 ? 2 : 6)) % self::RANURAS;
+            $ranura = crc32(substr($clave, 0, strlen($clave) === 4 ? 2 : 6)) % RANURAS;
             $usadas = $this->desbordes[$ranura] = ($this->desbordes[$ranura] ?? 0) + 1;
         }
         $cabeceras = [['X-RateLimit-Limit', (string) $this->cupo], ['X-RateLimit-Remaining', (string) max($this->cupo - $usadas, 0)]];
@@ -212,7 +212,7 @@ final class Guardia
         $extra = [];
         if ($this->limitador !== null) {
             [$admitida, $extra] = $this->limitador->pedir($peticion->cliente);
-            $corte = $admitida ? null : Respuesta::texto('demasiadas peticiones', 429);
+            $corte = $admitida ? null : texto('demasiadas peticiones', 429);
         }
         if ($this->cors !== null) {
             [$estado, $cors] = $this->cors->decidir($peticion);

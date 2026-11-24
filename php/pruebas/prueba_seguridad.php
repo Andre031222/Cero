@@ -3,13 +3,13 @@
 use Cero\Cabeceras;
 use Cero\Cors;
 use Cero\Csrf;
-use Cero\Http;
-use Cero\Http2;
 use Cero\Limitador;
 use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
 use Cero\Sesion;
+use function Cero\{cabeza, descarga, servidor};
+use const Cero\{CUENTA, FIN_CABECERAS, RANURAS};
 use function Cero\token_csrf;
 
 function blindada(string $que, string $cabeza): void
@@ -21,7 +21,7 @@ function blindada(string $que, string $cabeza): void
 
 function protegido(): Servidor
 {
-    return Servidor::vacio()->registro(fn() => null)
+    return servidor()->registro(fn() => null)
         ->get('/', fn() => 'ok')
         ->get('/falla', fn() => throw new RuntimeException('x'))
         ->get('/propia', fn() => new Respuesta(200, [['X-Frame-Options', 'SAMEORIGIN'], ['Vary', 'Accept']], 'p'));
@@ -53,7 +53,7 @@ function prueba_seg_001_nosniff_tambien_en_los_rechazos_del_parser(): void
 
 function prueba_seg_001_nosniff_en_el_500_de_una_respuesta_imposible(): void
 {
-    $servidor = Servidor::vacio()->registro(fn() => null)->get('/', fn() => new Respuesta(200, [['X-Mala', "a\nb"]]));
+    $servidor = servidor()->registro(fn() => null)->get('/', fn() => new Respuesta(200, [['X-Mala', "a\nb"]]));
     $salida = hablarle($servidor, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
     cierto(str_starts_with($salida, 'HTTP/1.1 500'), 'sale 500');
     blindada('el 500', $salida);
@@ -61,7 +61,7 @@ function prueba_seg_001_nosniff_en_el_500_de_una_respuesta_imposible(): void
 
 function prueba_seg_001_nosniff_en_el_503_por_conexiones_y_en_el_408_por_el_socket(): void
 {
-    $servidor = a_mano('Cero\Servidor::vacio()->topes(conexiones: 1)->plazos(cabecera: 0.3)->get("/", fn() => "ok")->escuchar((int) $argv[1]);');
+    $servidor = a_mano('Cero\servidor()->topes(conexiones: 1)->plazos(cabecera: 0.3)->get("/", fn() => "ok")->escuchar((int) $argv[1]);');
     try {
         $primera = conectar($servidor[1]);
         fwrite($primera, 'GET / HTTP/1.1');
@@ -97,7 +97,7 @@ function prueba_seg_005_sin_tls_no_hay_hsts(): void
     $servidor = protegido();
     igual(null, cabecera(pedir($servidor, 'GET', '/'), 'Strict-Transport-Security'));
     cierto(stripos(hablarle($servidor, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"), 'strict-transport') === false, 'por la conexión tampoco');
-    [$segura] = Http::cabeza("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    [$segura] = cabeza("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
     $segura->segura = true;
     cierto(cabecera($servidor->responder($segura), 'Strict-Transport-Security') !== null, 'con TLS sí');
 }
@@ -123,7 +123,7 @@ function prueba_seg_007_la_accion_que_fija_una_cabecera_la_conserva(): void
     $respuesta = pedir(protegido(), 'GET', '/propia');
     $vistas = array_filter($respuesta->cabeceras, fn($c) => strcasecmp($c[0], 'X-Frame-Options') === 0);
     igual([['X-Frame-Options', 'SAMEORIGIN']], array_values($vistas));
-    $descarga = Servidor::vacio()->get('/d', fn() => Respuesta::descarga('x', 'a.txt'));
+    $descarga = servidor()->get('/d', fn() => descarga('x', 'a.txt'));
     igual(1, count(array_filter(pedir($descarga, 'GET', '/d')->cabeceras, fn($c) => $c[0] === 'X-Content-Type-Options')), 'un solo nosniff');
 }
 
@@ -201,7 +201,7 @@ function prueba_seg_014_con_credenciales_devuelve_el_origen_concreto(): void
 function con_csrf(array $exentas = ['/api/publico']): Servidor
 {
     $escribir = fn(Peticion $p) => "hecho {$p->verbo}";
-    $servidor = Servidor::vacio()->registro(fn() => null)->csrf(new Csrf($exentas))
+    $servidor = servidor()->registro(fn() => null)->csrf(new Csrf($exentas))
         ->get('/token', fn(Sesion $s) => token_csrf($s))
         ->post('/entrar', function (Sesion $s) {
             $s->rotar();
@@ -260,7 +260,7 @@ function prueba_seg_017_se_emite_un_token_atado_a_una_sesion(): void
 
 function prueba_seg_017_el_token_viaja_por_el_socket(): void
 {
-    $servidor = a_mano('Cero\Servidor::vacio()->csrf(new Cero\Csrf())->get("/token", fn(Cero\Sesion $s) => Cero\token_csrf($s))->post("/api", fn() => "hecho")->escuchar((int) $argv[1]);');
+    $servidor = a_mano('Cero\servidor()->csrf(new Cero\Csrf())->get("/token", fn(Cero\Sesion $s) => Cero\token_csrf($s))->post("/api", fn() => "hecho")->escuchar((int) $argv[1]);');
     try {
         $emision = hablar($servidor[1], "GET /token HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
         preg_match('/\r\nSet-Cookie: ([^;]+)/i', $emision, $cookie);
@@ -417,7 +417,7 @@ function prueba_seg_022_un_bloque_ipv6_es_un_solo_cliente(): void
 
 function prueba_seg_022_otra_conexion_del_mismo_cliente_no_da_cupo_nuevo(): void
 {
-    $servidor = a_mano('Cero\Servidor::vacio()->limitador(new Cero\Limitador(3, 30))->get("/otra/{x}", fn() => "ok")->escuchar((int) $argv[1]);');
+    $servidor = a_mano('Cero\servidor()->limitador(new Cero\Limitador(3, 30))->get("/otra/{x}", fn() => "ok")->escuchar((int) $argv[1]);');
     try {
         $estados = [];
         for ($i = 0; $i < 5; $i++) {
@@ -431,21 +431,21 @@ function prueba_seg_022_otra_conexion_del_mismo_cliente_no_da_cupo_nuevo(): void
 
 function prueba_seg_022_las_cuentas_se_reservan_enteras_al_poner_el_limitador(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador($limitador = new Limitador(5, 30, maximo: 100));
-    igual((100 + Limitador::RANURAS) * Limitador::CUENTA, $servidor->enVuelo, 'el tope entero cuenta desde el principio');
+    $servidor = servidor()->get('/', fn() => 'ok')->limitador($limitador = new Limitador(5, 30, maximo: 100));
+    igual((100 + RANURAS) * CUENTA, $servidor->enVuelo, 'el tope entero cuenta desde el principio');
     for ($i = 0; $i < 1000; $i++) {
         pedir($servidor, 'GET', '/', cliente: '10.1.' . intdiv($i, 256) . '.' . $i % 256);
     }
     igual(100, $limitador->cuantas(), 'no pasa del tope');
-    igual((100 + Limitador::RANURAS) * Limitador::CUENTA, $servidor->enVuelo, 'y no crece');
+    igual((100 + RANURAS) * CUENTA, $servidor->enVuelo, 'y no crece');
     $servidor->limitador(null);
     igual(0, $servidor->enVuelo, 'quitarlo lo suelta');
-    lanza(InvalidArgumentException::class, fn() => Servidor::vacio()->topes(memoria: 10 * Limitador::CUENTA)->limitador(new Limitador(5, 30, maximo: 100)), 'si no cabe, no arranca');
+    lanza(InvalidArgumentException::class, fn() => servidor()->topes(memoria: 10 * CUENTA)->limitador(new Limitador(5, 30, maximo: 100)), 'si no cabe, no arranca');
 }
 
 function prueba_seg_022_quien_no_cabe_comparte_una_cuenta_que_tambien_se_limita(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador(new Limitador(10, 30, maximo: 2));
+    $servidor = servidor()->get('/', fn() => 'ok')->limitador(new Limitador(10, 30, maximo: 2));
     $admitidas = 0;
     for ($i = 0; $i < 60; $i++) {
         $admitidas += pedir($servidor, 'GET', '/', cliente: '10.4.0.' . $i % 3)->estado === 200 ? 1 : 0;
@@ -460,7 +460,7 @@ function prueba_seg_022_quien_no_cabe_comparte_una_cuenta_que_tambien_se_limita(
 
 function prueba_seg_022_quien_llena_la_tabla_no_comparte_cuenta_con_todos_los_demas(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador(new Limitador(5, 30, maximo: 100));
+    $servidor = servidor()->get('/', fn() => 'ok')->limitador(new Limitador(5, 30, maximo: 100));
     for ($i = 0; $i < 2000; $i++) {
         pedir($servidor, 'GET', '/', cliente: sprintf('2001:db8:%x:%x::1', $i & 1, $i));
     }
@@ -479,26 +479,26 @@ function prueba_seg_022_quien_llena_la_tabla_no_comparte_cuenta_con_todos_los_de
 function prueba_seg_022_un_limitador_es_de_un_solo_servidor(): void
 {
     $limitador = new Limitador(5, 30, maximo: 10);
-    Servidor::vacio()->limitador($limitador);
-    lanza(InvalidArgumentException::class, fn() => Servidor::vacio()->limitador($limitador), 'atarlo a otro');
+    servidor()->limitador($limitador);
+    lanza(InvalidArgumentException::class, fn() => servidor()->limitador($limitador), 'atarlo a otro');
 }
 
 function prueba_seg_022_el_limitador_tiene_que_caber_en_el_presupuesto_al_arrancar(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador(new Limitador(5, 30))->topes(memoria: 1 << 20);
+    $servidor = servidor()->get('/', fn() => 'ok')->limitador(new Limitador(5, 30))->topes(memoria: 1 << 20);
     lanza(InvalidArgumentException::class, fn() => $servidor->validar(), 'un presupuesto menor que lo reservado');
 }
 
 function prueba_seg_022_al_pasar_la_ventana_se_vacia_y_sigue_limitando(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => 'ok')->limitador($limitador = new Limitador(2, 0.05, maximo: 4));
+    $servidor = servidor()->get('/', fn() => 'ok')->limitador($limitador = new Limitador(2, 0.05, maximo: 4));
     for ($i = 0; $i < 20; $i++) {
         pedir($servidor, 'GET', '/', cliente: "10.3.0.$i");
     }
     usleep(80000);
     igual(200, pedir($servidor, 'GET', '/', cliente: '10.3.1.1')->estado);
     igual(1, $limitador->cuantas());
-    igual((4 + Limitador::RANURAS) * Limitador::CUENTA, $servidor->enVuelo);
+    igual((4 + RANURAS) * CUENTA, $servidor->enVuelo);
     $estados = [];
     for ($i = 0; $i < 3; $i++) {
         $estados[] = pedir($servidor, 'GET', '/', cliente: '10.3.1.1')->estado;
@@ -529,7 +529,7 @@ function prueba_seg_001_por_http2_tambien_en_el_rechazo_de_un_flujo(): void
     $par = new Par(servidor_h2()->topes(cuerpo: 1000));
     $par->mandar(cab(1, bloque('/')));
     igual('nosniff', $par->respuesta(1)['campos']['x-content-type-options'] ?? null, 'en la respuesta');
-    $par->mandar(cab(3, bloque('/eco', 'POST', [['content-length', '1001']]), Http2::FIN_CABECERAS));
+    $par->mandar(cab(3, bloque('/eco', 'POST', [['content-length', '1001']]), FIN_CABECERAS));
     $rechazo = $par->respuesta(3);
     igual(413, $rechazo['estado']);
     igual('nosniff', $rechazo['campos']['x-content-type-options'] ?? null, 'en el 413 del flujo');
@@ -538,7 +538,7 @@ function prueba_seg_001_por_http2_tambien_en_el_rechazo_de_un_flujo(): void
 
 function prueba_seg_009_vary_no_se_repite(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => new Respuesta(200, [['Vary', 'Accept, origin']], 'x'))->cors(new Cors(['https://app.pe']));
+    $servidor = servidor()->get('/', fn() => new Respuesta(200, [['Vary', 'Accept, origin']], 'x'))->cors(new Cors(['https://app.pe']));
     igual('Accept, origin', cabecera(pedir($servidor, 'GET', '/', [['Origin', 'https://app.pe']]), 'Vary'));
 }
 

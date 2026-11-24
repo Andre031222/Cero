@@ -1,8 +1,7 @@
 <?php
 
-use Cero\Hpack;
-use Cero\Http2;
-use Cero\Servidor;
+use function Cero\{hpack_codificar, servidor, trama};
+use const Cero\{DATA, FIN_FLUJO, HEADERS, PREAMBULO, SETTINGS};
 
 function prueba_el_banco_responde_por_el_socket(): void
 {
@@ -72,7 +71,7 @@ function prueba_cliente_que_no_lee_no_detiene_el_servidor(): void
 
 function prueba_tope_de_conexiones_responde_503(): void
 {
-    $servidor = a_mano('Cero\Servidor::vacio()->get("/", fn() => "ok")->topes(conexiones: 2)->escuchar((int) $argv[1]);');
+    $servidor = a_mano('Cero\servidor()->get("/", fn() => "ok")->topes(conexiones: 2)->escuchar((int) $argv[1]);');
     try {
         usleep(300000);
         $abiertas = [conectar($servidor[1]), conectar($servidor[1])];
@@ -90,7 +89,7 @@ function prueba_puerto_ocupado_da_un_error_claro(): void
     $ocupado = stream_socket_server('tcp://127.0.0.1:0');
     $puerto = (int) substr(strrchr(stream_socket_get_name($ocupado, false), ':'), 1);
     try {
-        Servidor::vacio()->escuchar($puerto);
+        servidor()->escuchar($puerto);
         throw new Fallo('escuchó en un puerto ocupado');
     } catch (RuntimeException $fallo) {
         cierto(str_contains($fallo->getMessage(), 'ocupado'), $fallo->getMessage());
@@ -139,7 +138,7 @@ function prueba_un_descriptor_mas_alla_de_1024_recibe_503_sin_colgar_el_bucle():
         return;
     }
     $cero = var_export(dirname(__DIR__) . '/cero.php', true);
-    $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1000; \$i++) { \$f[] = fopen('/dev/null', 'r'); } Cero\\Servidor::vacio()->get('/', fn() => 'ok')->escuchar((int) \$argv[1]);";
+    $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1000; \$i++) { \$f[] = fopen('/dev/null', 'r'); } Cero\\servidor()->get('/', fn() => 'ok')->escuchar((int) \$argv[1]);";
     $servidor = arrancar(['-r', $codigo, '--'], [], ['sh', '-c', 'ulimit -n 2048 && exec "$0" "$@"']);
     try {
         $muchas = [];
@@ -167,7 +166,7 @@ function prueba_un_oyente_mas_alla_de_1024_no_arranca(): void
         return;
     }
     $cero = var_export(dirname(__DIR__) . '/cero.php', true);
-    $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1030; \$i++) { \$f[] = fopen('/dev/null', 'r'); } try { Cero\\Servidor::vacio()->escuchar(0); } catch (RuntimeException \$e) { echo \$e->getMessage(); exit(3); }";
+    $codigo = "require $cero; \$f = []; for (\$i = 0; \$i < 1030; \$i++) { \$f[] = fopen('/dev/null', 'r'); } try { Cero\\servidor()->escuchar(0); } catch (RuntimeException \$e) { echo \$e->getMessage(); exit(3); }";
     $salida = shell_exec('ulimit -n 2048 && ' . escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($codigo) . '; echo " $?"');
     cierto(str_contains($salida, '1024') && str_ends_with(trim($salida), '3'), "dice por qué no arranca: $salida");
 }
@@ -181,9 +180,9 @@ function leer_h2($s, int $flujo): string
         $octetos .= $trozo;
         while (strlen($octetos) >= 9 && strlen($octetos) >= 9 + ($largo = unpack('N', "\0" . substr($octetos, 0, 3))[1])) {
             $t = unpack('Ctipo/Cbanderas/Nflujo', substr($octetos, 3, 6));
-            if ($t['tipo'] === Http2::DATA && $t['flujo'] === $flujo) {
+            if ($t['tipo'] === DATA && $t['flujo'] === $flujo) {
                 $cuerpo .= substr($octetos, 9, $largo);
-                if ($t['banderas'] & Http2::FIN_FLUJO) {
+                if ($t['banderas'] & FIN_FLUJO) {
                     return $cuerpo;
                 }
             }
@@ -197,14 +196,14 @@ function prueba_h2_por_el_socket_con_conocimiento_previo_y_con_ascenso(): void
 {
     $servidor = conforme();
     try {
-        $get = Hpack::codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/rut/a/7'], [':authority', 'x']]);
+        $get = hpack_codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/rut/a/7'], [':authority', 'x']]);
         $s = conectar($servidor[1]);
-        fwrite($s, Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0) . Http2::trama(Http2::HEADERS, 5, 1, $get));
+        fwrite($s, PREAMBULO . trama(SETTINGS, 0, 0) . trama(HEADERS, 5, 1, $get));
         igual('x=7', leer_h2($s, 1), 'conocimiento previo');
         fclose($s);
         $s = conectar($servidor[1]);
         fwrite($s, "GET /rut/a/8 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: \r\n\r\n");
-        fwrite($s, Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0));
+        fwrite($s, PREAMBULO . trama(SETTINGS, 0, 0));
         $cabeza = fread($s, 71);
         cierto(str_starts_with($cabeza, 'HTTP/1.1 101 Switching Protocols'), $cabeza);
         igual('x=8', leer_h2($s, 1), 'ascenso');

@@ -4,16 +4,16 @@ use Cero\Acceso;
 use Cero\Conexion;
 use Cero\Hpack;
 use Cero\Http2;
-use Cero\Metricas;
 use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
-use Cero\Socket;
+use function Cero\{hpack_codificar, json, servidor, trama};
+use const Cero\{ACK, CONTINUATION, DATA, FIN_CABECERAS, FIN_FLUJO, GOAWAY, HEADERS, OP_CIERRE, PING, PREAMBULO, RST_STREAM, SETTINGS, WINDOW_UPDATE};
 
 function eco(): Servidor
 {
     $eco = fn(Peticion $p) => new Respuesta(200, [], $p->cuerpo);
-    return Servidor::vacio()->get('/', fn() => 'ok')->get('/eco', $eco)->post('/eco', $eco);
+    return servidor()->get('/', fn() => 'ok')->get('/eco', $eco)->post('/eco', $eco);
 }
 
 function conversar(string|array $trozos, ?Servidor $servidor = null): array
@@ -39,12 +39,12 @@ function estados(string $salida): array
     return array_map('intval', $m[1]);
 }
 
-const FIN = Http2::FIN_FLUJO | Http2::FIN_CABECERAS;
+const FIN = FIN_FLUJO | FIN_CABECERAS;
 
 function servidor_h2(): Servidor
 {
     $eco = fn(Peticion $p) => new Respuesta(200, [], $p->cuerpo);
-    return Servidor::vacio()
+    return servidor()
         ->registro(fn() => null)
         ->get('/', fn() => 'ok')
         ->get('/eco', $eco)
@@ -52,7 +52,7 @@ function servidor_h2(): Servidor
         ->get('/grande', fn() => str_repeat('x', 1 << 20))
         ->get('/capas', fn() => new Respuesta(200, [['X-Capa', 'Sí'], ['Keep-Alive', 'timeout=5'], ['Upgrade', 'h2c'], ['Content-Length', '99']], 'hola'))
         ->get('/enorme', fn() => new Respuesta(200, [['x-grande', str_repeat('v', 20000)]], 'ok'))
-        ->get('/cabeceras', fn(Peticion $p) => Respuesta::json(['host' => $p->cabecera('host'), 'cookie' => $p->cabecera('cookie'), 'version' => $p->version, 'consulta' => $p->consulta]));
+        ->get('/cabeceras', fn(Peticion $p) => json(['host' => $p->cabecera('host'), 'cookie' => $p->cabecera('cookie'), 'version' => $p->version, 'consulta' => $p->consulta]));
 }
 
 final class Par
@@ -67,13 +67,13 @@ final class Par
     {
         $c = new Conexion($servidor ?? servidor_h2(), 0.0);
         $c->cliente = $cliente;
-        $c->recibir(Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0, $ajustes), 0.0);
+        $c->recibir(PREAMBULO . trama(SETTINGS, 0, 0, $ajustes), 0.0);
         cierto($c->relevo !== null, 'el preámbulo releva la conexión a HTTP/2');
         $this->h = $c->relevo;
         $this->hpack = new Hpack(4096, 1 << 30);
         $primeras = $this->leer();
-        igual(Http2::SETTINGS, $primeras[0]['tipo'] ?? null, 'la primera trama es SETTINGS');
-        $this->mandar(Http2::trama(Http2::SETTINGS, Http2::ACK, 0));
+        igual(SETTINGS, $primeras[0]['tipo'] ?? null, 'la primera trama es SETTINGS');
+        $this->mandar(trama(SETTINGS, ACK, 0));
     }
 
     public function mandar(string $octetos): array
@@ -107,17 +107,17 @@ final class Par
             if ($t['flujo'] !== $flujo) {
                 continue;
             }
-            if ($t['tipo'] === Http2::HEADERS || $t['tipo'] === Http2::CONTINUATION) {
+            if ($t['tipo'] === HEADERS || $t['tipo'] === CONTINUATION) {
                 $bloque .= $t['carga'];
-                if ($t['banderas'] & Http2::FIN_CABECERAS) {
+                if ($t['banderas'] & FIN_CABECERAS) {
                     $campos = $this->hpack->decodificar($bloque);
                     $bloque = '';
                 }
             }
-            if ($t['tipo'] === Http2::DATA) {
+            if ($t['tipo'] === DATA) {
                 $cuerpo .= $t['carga'];
             }
-            $fin = $fin || ($t['tipo'] !== Http2::CONTINUATION && $t['tipo'] !== Http2::RST_STREAM && ($t['banderas'] & Http2::FIN_FLUJO));
+            $fin = $fin || ($t['tipo'] !== CONTINUATION && $t['tipo'] !== RST_STREAM && ($t['banderas'] & FIN_FLUJO));
         }
         $mapa = [];
         foreach ($campos as [$n, $v]) {
@@ -128,8 +128,8 @@ final class Par
 
     public function viva(): bool
     {
-        $respuesta = $this->mandar(Http2::trama(Http2::PING, 0, 0, 'vivavida'));
-        return !$this->h->cerrando && array_filter($respuesta, fn($t) => $t['tipo'] === Http2::PING && $t['carga'] === 'vivavida') !== [];
+        $respuesta = $this->mandar(trama(PING, 0, 0, 'vivavida'));
+        return !$this->h->cerrando && array_filter($respuesta, fn($t) => $t['tipo'] === PING && $t['carga'] === 'vivavida') !== [];
     }
 }
 
@@ -150,22 +150,22 @@ function desarmar(string &$octetos): array
 function bloque(string $camino = '/', string $verbo = 'GET', array $extra = [], ?array $pseudo = null): string
 {
     $pseudo ??= [[':method', $verbo], [':scheme', 'http'], [':path', $camino], [':authority', 'x']];
-    return Hpack::codificar([...$pseudo, ...$extra]);
+    return hpack_codificar([...$pseudo, ...$extra]);
 }
 
 function cab(int $flujo, string $bloque, int $banderas = FIN): string
 {
-    return Http2::trama(Http2::HEADERS, $banderas, $flujo, $bloque);
+    return trama(HEADERS, $banderas, $flujo, $bloque);
 }
 
 function datos(int $flujo, string $carga, bool $fin = false): string
 {
-    return Http2::trama(Http2::DATA, $fin ? Http2::FIN_FLUJO : 0, $flujo, $carga);
+    return trama(DATA, $fin ? FIN_FLUJO : 0, $flujo, $carga);
 }
 
 function ventana(int $flujo, int $cuanto): string
 {
-    return Http2::trama(Http2::WINDOW_UPDATE, 0, $flujo, pack('N', $cuanto));
+    return trama(WINDOW_UPDATE, 0, $flujo, pack('N', $cuanto));
 }
 
 function ajuste(int $id, int $valor): string
@@ -176,7 +176,7 @@ function ajuste(int $id, int $valor): string
 function adios(array $tramas): ?int
 {
     foreach ($tramas as $t) {
-        if ($t['tipo'] === Http2::GOAWAY) {
+        if ($t['tipo'] === GOAWAY) {
             return unpack('N', substr($t['carga'], 4, 4))[1];
         }
     }
@@ -186,7 +186,7 @@ function adios(array $tramas): ?int
 function corte(array $tramas, int $flujo): ?int
 {
     foreach ($tramas as $t) {
-        if ($t['tipo'] === Http2::RST_STREAM && $t['flujo'] === $flujo) {
+        if ($t['tipo'] === RST_STREAM && $t['flujo'] === $flujo) {
             return unpack('N', $t['carga'])[1];
         }
     }
@@ -289,7 +289,7 @@ function ws_desarmar(string &$octetos): array
 function cierre_de(array $marcos): ?int
 {
     foreach ($marcos as $m) {
-        if ($m['codigo'] === Socket::CIERRE) {
+        if ($m['codigo'] === OP_CIERRE) {
             return strlen($m['carga']) >= 2 ? unpack('n', $m['carga'])[1] : 0;
         }
     }

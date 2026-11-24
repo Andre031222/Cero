@@ -9,13 +9,8 @@ final class Prueba
     private array $galletas = [];
     private array $cabeceras = [];
 
-    private function __construct(private readonly Servidor $servidor)
+    public function __construct(private readonly Servidor $servidor)
     {
-    }
-
-    public static function de(Servidor $servidor): self
-    {
-        return new self($servidor);
     }
 
     public function cabecera(string $nombre, string $valor): self
@@ -104,10 +99,15 @@ final class Prueba
     }
 }
 
+function prueba(Servidor $servidor): Prueba
+{
+    return new Prueba($servidor);
+}
+
+const EXTRACTO = 500;
+
 final class Recibida
 {
-    private const EXTRACTO = 500;
-
     private int $estado = 0;
     private array $cabeceras = [];
     private string $cuerpo = '';
@@ -205,7 +205,7 @@ final class Recibida
 
     private function fallo(string $esperado, string $visto): AssertionError
     {
-        $cuerpo = strlen($this->cuerpo) > self::EXTRACTO ? substr($this->cuerpo, 0, self::EXTRACTO) . '… (' . strlen($this->cuerpo) . ' octetos)' : $this->cuerpo;
+        $cuerpo = strlen($this->cuerpo) > EXTRACTO ? substr($this->cuerpo, 0, EXTRACTO) . '… (' . strlen($this->cuerpo) . ' octetos)' : $this->cuerpo;
         return new AssertionError("{$this->peticion}: se esperaba $esperado y llegó $visto\n  estado: {$this->estado}\n  cuerpo: $cuerpo");
     }
 }

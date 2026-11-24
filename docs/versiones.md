@@ -176,11 +176,12 @@ eventos del servidor, y datos sobre PDO. 23 de 23 vectores del banco, 11 de 11 a
 de 146 y 177 requisitos citados, todos los aplicables, en 452 pruebas. Se usa como los otros:
 `cero new mi-api --lenguaje php`, un solo `cero.phar` con `php -d phar.readonly=0
 php/empaquetar.php`, `Prueba` para probar una aplicación sin socket, y su trabajo en la integración
-continua y en `./cero verificar`.
+continua y en `./cero verificar`. La aplicación se arma con funciones del espacio `Cero`, sin
+`::`: `servidor()->get(...)`, `json(...)`, `prueba($servidor)`.
 
 ### PHP: el registro tiene formato propio
 
-`Servidor::registro(fn(string $linea) => ...)` sigue aceptando una función, pero la línea que
+`$servidor->registro(fn(string $linea) => ...)` sigue aceptando una función, pero la línea que
 recibe cambió. Antes era `cero: GET /x falló: RuntimeException: mensaje\n`; ahora es la de
 `Registro`, con fecha, nivel y origen, el archivo y la línea donde saltó, los caracteres de control
 escapados y **sin el `\n` final**: `2026-11-20T21:02:04.123+00:00 ERROR cero GET /x falló |

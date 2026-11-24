@@ -4,6 +4,7 @@ use Cero\Campo;
 use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
+use function Cero\servidor;
 use function Cero\validado;
 
 function registro_validado(array &$recibidas): Servidor
@@ -15,7 +16,7 @@ function registro_validado(array &$recibidas): Servidor
         'activo' => new Campo('bool', requerido: false),
         'peso' => new Campo('float', requerido: false, minimo: 0.5),
     ];
-    return Servidor::vacio()->post('/registro', validado($esquema, function (object $datos, Peticion $p) use (&$recibidas) {
+    return servidor()->post('/registro', validado($esquema, function (object $datos, Peticion $p) use (&$recibidas) {
         $recibidas[] = [$p->cuerpo, $datos];
         return $datos->nombre;
     }));

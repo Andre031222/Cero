@@ -74,7 +74,7 @@ function parte(string $cabeza, string $cuerpo, int $desde, int $tamano): Parte
     foreach ($cabeza === '' ? [] : explode("\r\n", $cabeza) as $linea) {
         $dos = strpos($linea, ':');
         $nombre = strtolower(substr($linea, 0, (int) $dos));
-        if ($dos === false || !preg_match(Http::TOKEN, $nombre) || preg_match(Http::CONTROL, $linea) || isset($campos[$nombre])) {
+        if ($dos === false || !preg_match(TOKEN, $nombre) || preg_match(CONTROL, $linea) || isset($campos[$nombre])) {
             throw new Rechazo(400, 'cabecera de parte mal formada o repetida');
         }
         $campos[$nombre] = trim(substr($linea, $dos + 1), " \t");

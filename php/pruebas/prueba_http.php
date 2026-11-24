@@ -2,8 +2,7 @@
 
 use Cero\Conexion;
 use Cero\Peticion;
-use Cero\Respuesta;
-use Cero\Servidor;
+use function Cero\servidor;
 
 function prueba_http_001_origin_form(): void
 {
@@ -70,7 +69,7 @@ function prueba_http_011_byte_nulo_y_control_en_el_valor(): void
 function prueba_http_012_espacio_alrededor_del_valor(): void
 {
     $visto = null;
-    $servidor = Servidor::vacio()->get('/', function (Peticion $p) use (&$visto) {
+    $servidor = servidor()->get('/', function (Peticion $p) use (&$visto) {
         $visto = $p->cabecera('host');
         return 'ok';
     });
@@ -284,7 +283,7 @@ function prueba_una_linea_vacia_delante_se_ignora(): void
 
 function prueba_escritura_lenta_de_octeto_en_octeto_vence(): void
 {
-    $servidor = Servidor::vacio()->get('/', fn() => str_repeat('a', 100000))->plazos(espera: 1);
+    $servidor = servidor()->get('/', fn() => str_repeat('a', 100000))->plazos(espera: 1);
     $c = new Conexion($servidor, 0.0);
     $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
     $ahora = 0.0;
@@ -325,8 +324,8 @@ function prueba_el_presupuesto_por_defecto_es_la_mitad_de_memory_limit(): void
     $antes = ini_get('memory_limit');
     try {
         ini_set('memory_limit', '256M');
-        igual(128 * 1024 * 1024, Servidor::vacio()->presupuesto());
-        igual(1000, Servidor::vacio()->topes(memoria: 1000)->presupuesto(), 'se puede fijar');
+        igual(128 * 1024 * 1024, servidor()->presupuesto());
+        igual(1000, servidor()->topes(memoria: 1000)->presupuesto(), 'se puede fijar');
     } finally {
         ini_set('memory_limit', $antes);
     }

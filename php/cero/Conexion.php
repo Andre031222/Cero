@@ -97,8 +97,8 @@ final class Conexion extends Enlace
                     if ($this->pendiente() || $this->entrada === '') {
                         return;
                     }
-                    if (!$this->estrenada && !$this->segura && Http2::conPreambulo($this->entrada)) {
-                        if (strlen($this->entrada) >= strlen(Http2::PREAMBULO)) {
+                    if (!$this->estrenada && !$this->segura && con_preambulo($this->entrada)) {
+                        if (strlen($this->entrada) >= strlen(PREAMBULO)) {
                             $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $this->cliente));
                         }
                         return;
@@ -125,14 +125,14 @@ final class Conexion extends Enlace
 
     private function cabecera(float $ahora): bool
     {
-        $leida = Http::cabeza($this->entrada);
+        $leida = cabeza($this->entrada);
         if ($leida === null) {
             return false;
         }
         [$this->peticion, $usados] = $leida;
         $this->inicio = hrtime(true);
         $this->entrada = substr($this->entrada, $usados);
-        $this->forma = Http::encuadre($this->peticion, $this->servidor->limiteCuerpo);
+        $this->forma = encuadre($this->peticion, $this->servidor->limiteCuerpo);
         $this->trozos = $this->forma === 'chunked' ? new Trozos($this->servidor->limiteCuerpo) : null;
         $this->reserva = is_int($this->forma) ? $this->forma : 0;
         $this->fase = 'cuerpo';
@@ -179,7 +179,7 @@ final class Conexion extends Enlace
         $this->peticion = $this->trozos = null;
         $this->reserva = 0;
         $this->fase = 'espera';
-        $ajustes = $this->pendiente() || $this->segura ? null : Http2::ascenso($peticion);
+        $ajustes = $this->pendiente() || $this->segura ? null : ascenso($peticion);
         if ($ajustes !== null) {
             $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $this->cliente, $peticion, $ajustes));
             return;

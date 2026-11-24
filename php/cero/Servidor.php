@@ -7,17 +7,17 @@ use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
+const PORCION = 262144;
+const LECTURA = 65536;
+const SELECT = 1000;
+
 final class Servidor
 {
-    private const PORCION = 262144;
-    private const LECTURA = 65536;
-    private const SELECT = 1000;
-
     public float $espera = 30;
     public float $plazoCabecera = 10;
     public float $plazoCuerpo = 60;
     public float $inactividad = 10;
-    public int $limiteCuerpo = Http::CUERPO;
+    public int $limiteCuerpo = CUERPO;
     public int $maximoConexiones = 256;
     public int $respuestasEnVuelo = 32 << 20;
     public ?int $memoria = null;
@@ -44,11 +44,6 @@ final class Servidor
     {
         $this->guardia = new Guardia();
         $this->gzip = new Gzip($this);
-    }
-
-    public static function vacio(): self
-    {
-        return new self();
     }
 
     public function get(string $patron, callable $accion): self
@@ -100,12 +95,12 @@ final class Servidor
 
     public function websocket(string $patron, callable $alAbrir, mixed ...$ajustes): self
     {
-        return $this->get($patron, Socket::ruta($this, $alAbrir, ...$ajustes));
+        return $this->get($patron, ruta_websocket($this, $alAbrir, ...$ajustes));
     }
 
     public function eventos(string $patron, callable $alAbrir, mixed ...$ajustes): self
     {
-        return $this->get($patron, Eventos::ruta($this, $alAbrir, ...$ajustes));
+        return $this->get($patron, ruta_eventos($this, $alAbrir, ...$ajustes));
     }
 
     public function cada(float $segundos, callable $tarea): Tarea
@@ -285,7 +280,7 @@ final class Servidor
     private function contestar(Peticion $peticion): Respuesta
     {
         if ($peticion->destino === '*') {
-            return new Respuesta(200, [['Allow', implode(', ', Http::METODOS)]]);
+            return new Respuesta(200, [['Allow', implode(', ', METODOS)]]);
         }
         $this->cadena ??= $this->armar();
         if ($this->sesiones === null) {
@@ -293,7 +288,7 @@ final class Servidor
         }
         $peticion->almacen = $this->sesiones;
         try {
-            $respuesta = Respuesta::de(($this->cadena)($peticion));
+            $respuesta = respuesta(($this->cadena)($peticion));
         } catch (Throwable $fallo) {
             $respuesta = $this->recuperar($fallo, $peticion);
         }
@@ -309,10 +304,10 @@ final class Servidor
         try {
             $sesion->guardar();
         } catch (Rechazo $rechazo) {
-            return Respuesta::texto($rechazo->motivo, $rechazo->estado);
+            return texto($rechazo->motivo, $rechazo->estado);
         } catch (Throwable $fallo) {
             $this->anotar("{$peticion->verbo} {$peticion->camino}: no se pudo guardar la sesión", $fallo);
-            return Respuesta::texto('error interno al guardar la sesión', 500);
+            return texto('error interno al guardar la sesión', 500);
         }
         $galleta = $sesion->galleta($peticion->segura);
         return $galleta === null ? $respuesta : $respuesta->con('Set-Cookie', $galleta);
@@ -323,7 +318,7 @@ final class Servidor
         $siguiente = $this->despachar(...);
         foreach (array_reverse($this->capas) as $capa) {
             $interior = $siguiente;
-            $siguiente = fn(Peticion $p) => Respuesta::de($capa($p, $interior));
+            $siguiente = fn(Peticion $p) => respuesta($capa($p, $interior));
         }
         return $siguiente;
     }
@@ -332,19 +327,19 @@ final class Servidor
     {
         $resultado = $this->router->resolver($peticion->verbo, $peticion->camino);
         if ($resultado instanceof NoPermitido) {
-            return Respuesta::texto('método no permitido', 405, [['Allow', implode(', ', $resultado->verbos)]]);
+            return texto('método no permitido', 405, [['Allow', implode(', ', $resultado->verbos)]]);
         }
         if ($resultado === null && $this->porDefecto === null) {
-            return Respuesta::texto('no encontrado', 404);
+            return texto('no encontrado', 404);
         }
         $accion = $resultado?->accion ?? $this->porDefecto;
         $peticion->variables = $resultado?->variables ?? [];
         $peticion->patron = $resultado?->patron;
         if ($this->guardia->csrf?->admite($peticion) === false) {
-            return Respuesta::texto('token CSRF ausente o inválido', 403);
+            return texto('token CSRF ausente o inválido', 403);
         }
         try {
-            return Respuesta::de($accion($peticion));
+            return respuesta($accion($peticion));
         } catch (Throwable $fallo) {
             return $this->recuperar($fallo, $peticion);
         }
@@ -353,12 +348,12 @@ final class Servidor
     private function recuperar(Throwable $fallo, Peticion $peticion): Respuesta
     {
         if ($fallo instanceof Rechazo) {
-            return Respuesta::texto($fallo->motivo, $fallo->estado);
+            return texto($fallo->motivo, $fallo->estado);
         }
         foreach ($this->manejadores as [$clase, $manejador]) {
             if ($fallo instanceof $clase) {
                 try {
-                    return Respuesta::de($manejador($fallo, $peticion));
+                    return respuesta($manejador($fallo, $peticion));
                 } catch (Throwable $otro) {
                     return $this->interno($peticion, ': el manejador de ' . $fallo::class . ' falló', $otro);
                 }
@@ -372,12 +367,12 @@ final class Servidor
         $ruta = "{$peticion->verbo} {$peticion->camino}";
         $peticion->soltarSesion();
         $this->anotar("$ruta$que", $fallo);
-        return Respuesta::texto("error interno en $ruta", 500);
+        return texto("error interno en $ruta", 500);
     }
 
     public function rehusada(int $estado, string $motivo = ''): Respuesta
     {
-        return $this->guardia->blindar($motivo === '' ? new Respuesta($estado) : Respuesta::texto($motivo, $estado));
+        return $this->guardia->blindar($motivo === '' ? new Respuesta($estado) : texto($motivo, $estado));
     }
 
     public function anotar(string $mensaje, Throwable $fallo): void
@@ -396,8 +391,8 @@ final class Servidor
         if ($this->enVuelo > $this->presupuesto()) {
             throw new InvalidArgumentException("lo reservado al configurar ({$this->enVuelo} octetos) no cabe en el presupuesto de memoria ({$this->presupuesto()})");
         }
-        if ($this->maximoConexiones > self::SELECT) {
-            throw new InvalidArgumentException('maximoConexiones no puede pasar de ' . self::SELECT . ': stream_select usa select(), que no ve más allá de 1024 descriptores');
+        if ($this->maximoConexiones > SELECT) {
+            throw new InvalidArgumentException('maximoConexiones no puede pasar de ' . SELECT . ': stream_select usa select(), que no ve más allá de 1024 descriptores');
         }
         $this->tls?->comprobar();
     }
@@ -521,14 +516,14 @@ final class Servidor
             $legible = $legible && !$conexion instanceof Saludo;
         }
         if ($escribible) {
-            $n = @fwrite($socket, $conexion->porcion(self::PORCION));
+            $n = @fwrite($socket, $conexion->porcion(PORCION));
             if ($n === false) {
                 return false;
             }
             $conexion->escrito($n, $ahora);
         }
         if ($legible && $conexion->leyendo()) {
-            $datos = @fread($socket, self::LECTURA);
+            $datos = @fread($socket, LECTURA);
             $datos === false || ($datos === '' && feof($socket)) ? $conexion->fin($ahora) : $conexion->recibir($datos, $ahora);
         }
         if ($conexion instanceof Conexion && $conexion->relevo !== null) {
@@ -569,6 +564,11 @@ final class Servidor
             $this->pausa = $ahora + 0.1;
         }
     }
+}
+
+function servidor(): Servidor
+{
+    return new Servidor();
 }
 
 function reloj(): float

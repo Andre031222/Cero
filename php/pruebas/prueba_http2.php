@@ -3,11 +3,11 @@
 use Cero\Acceso;
 use Cero\Conexion;
 use Cero\Metricas;
-use Cero\Hpack;
 use Cero\Http2;
 use Cero\Peticion;
-use Cero\Respuesta;
 use Cero\Servidor;
+use function Cero\{hpack_codificar, servidor, trama};
+use const Cero\{ACK, ANULADOS, CALMA, CANCELADO, COMPRESION, CONTINUATION, CONTROLES, CONTROL_DE_FLUJO, CORTES, DATA, FIN_CABECERAS, FIN_FLUJO, FLUJOS, FLUJO_CERRADO, HEADERS, LISTA, NINGUNO, PING, PREAMBULO, PRIORIDAD, PRIORITY, PROTOCOLO, PUSH_PROMISE, RECHAZADO, RELLENO, RST_STREAM, SETTINGS, TAMANO, TRAMA, VACIAS, VENTANA, WINDOW_UPDATE};
 
 function prueba_h2_001_un_preambulo_que_no_es_no_se_atiende(): void
 {
@@ -21,94 +21,94 @@ function prueba_h2_001_un_preambulo_que_no_es_no_se_atiende(): void
     cierto($c->relevo === null && str_starts_with($c->porcion(100), 'HTTP/1.1 505'), 'un preámbulo falso es HTTP/1.1 y se rechaza');
     $h = new Http2(servidor_h2(), 0.0, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\r", null, new Peticion('GET', '/', '/', '', 'HTTP/1.1', []), '');
     $octetos = substr($h->porcion(PHP_INT_MAX), strpos($h->porcion(PHP_INT_MAX), "\r\n\r\n") + 4);
-    igual(Http2::PROTOCOLO, adios(desarmar($octetos)), 'tras un ascenso, el preámbulo malo es un GOAWAY');
+    igual(PROTOCOLO, adios(desarmar($octetos)), 'tras un ascenso, el preámbulo malo es un GOAWAY');
 }
 
 function prueba_h2_002_settings_sobre_un_flujo(): void
 {
-    rompe(Http2::trama(Http2::SETTINGS, 0, 1, ''), Http2::PROTOCOLO, 'SETTINGS en el flujo 1');
+    rompe(trama(SETTINGS, 0, 1, ''), PROTOCOLO, 'SETTINGS en el flujo 1');
 }
 
 function prueba_h2_003_settings_que_no_es_multiplo_de_seis(): void
 {
-    rompe(Http2::trama(Http2::SETTINGS, 0, 0, '12345'), Http2::TAMANO, 'cinco octetos');
-    rompe(Http2::trama(Http2::SETTINGS, Http2::ACK, 0, ajuste(4, 1)), Http2::TAMANO, 'ACK con carga');
+    rompe(trama(SETTINGS, 0, 0, '12345'), TAMANO, 'cinco octetos');
+    rompe(trama(SETTINGS, ACK, 0, ajuste(4, 1)), TAMANO, 'ACK con carga');
 }
 
 function prueba_h2_004_data_sobre_el_flujo_0(): void
 {
-    rompe(datos(0, 'x'), Http2::PROTOCOLO, 'DATA en 0');
+    rompe(datos(0, 'x'), PROTOCOLO, 'DATA en 0');
 }
 
 function prueba_h2_005_headers_sobre_el_flujo_0(): void
 {
-    rompe(cab(0, bloque()), Http2::PROTOCOLO, 'HEADERS en 0');
+    rompe(cab(0, bloque()), PROTOCOLO, 'HEADERS en 0');
 }
 
 function prueba_h2_006_headers_sobre_un_flujo_par(): void
 {
-    rompe(cab(2, bloque()), Http2::PROTOCOLO, 'HEADERS en 2');
+    rompe(cab(2, bloque()), PROTOCOLO, 'HEADERS en 2');
 }
 
 function prueba_h2_007_un_identificador_que_no_avanza(): void
 {
-    rompe(cab(5, bloque()) . cab(3, bloque()), Http2::PROTOCOLO, 'el 3 después del 5');
+    rompe(cab(5, bloque()) . cab(3, bloque()), PROTOCOLO, 'el 3 después del 5');
 }
 
 function prueba_h2_008_continuation_sin_headers(): void
 {
-    rompe(Http2::trama(Http2::CONTINUATION, Http2::FIN_CABECERAS, 1, bloque()), Http2::PROTOCOLO, 'CONTINUATION suelto');
-    rompe(cab(1, bloque()) . Http2::trama(Http2::CONTINUATION, Http2::FIN_CABECERAS, 1, ''), Http2::PROTOCOLO, 'CONTINUATION tras un HEADERS terminado');
+    rompe(trama(CONTINUATION, FIN_CABECERAS, 1, bloque()), PROTOCOLO, 'CONTINUATION suelto');
+    rompe(cab(1, bloque()) . trama(CONTINUATION, FIN_CABECERAS, 1, ''), PROTOCOLO, 'CONTINUATION tras un HEADERS terminado');
 }
 
 function prueba_h2_009_push_promise_de_un_cliente(): void
 {
-    rompe(Http2::trama(Http2::PUSH_PROMISE, Http2::FIN_CABECERAS, 1, pack('N', 2) . bloque()), Http2::PROTOCOLO, 'PUSH_PROMISE');
+    rompe(trama(PUSH_PROMISE, FIN_CABECERAS, 1, pack('N', 2) . bloque()), PROTOCOLO, 'PUSH_PROMISE');
 }
 
 function prueba_h2_010_ping_que_no_mide_ocho(): void
 {
-    rompe(Http2::trama(Http2::PING, 0, 0, 'corto'), Http2::TAMANO, 'PING de cinco');
+    rompe(trama(PING, 0, 0, 'corto'), TAMANO, 'PING de cinco');
 }
 
 function prueba_h2_011_ping_sobre_un_flujo(): void
 {
-    rompe(Http2::trama(Http2::PING, 0, 1, '12345678'), Http2::PROTOCOLO, 'PING en el flujo 1');
+    rompe(trama(PING, 0, 1, '12345678'), PROTOCOLO, 'PING en el flujo 1');
 }
 
 function prueba_h2_012_window_update_que_no_mide_cuatro(): void
 {
-    rompe(Http2::trama(Http2::WINDOW_UPDATE, 0, 0, 'abc'), Http2::TAMANO, 'WINDOW_UPDATE de tres');
+    rompe(trama(WINDOW_UPDATE, 0, 0, 'abc'), TAMANO, 'WINDOW_UPDATE de tres');
 }
 
 function prueba_h2_013_incremento_cero_sobre_la_conexion(): void
 {
-    rompe(ventana(0, 0), Http2::PROTOCOLO, 'incremento 0 en la conexión');
-    corta(cab(1, bloque('/grande')) . ventana(1, 0), 1, Http2::PROTOCOLO, 'incremento 0 en un flujo corta solo el flujo', new Par(null, ajuste(4, 0)));
+    rompe(ventana(0, 0), PROTOCOLO, 'incremento 0 en la conexión');
+    corta(cab(1, bloque('/grande')) . ventana(1, 0), 1, PROTOCOLO, 'incremento 0 en un flujo corta solo el flujo', new Par(null, ajuste(4, 0)));
 }
 
 function prueba_h2_014_una_trama_mayor_que_el_maximo(): void
 {
-    rompe(Http2::trama(Http2::DATA, 0, 1, str_repeat('x', Http2::TRAMA + 1)), Http2::TAMANO, 'DATA de 16 KiB + 1');
+    rompe(trama(DATA, 0, 1, str_repeat('x', TRAMA + 1)), TAMANO, 'DATA de 16 KiB + 1');
     $par = new Par();
-    $par->mandar(cab(1, bloque('/eco', 'POST'), Http2::FIN_CABECERAS));
-    $par->mandar(Http2::trama(Http2::DATA, Http2::FIN_FLUJO, 1, str_repeat('x', Http2::TRAMA)));
-    igual(Http2::TRAMA, strlen($par->respuesta(1)['cuerpo']), 'una de 16 KiB justos sí');
+    $par->mandar(cab(1, bloque('/eco', 'POST'), FIN_CABECERAS));
+    $par->mandar(trama(DATA, FIN_FLUJO, 1, str_repeat('x', TRAMA)));
+    igual(TRAMA, strlen($par->respuesta(1)['cuerpo']), 'una de 16 KiB justos sí');
 }
 
 function prueba_h2_015_un_indice_fuera_de_la_tabla_rompe_la_conexion(): void
 {
-    rompe(cab(1, "\x82\x86\x84\xbe"), Http2::COMPRESION, 'índice 62 sin tabla dinámica');
+    rompe(cab(1, "\x82\x86\x84\xbe"), COMPRESION, 'índice 62 sin tabla dinámica');
 }
 
 function prueba_h2_016_eos_en_una_cabecera_rompe_la_conexion(): void
 {
-    rompe(cab(1, "\x82\x86\x84\x01\x84\xff\xff\xff\xff"), Http2::COMPRESION, 'EOS en :authority');
+    rompe(cab(1, "\x82\x86\x84\x01\x84\xff\xff\xff\xff"), COMPRESION, 'EOS en :authority');
 }
 
 function prueba_h2_017_un_segundo_bloque_sin_fin_de_flujo(): void
 {
-    rompe(cab(1, bloque('/eco', 'POST'), Http2::FIN_CABECERAS) . cab(1, Hpack::codificar([['x-a', '1']]), Http2::FIN_CABECERAS), Http2::PROTOCOLO, 'dos bloques sin END_STREAM');
+    rompe(cab(1, bloque('/eco', 'POST'), FIN_CABECERAS) . cab(1, hpack_codificar([['x-a', '1']]), FIN_CABECERAS), PROTOCOLO, 'dos bloques sin END_STREAM');
 }
 
 function prueba_h2_018_un_metodo_no_implementado_corta_el_flujo(): void
@@ -123,49 +123,49 @@ function prueba_h2_018_un_metodo_no_implementado_corta_el_flujo(): void
 
 function prueba_h2_019_un_nombre_con_mayusculas_es_malformado(): void
 {
-    corta(cab(1, bloque(extra: [['X-Grande', '1']])), 1, Http2::PROTOCOLO, 'X-Grande');
+    corta(cab(1, bloque(extra: [['X-Grande', '1']])), 1, PROTOCOLO, 'X-Grande');
 }
 
 function prueba_h2_020_faltan_pseudo_campos(): void
 {
     foreach ([':method', ':scheme', ':path'] as $falta) {
         $pseudo = array_values(array_filter([[':method', 'GET'], [':scheme', 'http'], [':path', '/']], fn($c) => $c[0] !== $falta));
-        corta(cab(1, bloque(pseudo: $pseudo)), 1, Http2::PROTOCOLO, "sin $falta");
+        corta(cab(1, bloque(pseudo: $pseudo)), 1, PROTOCOLO, "sin $falta");
     }
 }
 
 function prueba_h2_021_un_path_vacio_es_malformado(): void
 {
-    corta(cab(1, bloque('')), 1, Http2::PROTOCOLO, ':path vacío');
+    corta(cab(1, bloque('')), 1, PROTOCOLO, ':path vacío');
 }
 
 function prueba_h2_022_un_pseudo_campo_repetido_es_malformado(): void
 {
-    corta(cab(1, bloque(pseudo: [[':method', 'GET'], [':scheme', 'http'], [':path', '/'], [':path', '/']])), 1, Http2::PROTOCOLO, ':path dos veces');
+    corta(cab(1, bloque(pseudo: [[':method', 'GET'], [':scheme', 'http'], [':path', '/'], [':path', '/']])), 1, PROTOCOLO, ':path dos veces');
 }
 
 function prueba_h2_023_un_pseudo_campo_tras_uno_normal_es_malformado(): void
 {
-    corta(cab(1, bloque(pseudo: [[':method', 'GET'], [':scheme', 'http'], ['x-a', '1'], [':path', '/']])), 1, Http2::PROTOCOLO, ':path tras x-a');
+    corta(cab(1, bloque(pseudo: [[':method', 'GET'], [':scheme', 'http'], ['x-a', '1'], [':path', '/']])), 1, PROTOCOLO, ':path tras x-a');
 }
 
 function prueba_h2_024_un_pseudo_campo_desconocido_es_malformado(): void
 {
-    corta(cab(1, bloque(extra: [[':protocolo', 'x']], pseudo: [[':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 1, Http2::PROTOCOLO, ':protocolo');
-    corta(cab(1, bloque(pseudo: [[':status', '200'], [':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 1, Http2::PROTOCOLO, ':status en una petición');
+    corta(cab(1, bloque(extra: [[':protocolo', 'x']], pseudo: [[':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 1, PROTOCOLO, ':protocolo');
+    corta(cab(1, bloque(pseudo: [[':status', '200'], [':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 1, PROTOCOLO, ':status en una petición');
 }
 
 function prueba_h2_025_una_cabecera_de_conexion_es_malformada(): void
 {
     foreach (['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'] as $nombre) {
-        corta(cab(1, bloque(extra: [[$nombre, 'x']])), 1, Http2::PROTOCOLO, $nombre);
+        corta(cab(1, bloque(extra: [[$nombre, 'x']])), 1, PROTOCOLO, $nombre);
     }
-    corta(cab(1, bloque(extra: [['x-a', "uno\r\nx-b: dos"]])), 1, Http2::PROTOCOLO, 'un valor con CRLF');
+    corta(cab(1, bloque(extra: [['x-a', "uno\r\nx-b: dos"]])), 1, PROTOCOLO, 'un valor con CRLF');
 }
 
 function prueba_h2_026_te_que_no_es_trailers_es_malformado(): void
 {
-    corta(cab(1, bloque(extra: [['te', 'gzip']])), 1, Http2::PROTOCOLO, 'te: gzip');
+    corta(cab(1, bloque(extra: [['te', 'gzip']])), 1, PROTOCOLO, 'te: gzip');
     $par = new Par();
     $par->mandar(cab(1, bloque(extra: [['te', 'trailers']])));
     igual(200, $par->respuesta(1)['estado'], 'te: trailers sí');
@@ -174,44 +174,44 @@ function prueba_h2_026_te_que_no_es_trailers_es_malformado(): void
 function prueba_h2_027_el_servidor_abre_con_sus_settings(): void
 {
     $c = new Conexion(servidor_h2(), 0.0);
-    $c->recibir(Http2::PREAMBULO, 0.0);
+    $c->recibir(PREAMBULO, 0.0);
     $octetos = $c->relevo->porcion(PHP_INT_MAX);
     $primera = desarmar($octetos)[0];
-    igual([Http2::SETTINGS, 0, 0], [$primera['tipo'], $primera['banderas'], $primera['flujo']]);
+    igual([SETTINGS, 0, 0], [$primera['tipo'], $primera['banderas'], $primera['flujo']]);
     $ajustes = [];
     foreach (str_split($primera['carga'], 6) as $par) {
         ['id' => $id, 'valor' => $valor] = unpack('nid/Nvalor', $par);
         $ajustes[$id] = $valor;
     }
-    igual([2 => 0, 3 => Http2::FLUJOS, 4 => Http2::VENTANA, 5 => Http2::TRAMA, 6 => Http2::LISTA], $ajustes, 'sin push, con topes de flujos y de lista');
+    igual([2 => 0, 3 => FLUJOS, 4 => VENTANA, 5 => TRAMA, 6 => LISTA], $ajustes, 'sin push, con topes de flujos y de lista');
     $par = new Par();
-    igual(1, cuantos($par->mandar(Http2::trama(Http2::SETTINGS, 0, 0, ajuste(0x99, 7))), Http2::SETTINGS), 'unos ajustes desconocidos se reconocen con ACK');
+    igual(1, cuantos($par->mandar(trama(SETTINGS, 0, 0, ajuste(0x99, 7))), SETTINGS), 'unos ajustes desconocidos se reconocen con ACK');
 }
 
 function prueba_h2_028_ping_vuelve_con_la_misma_carga(): void
 {
-    $vistas = (new Par())->mandar(Http2::trama(Http2::PING, 0, 0, 'ochoocho'));
-    igual([[Http2::PING, Http2::ACK, 'ochoocho']], array_map(fn($t) => [$t['tipo'], $t['banderas'], $t['carga']], $vistas));
-    igual([], (new Par())->mandar(Http2::trama(Http2::PING, Http2::ACK, 0, 'ochoocho')), 'un ACK no se contesta');
+    $vistas = (new Par())->mandar(trama(PING, 0, 0, 'ochoocho'));
+    igual([[PING, ACK, 'ochoocho']], array_map(fn($t) => [$t['tipo'], $t['banderas'], $t['carga']], $vistas));
+    igual([], (new Par())->mandar(trama(PING, ACK, 0, 'ochoocho')), 'un ACK no se contesta');
 }
 
 function prueba_h2_029_una_respuesta_grande_no_tapa_a_las_demas(): void
 {
     $par = new Par();
     $par->mandar(cab(1, bloque('/grande')) . cab(3, bloque('/')));
-    $orden = array_map(fn($t) => [$t['tipo'], $t['flujo'], $t['banderas'] & Http2::FIN_FLUJO], $par->vistas);
-    $termina3 = array_search([Http2::DATA, 3, Http2::FIN_FLUJO], $orden, true);
-    $datos1 = array_keys(array_filter($orden, fn($t) => $t[0] === Http2::DATA && $t[1] === 1));
+    $orden = array_map(fn($t) => [$t['tipo'], $t['flujo'], $t['banderas'] & FIN_FLUJO], $par->vistas);
+    $termina3 = array_search([DATA, 3, FIN_FLUJO], $orden, true);
+    $datos1 = array_keys(array_filter($orden, fn($t) => $t[0] === DATA && $t[1] === 1));
     cierto($termina3 !== false && $termina3 < end($datos1), 'el flujo 3 termina mientras el 1 sigue mandando');
     igual('ok', $par->respuesta(3)['cuerpo']);
-    igual(Http2::VENTANA, strlen($par->respuesta(1)['cuerpo']) + 2, 'la ventana de la conexión se reparte entre los dos');
+    igual(VENTANA, strlen($par->respuesta(1)['cuerpo']) + 2, 'la ventana de la conexión se reparte entre los dos');
 }
 
 function prueba_h2_030_un_flujo_anulado_no_afecta_a_los_demas(): void
 {
     $par = new Par(null, ajuste(4, 0));
     $par->mandar(cab(1, bloque('/grande')) . cab(3, bloque('/grande')));
-    $par->mandar(Http2::trama(Http2::RST_STREAM, 0, 1, pack('N', Http2::CANCELADO)));
+    $par->mandar(trama(RST_STREAM, 0, 1, pack('N', CANCELADO)));
     igual(1, $par->h->activos(), 'solo queda el 3');
     $par->mandar(ventana(3, 1000));
     igual(1000, strlen($par->respuesta(3)['cuerpo']));
@@ -223,7 +223,7 @@ function prueba_h2_031_la_ventana_de_un_flujo_nuevo_es_la_negociada(): void
     $par = new Par(null, ajuste(4, 100));
     $par->mandar(cab(1, bloque('/grande')));
     igual(100, strlen($par->respuesta(1)['cuerpo']));
-    $par->mandar(Http2::trama(Http2::SETTINGS, 0, 0, ajuste(4, 300)));
+    $par->mandar(trama(SETTINGS, 0, 0, ajuste(4, 300)));
     igual(300, strlen($par->respuesta(1)['cuerpo']), 'subirla mueve la de los flujos abiertos');
 }
 
@@ -231,12 +231,12 @@ function prueba_h2_032_un_bloque_que_no_cabe_continua_en_continuation(): void
 {
     $par = new Par();
     $b = bloque('/cabeceras', extra: [['cookie', 'a=1'], ['cookie', 'b=2']]);
-    $par->mandar(Http2::trama(Http2::HEADERS, Http2::FIN_FLUJO, 1, substr($b, 0, 3))
-        . Http2::trama(Http2::CONTINUATION, 0, 1, substr($b, 3, 4))
-        . Http2::trama(Http2::CONTINUATION, Http2::FIN_CABECERAS, 1, substr($b, 7)));
+    $par->mandar(trama(HEADERS, FIN_FLUJO, 1, substr($b, 0, 3))
+        . trama(CONTINUATION, 0, 1, substr($b, 3, 4))
+        . trama(CONTINUATION, FIN_CABECERAS, 1, substr($b, 7)));
     igual(200, $par->respuesta(1)['estado'], 'la petición en tres trozos');
     $par->mandar(cab(3, bloque('/enorme')));
-    igual([1, 1], [cuantos($par->vistas, Http2::HEADERS, 3), cuantos($par->vistas, Http2::CONTINUATION, 3)], 'la respuesta de 20 KB de cabeceras');
+    igual([1, 1], [cuantos($par->vistas, HEADERS, 3), cuantos($par->vistas, CONTINUATION, 3)], 'la respuesta de 20 KB de cabeceras');
     igual(20000, strlen($par->respuesta(3)['campos']['x-grande']));
 }
 
@@ -263,106 +263,106 @@ function prueba_h2_034_las_cabeceras_de_conexion_no_salen(): void
 function prueba_h2_035_los_trailers_se_decodifican_aunque_se_descarten(): void
 {
     $par = new Par();
-    $par->mandar(cab(1, bloque('/eco', 'POST'), Http2::FIN_CABECERAS) . datos(1, 'hola'));
+    $par->mandar(cab(1, bloque('/eco', 'POST'), FIN_CABECERAS) . datos(1, 'hola'));
     $par->mandar(cab(1, "\x40\x06x-suma\x03abc", FIN));
     igual('hola', $par->respuesta(1)['cuerpo'], 'los trailers cierran el cuerpo');
     $par->mandar(cab(3, bloque('/cabeceras') . "\xbe"));
     igual(200, $par->respuesta(3)['estado'], 'la entrada que metieron los trailers sigue en la tabla');
-    corta(cab(5, bloque('/eco', 'POST'), Http2::FIN_CABECERAS) . cab(5, Hpack::codificar([[':path', '/']]), FIN), 5, Http2::PROTOCOLO, 'un pseudo-campo en los trailers', $par);
+    corta(cab(5, bloque('/eco', 'POST'), FIN_CABECERAS) . cab(5, hpack_codificar([[':path', '/']]), FIN), 5, PROTOCOLO, 'un pseudo-campo en los trailers', $par);
 }
 
 function prueba_h2_036_un_bloque_de_cabeceras_sin_fin(): void
 {
     $par = new Par();
-    $par->mandar(cab(1, bloque(), Http2::FIN_FLUJO));
-    $continuacion = Http2::trama(Http2::CONTINUATION, 0, 1, str_repeat("\x40", Http2::TRAMA));
+    $par->mandar(cab(1, bloque(), FIN_FLUJO));
+    $continuacion = trama(CONTINUATION, 0, 1, str_repeat("\x40", TRAMA));
     for ($i = 0; $i < 3; $i++) {
         igual(null, adios($par->mandar($continuacion)));
     }
-    igual(Http2::CALMA, adios($par->mandar($continuacion)), 'pasados los 64 KiB');
+    igual(CALMA, adios($par->mandar($continuacion)), 'pasados los 64 KiB');
     $par = new Par(servidor_h2()->plazos(cabecera: 1, inactividad: 5));
-    $par->mandar(cab(1, bloque(), Http2::FIN_FLUJO));
+    $par->mandar(cab(1, bloque(), FIN_FLUJO));
     for ($i = 0; $i < 3; $i++) {
-        $par->mandar(Http2::trama(Http2::CONTINUATION, 0, 1, "\x40"));
+        $par->mandar(trama(CONTINUATION, 0, 1, "\x40"));
         igual(null, adios($par->esperar(0.3)));
     }
-    igual(Http2::CALMA, adios($par->esperar(0.2)), 'ni con goteo pasado el plazo de cabecera');
+    igual(CALMA, adios($par->esperar(0.2)), 'ni con goteo pasado el plazo de cabecera');
 }
 
 function prueba_h2_037_abrir_y_anular_en_bucle(): void
 {
     $par = new Par(null, ajuste(4, 0));
     $rafaga = '';
-    for ($i = 0; $i < Http2::ANULADOS; $i++) {
+    for ($i = 0; $i < ANULADOS; $i++) {
         $flujo = 2 * $i + 1;
-        $rafaga .= cab($flujo, bloque()) . Http2::trama(Http2::RST_STREAM, 0, $flujo, pack('N', Http2::CANCELADO));
+        $rafaga .= cab($flujo, bloque()) . trama(RST_STREAM, 0, $flujo, pack('N', CANCELADO));
     }
     igual(null, adios($par->mandar($rafaga)), 'doscientos se admiten');
-    igual(Http2::CALMA, adios($par->mandar(cab(401, bloque()) . Http2::trama(Http2::RST_STREAM, 0, 401, pack('N', Http2::CANCELADO)))), 'el siguiente no');
+    igual(CALMA, adios($par->mandar(cab(401, bloque()) . trama(RST_STREAM, 0, 401, pack('N', CANCELADO)))), 'el siguiente no');
 }
 
 function prueba_h2_038_control_sin_abrir_flujos(): void
 {
     $par = new Par();
-    igual(null, adios($par->mandar(str_repeat(Http2::trama(Http2::PING, 0, 0, '12345678'), Http2::CONTROL - 1))));
-    igual(Http2::CALMA, adios($par->mandar(Http2::trama(Http2::SETTINGS, 0, 0, '') . Http2::trama(Http2::PING, 0, 0, '12345678'))), 'mil y uno');
+    igual(null, adios($par->mandar(str_repeat(trama(PING, 0, 0, '12345678'), CONTROLES - 1))));
+    igual(CALMA, adios($par->mandar(trama(SETTINGS, 0, 0, '') . trama(PING, 0, 0, '12345678'))), 'mil y uno');
     $par = new Par(null, ajuste(4, 0));
     $par->mandar(cab(1, bloque('/grande')));
-    igual(null, adios($par->mandar(str_repeat(ventana(0, 1) . ventana(1, 1), 2 * Http2::CONTROL))), 'el crédito con un flujo vivo no es control vacío');
+    igual(null, adios($par->mandar(str_repeat(ventana(0, 1) . ventana(1, 1), 2 * CONTROLES))), 'el crédito con un flujo vivo no es control vacío');
     $par = new Par();
-    $par->mandar(cab(1, bloque('/eco', 'POST'), Http2::FIN_CABECERAS));
-    igual(Http2::CALMA, adios($par->mandar(str_repeat(datos(1, ''), Http2::VACIAS + 1))), 'ni tramas vacías sin tope');
+    $par->mandar(cab(1, bloque('/eco', 'POST'), FIN_CABECERAS));
+    igual(CALMA, adios($par->mandar(str_repeat(datos(1, ''), VACIAS + 1))), 'ni tramas vacías sin tope');
 }
 
 function prueba_h2_039_una_lista_que_se_expande_rompe_la_conexion(): void
 {
     $b = bloque() . "\x40\x03big\x7f\xa1\x1e" . str_repeat('a', 4000) . str_repeat("\xbe", 4);
-    rompe(cab(1, $b), Http2::CALMA, '4 KB que se expanden a 16 KB');
+    rompe(cab(1, $b), CALMA, '4 KB que se expanden a 16 KB');
 }
 
 function prueba_h2_040_no_se_manda_mas_que_la_ventana(): void
 {
     $par = new Par(null, ajuste(4, 1 << 20));
     $par->mandar(cab(1, bloque('/grande')));
-    igual(Http2::VENTANA, strlen($par->respuesta(1)['cuerpo']), 'la de la conexión manda aunque la del flujo sobre');
+    igual(VENTANA, strlen($par->respuesta(1)['cuerpo']), 'la de la conexión manda aunque la del flujo sobre');
     $par->mandar(ventana(0, 10));
-    igual(Http2::VENTANA + 10, strlen($par->respuesta(1)['cuerpo']));
+    igual(VENTANA + 10, strlen($par->respuesta(1)['cuerpo']));
     $par = new Par(null, ajuste(4, 10) . ajuste(5, 16384));
     $par->mandar(cab(1, bloque('/grande')) . ventana(0, 1 << 20));
     igual(10, strlen($par->respuesta(1)['cuerpo']), 'y la del flujo manda aunque la de la conexión sobre');
     foreach ($par->vistas as $t) {
-        cierto(strlen($t['carga']) <= Http2::TRAMA, 'ninguna trama pasa del máximo del cliente');
+        cierto(strlen($t['carga']) <= TRAMA, 'ninguna trama pasa del máximo del cliente');
     }
 }
 
 function prueba_h2_041_una_ventana_por_encima_de_2_31(): void
 {
-    rompe(ventana(0, 0x7fffffff), Http2::CONTROL_DE_FLUJO, 'la conexión');
-    corta(cab(1, bloque()) . ventana(1, 0x7fffffff) . ventana(1, 0x7fffffff), 1, Http2::CONTROL_DE_FLUJO, 'un flujo', new Par(null, ajuste(4, 0)));
-    rompe(cab(1, bloque()) . ventana(1, 0x7fffffff) . Http2::trama(Http2::SETTINGS, 0, 0, ajuste(4, 10)), Http2::CONTROL_DE_FLUJO, 'unos ajustes que la desbordan', new Par(null, ajuste(4, 0)));
-    rompe(Http2::trama(Http2::SETTINGS, 0, 0, ajuste(4, 0x80000000)), Http2::CONTROL_DE_FLUJO, 'una ventana inicial imposible');
-    rompe(Http2::trama(Http2::SETTINGS, 0, 0, ajuste(2, 2)), Http2::PROTOCOLO, 'ENABLE_PUSH 2');
-    rompe(Http2::trama(Http2::SETTINGS, 0, 0, ajuste(5, 16383)), Http2::PROTOCOLO, 'MAX_FRAME_SIZE corto');
+    rompe(ventana(0, 0x7fffffff), CONTROL_DE_FLUJO, 'la conexión');
+    corta(cab(1, bloque()) . ventana(1, 0x7fffffff) . ventana(1, 0x7fffffff), 1, CONTROL_DE_FLUJO, 'un flujo', new Par(null, ajuste(4, 0)));
+    rompe(cab(1, bloque()) . ventana(1, 0x7fffffff) . trama(SETTINGS, 0, 0, ajuste(4, 10)), CONTROL_DE_FLUJO, 'unos ajustes que la desbordan', new Par(null, ajuste(4, 0)));
+    rompe(trama(SETTINGS, 0, 0, ajuste(4, 0x80000000)), CONTROL_DE_FLUJO, 'una ventana inicial imposible');
+    rompe(trama(SETTINGS, 0, 0, ajuste(2, 2)), PROTOCOLO, 'ENABLE_PUSH 2');
+    rompe(trama(SETTINGS, 0, 0, ajuste(5, 16383)), PROTOCOLO, 'MAX_FRAME_SIZE corto');
 }
 
 function prueba_h2_042_los_ajustes_del_cliente_no_mueven_los_topes(): void
 {
     $par = new Par(null, ajuste(6, 0xffffffff) . ajuste(3, 0xffffffff) . ajuste(5, 1 << 20));
-    rompe(cab(1, bloque(extra: [['x-a', str_repeat('v', 9000)], ['x-b', str_repeat('v', 9000)]])), Http2::CALMA, 'la lista sigue en 16 KiB', $par);
+    rompe(cab(1, bloque(extra: [['x-a', str_repeat('v', 9000)], ['x-b', str_repeat('v', 9000)]])), CALMA, 'la lista sigue en 16 KiB', $par);
     $par = new Par(null, ajuste(3, 0xffffffff) . ajuste(4, 0));
-    $par->mandar(implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, Http2::FLUJOS))));
-    igual(Http2::RECHAZADO, corte($par->vistas, 2 * Http2::FLUJOS + 1), 'y los flujos en 128');
-    rompe(Http2::trama(Http2::DATA, 0, 1, str_repeat('x', Http2::TRAMA + 1)), Http2::TAMANO, 'y la trama en 16 KiB', new Par(null, ajuste(5, 1 << 20)));
+    $par->mandar(implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, FLUJOS))));
+    igual(RECHAZADO, corte($par->vistas, 2 * FLUJOS + 1), 'y los flujos en 128');
+    rompe(trama(DATA, 0, 1, str_repeat('x', TRAMA + 1)), TAMANO, 'y la trama en 16 KiB', new Par(null, ajuste(5, 1 << 20)));
 }
 
 function prueba_h2_043_un_content_length_que_no_cuadra(): void
 {
-    $post = fn(string $largo) => cab(1, bloque('/eco', 'POST', [['content-length', $largo]]), Http2::FIN_CABECERAS);
-    corta($post('3') . datos(1, 'hola', true), 1, Http2::PROTOCOLO, 'de más');
-    corta($post('5') . datos(1, 'hola', true), 1, Http2::PROTOCOLO, 'de menos');
-    corta($post('5') . datos(1, 'hol') . cab(1, Hpack::codificar([['x-a', '1']]), FIN), 1, Http2::PROTOCOLO, 'de menos con trailers');
-    corta(cab(1, bloque('/eco', 'POST', [['content-length', '4']])), 1, Http2::PROTOCOLO, 'sin cuerpo que lo respalde');
-    corta(cab(1, bloque('/eco', 'POST', [['content-length', 'x']]), Http2::FIN_CABECERAS), 1, Http2::PROTOCOLO, 'que no es un número');
+    $post = fn(string $largo) => cab(1, bloque('/eco', 'POST', [['content-length', $largo]]), FIN_CABECERAS);
+    corta($post('3') . datos(1, 'hola', true), 1, PROTOCOLO, 'de más');
+    corta($post('5') . datos(1, 'hola', true), 1, PROTOCOLO, 'de menos');
+    corta($post('5') . datos(1, 'hol') . cab(1, hpack_codificar([['x-a', '1']]), FIN), 1, PROTOCOLO, 'de menos con trailers');
+    corta(cab(1, bloque('/eco', 'POST', [['content-length', '4']])), 1, PROTOCOLO, 'sin cuerpo que lo respalde');
+    corta(cab(1, bloque('/eco', 'POST', [['content-length', 'x']]), FIN_CABECERAS), 1, PROTOCOLO, 'que no es un número');
     $par = new Par();
     $par->mandar($post('4') . datos(1, 'ho') . datos(1, 'la', true));
     igual('hola', $par->respuesta(1)['cuerpo'], 'el que cuadra sí');
@@ -370,40 +370,40 @@ function prueba_h2_043_un_content_length_que_no_cuadra(): void
 
 function prueba_h2_044_un_flujo_que_depende_de_si_mismo(): void
 {
-    corta(cab(1, pack('NC', 1, 15) . bloque(), FIN | Http2::PRIORIDAD), 1, Http2::PROTOCOLO, 'HEADERS');
-    corta(Http2::trama(Http2::PRIORITY, 0, 1, pack('NC', 1, 15)), 1, Http2::PROTOCOLO, 'PRIORITY');
+    corta(cab(1, pack('NC', 1, 15) . bloque(), FIN | PRIORIDAD), 1, PROTOCOLO, 'HEADERS');
+    corta(trama(PRIORITY, 0, 1, pack('NC', 1, 15)), 1, PROTOCOLO, 'PRIORITY');
     $par = new Par();
-    $par->mandar(cab(1, "\x02" . pack('NC', 0, 15) . bloque() . "\0\0", FIN | Http2::PRIORIDAD | Http2::RELLENO));
+    $par->mandar(cab(1, "\x02" . pack('NC', 0, 15) . bloque() . "\0\0", FIN | PRIORIDAD | RELLENO));
     igual(200, $par->respuesta(1)['estado'], 'con relleno y prioridad bien puestos se atiende');
 }
 
 function prueba_h2_045_window_update_sobre_un_flujo_que_no_ha_existido(): void
 {
-    rompe(ventana(1, 1), Http2::PROTOCOLO, 'flujo 1 ocioso');
-    rompe(Http2::trama(Http2::RST_STREAM, 0, 1, pack('N', 0)), Http2::PROTOCOLO, 'RST_STREAM sobre uno ocioso');
-    rompe(datos(1, 'x'), Http2::PROTOCOLO, 'DATA sobre uno ocioso');
+    rompe(ventana(1, 1), PROTOCOLO, 'flujo 1 ocioso');
+    rompe(trama(RST_STREAM, 0, 1, pack('N', 0)), PROTOCOLO, 'RST_STREAM sobre uno ocioso');
+    rompe(datos(1, 'x'), PROTOCOLO, 'DATA sobre uno ocioso');
 }
 
 function prueba_h2_046_el_tope_de_flujos_cuenta_los_que_esperan_respuesta(): void
 {
     $par = new Par(null, ajuste(4, 0));
-    $par->mandar(implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, Http2::FLUJOS - 1))));
-    igual([Http2::FLUJOS, 0], [$par->h->activos(), cuantos($par->vistas, Http2::RST_STREAM)], 'ciento veintiocho con su respuesta parada');
-    $vistas = $par->mandar(cab(2 * Http2::FLUJOS + 1, bloque()));
-    igual(Http2::RECHAZADO, corte($vistas, 2 * Http2::FLUJOS + 1), 'el siguiente se rechaza');
-    $par->mandar(cab(2 * Http2::FLUJOS + 3, bloque("/x\xbe")));
-    igual(Http2::RECHAZADO, corte($par->vistas, 2 * Http2::FLUJOS + 3), 'y su bloque se decodifica igual: HPACK no se descoloca');
+    $par->mandar(implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, FLUJOS - 1))));
+    igual([FLUJOS, 0], [$par->h->activos(), cuantos($par->vistas, RST_STREAM)], 'ciento veintiocho con su respuesta parada');
+    $vistas = $par->mandar(cab(2 * FLUJOS + 1, bloque()));
+    igual(RECHAZADO, corte($vistas, 2 * FLUJOS + 1), 'el siguiente se rechaza');
+    $par->mandar(cab(2 * FLUJOS + 3, bloque("/x\xbe")));
+    igual(RECHAZADO, corte($par->vistas, 2 * FLUJOS + 3), 'y su bloque se decodifica igual: HPACK no se descoloca');
     igual(null, adios($par->vistas));
 }
 
 function prueba_h2_047_cabeceras_tras_el_fin_de_flujo(): void
 {
     $par = new Par(null, ajuste(4, 0));
-    corta(cab(1, bloque()) . cab(1, Hpack::codificar([['x-a', '1']])), 1, Http2::FLUJO_CERRADO, 'el flujo espera su respuesta', $par);
+    corta(cab(1, bloque()) . cab(1, hpack_codificar([['x-a', '1']])), 1, FLUJO_CERRADO, 'el flujo espera su respuesta', $par);
     $par = new Par();
     $par->mandar(cab(3, bloque()));
-    rompe(cab(3, bloque()), Http2::FLUJO_CERRADO, 'el flujo ya respondió', $par);
-    corta(cab(1, bloque()) . datos(1, 'x'), 1, Http2::FLUJO_CERRADO, 'DATA tras el fin', new Par(null, ajuste(4, 0)));
+    rompe(cab(3, bloque()), FLUJO_CERRADO, 'el flujo ya respondió', $par);
+    corta(cab(1, bloque()) . datos(1, 'x'), 1, FLUJO_CERRADO, 'DATA tras el fin', new Par(null, ajuste(4, 0)));
 }
 
 function prueba_h2_048_el_goaway_se_puede_leer(): void
@@ -420,10 +420,10 @@ function prueba_h2_048_el_goaway_se_puede_leer(): void
 
 function prueba_h2_049_priority_sobre_el_flujo_0(): void
 {
-    rompe(Http2::trama(Http2::PRIORITY, 0, 0, pack('NC', 1, 15)), Http2::PROTOCOLO, 'PRIORITY en 0');
-    rompe(Http2::trama(Http2::PRIORITY, 0, 1, 'abcd'), Http2::TAMANO, 'PRIORITY de cuatro');
+    rompe(trama(PRIORITY, 0, 0, pack('NC', 1, 15)), PROTOCOLO, 'PRIORITY en 0');
+    rompe(trama(PRIORITY, 0, 1, 'abcd'), TAMANO, 'PRIORITY de cuatro');
     $par = new Par();
-    igual([], $par->mandar(Http2::trama(Http2::PRIORITY, 0, 3, pack('NC', 0, 15))), 'sobre un flujo ocioso se lee y se descarta');
+    igual([], $par->mandar(trama(PRIORITY, 0, 3, pack('NC', 0, 15))), 'sobre un flujo ocioso se lee y se descarta');
 }
 
 function prueba_h2_050_mas_de_256_campos_rompen_la_conexion(): void
@@ -432,15 +432,15 @@ function prueba_h2_050_mas_de_256_campos_rompen_la_conexion(): void
     $par = new Par();
     $par->mandar(cab(1, $galletas(256)));
     igual(200, $par->respuesta(1)['estado'], '256 se atienden');
-    rompe(cab(1, $galletas(257)), Http2::CALMA, '257 no');
+    rompe(cab(1, $galletas(257)), CALMA, '257 no');
 }
 
 function prueba_h2_051_la_lista_anunciada_es_la_que_se_aplica(): void
 {
     $par = new Par();
-    $par->mandar(cab(1, bloque(extra: [['x-a', str_repeat('v', Http2::LISTA - 166 - 35)]])));
+    $par->mandar(cab(1, bloque(extra: [['x-a', str_repeat('v', LISTA - 166 - 35)]])));
     igual(200, $par->respuesta(1)['estado'], 'una lista de 16 KiB justos');
-    rompe(cab(1, bloque(extra: [['x-a', str_repeat('v', Http2::LISTA - 166 - 34)]])), Http2::CALMA, 'un octeto más');
+    rompe(cab(1, bloque(extra: [['x-a', str_repeat('v', LISTA - 166 - 34)]])), CALMA, 'un octeto más');
 }
 
 function prueba_h2_052_ventana_a_cero_y_goteo(): void
@@ -454,11 +454,11 @@ function prueba_h2_052_ventana_a_cero_y_goteo(): void
     igual(null, corte($par->vistas, 1), 'antes del plazo no se corta');
     igual(3, strlen($par->respuesta(1)['cuerpo']), 'y el goteo sale');
     $par->mandar(ventana(1, 1));
-    igual(Http2::CANCELADO, corte($par->esperar(0.25), 1), 'un octeto por cuarto de segundo no reinicia el plazo');
+    igual(CANCELADO, corte($par->esperar(0.25), 1), 'un octeto por cuarto de segundo no reinicia el plazo');
     $par = new Par(servidor_h2()->plazos(espera: 1), ajuste(4, 0));
     $par->mandar(cab(1, bloque('/grande')));
     for ($i = 0; $i < 4; $i++) {
-        $par->mandar(ventana(1, Http2::TRAMA) . ventana(0, Http2::TRAMA));
+        $par->mandar(ventana(1, TRAMA) . ventana(0, TRAMA));
         $par->esperar(0.6);
     }
     igual(null, corte($par->vistas, 1), 'una trama entera dentro del plazo sí lo reinicia');
@@ -467,12 +467,12 @@ function prueba_h2_052_ventana_a_cero_y_goteo(): void
 function prueba_h2_053_lo_que_no_pide_trabajo_no_reinicia_la_inactividad(): void
 {
     $par = new Par(servidor_h2()->plazos(inactividad: 2));
-    $latido = Http2::trama(Http2::PING, 0, 0, 'latido!!') . ventana(0, 1) . Http2::trama(Http2::SETTINGS, 0, 0, '') . Http2::trama(Http2::PRIORITY, 0, 3, pack('NC', 0, 15));
+    $latido = trama(PING, 0, 0, 'latido!!') . ventana(0, 1) . trama(SETTINGS, 0, 0, '') . trama(PRIORITY, 0, 3, pack('NC', 0, 15));
     for ($i = 0; $i < 7; $i++) {
         $par->mandar($latido);
         igual(null, adios($par->esperar(0.25)), "a los {$par->ahora} s");
     }
-    igual(Http2::NINGUNO, adios($par->esperar(0.25)), 'a los 2 s');
+    igual(NINGUNO, adios($par->esperar(0.25)), 'a los 2 s');
     $par = new Par(servidor_h2()->plazos(inactividad: 2));
     $par->esperar(1.5);
     $par->mandar(cab(1, bloque()));
@@ -489,9 +489,9 @@ function prueba_h2_054_el_presupuesto_de_respuestas_en_vuelo(): void
     $par = new Par($servidor, ajuste(4, 0));
     $par->mandar(cab(1, bloque('/grande')));
     cierto(!$par->h->cerrando, 'una sola respuesta que pasa el presupuesto se admite');
-    $par->mandar(Http2::trama(Http2::RST_STREAM, 0, 1, pack('N', Http2::CANCELADO)) . cab(3, bloque('/grande')));
+    $par->mandar(trama(RST_STREAM, 0, 1, pack('N', CANCELADO)) . cab(3, bloque('/grande')));
     cierto(!$par->h->cerrando, 'anulada la primera, su sitio queda libre');
-    igual(Http2::CALMA, adios($par->mandar(cab(5, bloque('/')))), 'con otra en vuelo no cabe ni una pequeña');
+    igual(CALMA, adios($par->mandar(cab(5, bloque('/')))), 'con otra en vuelo no cabe ni una pequeña');
     igual([0, 0], [$par->h->activos(), $servidor->enVuelo - $par->h->ocupado()], 'y la memoria se suelta');
 }
 
@@ -499,15 +499,15 @@ function prueba_h2_055_un_cuerpo_de_mas(): void
 {
     $servidor = servidor_h2()->topes(cuerpo: 1000);
     $par = new Par($servidor);
-    $vistas = $par->mandar(cab(1, bloque('/eco', 'POST', [['content-length', '1001']]), Http2::FIN_CABECERAS));
-    igual([413, Http2::NINGUNO], [$par->respuesta(1)['estado'], corte($vistas, 1)], 'anunciado: 413 antes de la acción y RST NO_ERROR');
-    $par->mandar(cab(3, bloque('/eco', 'POST'), Http2::FIN_CABECERAS) . datos(3, str_repeat('x', 600)));
+    $vistas = $par->mandar(cab(1, bloque('/eco', 'POST', [['content-length', '1001']]), FIN_CABECERAS));
+    igual([413, NINGUNO], [$par->respuesta(1)['estado'], corte($vistas, 1)], 'anunciado: 413 antes de la acción y RST NO_ERROR');
+    $par->mandar(cab(3, bloque('/eco', 'POST'), FIN_CABECERAS) . datos(3, str_repeat('x', 600)));
     $vistas = $par->mandar(datos(3, str_repeat('x', 600)));
-    igual([413, Http2::NINGUNO], [$par->respuesta(3)['estado'], corte($vistas, 3)], 'sin anunciar: 413 al pasarse');
+    igual([413, NINGUNO], [$par->respuesta(3)['estado'], corte($vistas, 3)], 'sin anunciar: 413 al pasarse');
     $par->mandar(str_repeat(datos(3, str_repeat('x', 16000)), 3));
-    igual([], array_filter($par->vistas, fn($t) => $t['tipo'] === Http2::RST_STREAM && $t['flujo'] === 3 && unpack('N', $t['carga'])[1] !== 0), 'lo que ya venía en vuelo se descarta sin más');
-    igual(1, cuantos($par->vistas, Http2::WINDOW_UPDATE, 0), 'y devuelve su ventana a la conexión');
-    $par->mandar(cab(5, bloque('/eco', 'POST'), Http2::FIN_CABECERAS) . datos(5, 'hola', true));
+    igual([], array_filter($par->vistas, fn($t) => $t['tipo'] === RST_STREAM && $t['flujo'] === 3 && unpack('N', $t['carga'])[1] !== 0), 'lo que ya venía en vuelo se descarta sin más');
+    igual(1, cuantos($par->vistas, WINDOW_UPDATE, 0), 'y devuelve su ventana a la conexión');
+    $par->mandar(cab(5, bloque('/eco', 'POST'), FIN_CABECERAS) . datos(5, 'hola', true));
     igual('hola', $par->respuesta(5)['cuerpo'], 'la subida siguiente tiene crédito');
 }
 
@@ -529,10 +529,10 @@ function prueba_h2_un_cuerpo_cuenta_en_el_presupuesto_del_proceso(): void
 {
     $servidor = servidor_h2()->topes(memoria: 50000);
     $par = new Par($servidor);
-    $par->mandar(cab(1, bloque('/eco', 'POST'), Http2::FIN_CABECERAS) . datos(1, str_repeat('x', 16000)) . datos(1, str_repeat('x', 16000)));
+    $par->mandar(cab(1, bloque('/eco', 'POST'), FIN_CABECERAS) . datos(1, str_repeat('x', 16000)) . datos(1, str_repeat('x', 16000)));
     cierto($servidor->enVuelo >= 32000, 'lo recibido cuenta');
     $par->mandar(datos(1, str_repeat('x', 16000)) . datos(1, str_repeat('x', 16000)));
-    igual([503, Http2::NINGUNO], [$par->respuesta(1)['estado'], corte($par->vistas, 1)], 'lo que no cabe recibe 503');
+    igual([503, NINGUNO], [$par->respuesta(1)['estado'], corte($par->vistas, 1)], 'lo que no cabe recibe 503');
     $par->h->soltar();
     igual(0, $servidor->enVuelo, 'al cerrar se suelta todo');
 }
@@ -577,7 +577,7 @@ function prueba_http_las_respuestas_cuentan_en_el_presupuesto_del_proceso(): voi
 function prueba_h2_038_unos_ajustes_repetidos_valen_por_el_ultimo(): void
 {
     $par = new Par(null, ajuste(4, 0));
-    $vistas = $par->mandar(cab(1, bloque('/grande')) . ventana(1, 0x7fffffff - 10) . Http2::trama(Http2::SETTINGS, 0, 0, ajuste(4, 1000) . ajuste(4, 0)));
+    $vistas = $par->mandar(cab(1, bloque('/grande')) . ventana(1, 0x7fffffff - 10) . trama(SETTINGS, 0, 0, ajuste(4, 1000) . ajuste(4, 0)));
     igual(null, adios($vistas), 'un valor intermedio que desbordaría no cuenta: vale el último');
     $par->mandar(ventana(0, 1 << 20));
     igual(1 << 20, strlen($par->respuesta(1)['cuerpo']), 'y la ventana del flujo es la que quedó');
@@ -585,17 +585,17 @@ function prueba_h2_038_unos_ajustes_repetidos_valen_por_el_ultimo(): void
 
 function prueba_h2_038_los_flujos_rechazados_no_reinician_el_control_y_tienen_tope(): void
 {
-    $abrir = fn() => implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, Http2::FLUJOS - 1)));
+    $abrir = fn() => implode('', array_map(fn($i) => cab(2 * $i + 1, bloque()), range(0, FLUJOS - 1)));
     $par = new Par(null, ajuste(4, 0));
     $par->mandar($abrir());
-    for ($i = 0, $flujo = 2 * Http2::FLUJOS + 1; $i < 120 && !$par->h->cerrando; $i++, $flujo += 2) {
-        $par->mandar(cab($flujo, bloque()) . str_repeat(Http2::trama(Http2::PING, 0, 0, '12345678'), 10));
+    for ($i = 0, $flujo = 2 * FLUJOS + 1; $i < 120 && !$par->h->cerrando; $i++, $flujo += 2) {
+        $par->mandar(cab($flujo, bloque()) . str_repeat(trama(PING, 0, 0, '12345678'), 10));
     }
-    igual(Http2::CALMA, adios($par->vistas), 'abrir flujos que se rechazan no reinicia la cuenta de control');
+    igual(CALMA, adios($par->vistas), 'abrir flujos que se rechazan no reinicia la cuenta de control');
     $par = new Par(null, ajuste(4, 0));
     $par->mandar($abrir());
-    $rafaga = implode('', array_map(fn($i) => cab(2 * (Http2::FLUJOS + $i) + 1, bloque()), range(0, Http2::CORTES)));
-    igual(Http2::CALMA, adios($par->mandar($rafaga)), 'y los rechazados cuentan contra el tope de cortes');
+    $rafaga = implode('', array_map(fn($i) => cab(2 * (FLUJOS + $i) + 1, bloque()), range(0, CORTES)));
+    igual(CALMA, adios($par->mandar($rafaga)), 'y los rechazados cuentan contra el tope de cortes');
 }
 
 function prueba_h2_001_el_preambulo_solo_vale_al_principio_de_la_conexion(): void
@@ -603,7 +603,7 @@ function prueba_h2_001_el_preambulo_solo_vale_al_principio_de_la_conexion(): voi
     $c = new Conexion(servidor_h2(), 0.0);
     $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
     vaciar($c);
-    $c->recibir(Http2::PREAMBULO, 0.0);
+    $c->recibir(PREAMBULO, 0.0);
     igual(null, $c->relevo, 'a mitad de una conexión HTTP/1.1 no se releva');
     cierto(str_starts_with($c->porcion(100), 'HTTP/1.1 505'), 'es una petición HTTP/1.1 con una versión que no se admite');
 }
@@ -647,13 +647,13 @@ function con_memoria(string $limite, string $codigo): string
 
 function prueba_h2_la_memoria_que_se_suelta_vuelve_a_servir(): void
 {
-    $salida = con_memoria('128M', '$s = Servidor::vacio()->get("/", fn() => "ok"); $muchas = []; for ($i = 0; $i < 450000; $i++) { $muchas[] = str_repeat("a", 200) . $i; } unset($muchas); echo estado($s, "/");');
+    $salida = con_memoria('128M', '$s = Cero\servidor()->get("/", fn() => "ok"); $muchas = []; for ($i = 0; $i < 450000; $i++) { $muchas[] = str_repeat("a", 200) . $i; } unset($muchas); echo estado($s, "/");');
     igual('200', $salida, 'los bloques pequeños que PHP guarda tras soltarlos no dejan el servidor en 503');
 }
 
 function prueba_h2_la_respuesta_ya_construida_no_se_cuenta_dos_veces_en_el_monton(): void
 {
-    $salida = con_memoria('64M', '$s = Servidor::vacio()->get("/m", fn() => str_repeat("x", 30 << 20)); echo estado($s, "/m");');
+    $salida = con_memoria('64M', '$s = Cero\servidor()->get("/m", fn() => str_repeat("x", 30 << 20)); echo estado($s, "/m");');
     igual('200', $salida, '30 MiB con un presupuesto de 32 MiB y el montón en 31 MiB caben');
 }
 
@@ -662,12 +662,12 @@ function prueba_h2_las_listas_de_cabeceras_cuentan_en_el_presupuesto(): void
     $campos = array_map(fn($j) => [sprintf('x%03d', $j), str_repeat('v', 28)], range(0, 249));
     $servidor = servidor_h2()->topes(memoria: 1 << 20);
     $par = new Par($servidor);
-    $par->mandar(cab(1, bloque('/eco', 'POST', $campos), Http2::FIN_CABECERAS));
+    $par->mandar(cab(1, bloque('/eco', 'POST', $campos), FIN_CABECERAS));
     cierto($par->h->ocupado() >= 250 * 448, 'una lista de 250 campos que espera su cuerpo ocupa lo que ocupa en PHP: ' . $par->h->ocupado());
-    for ($flujo = 3; $flujo < 2 * Http2::FLUJOS && corte($par->vistas, $flujo - 2) === null; $flujo += 2) {
-        $par->mandar(cab($flujo, bloque('/eco', 'POST', $campos), Http2::FIN_CABECERAS));
+    for ($flujo = 3; $flujo < 2 * FLUJOS && corte($par->vistas, $flujo - 2) === null; $flujo += 2) {
+        $par->mandar(cab($flujo, bloque('/eco', 'POST', $campos), FIN_CABECERAS));
     }
-    igual(Http2::RECHAZADO, corte($par->vistas, $flujo - 2), 'el flujo cuya lista no cabe se rechaza');
+    igual(RECHAZADO, corte($par->vistas, $flujo - 2), 'el flujo cuya lista no cabe se rechaza');
     cierto($flujo < 20 && $servidor->enVuelo <= $servidor->presupuesto(), "y el proceso no pasa de su presupuesto: $flujo flujos");
     $par->mandar(datos(1, 'hola', true));
     igual('hola', $par->respuesta(1)['cuerpo'], 'los que ya estaban siguen');

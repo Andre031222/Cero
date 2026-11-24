@@ -53,10 +53,10 @@ final class Tls
     }
 }
 
+const METODOS_TLS = STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | STREAM_CRYPTO_METHOD_TLSv1_3_SERVER;
+
 final class Saludo extends Enlace
 {
-    private const METODOS = STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | STREAM_CRYPTO_METHOD_TLSv1_3_SERVER;
-
     public function __construct(Servidor $servidor, float $ahora)
     {
         parent::__construct($servidor);
@@ -85,7 +85,7 @@ final class Saludo extends Enlace
 
     public function avanzar($socket, float $ahora): Enlace
     {
-        $hecho = @stream_socket_enable_crypto($socket, true, self::METODOS);
+        $hecho = @stream_socket_enable_crypto($socket, true, METODOS_TLS);
         if ($hecho !== true) {
             $this->finLectura = $hecho === false;
             return $this;

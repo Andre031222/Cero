@@ -1,5 +1,6 @@
 <?php
 
+
 function certificados(): string
 {
     static $carpeta = null;
@@ -28,7 +29,7 @@ function servidor_tls(string $ajustes = ''): array
     copy("$carpeta/uno.key", "$carpeta/vivo.key");
     $certificado = var_export("$carpeta/vivo.crt", true);
     $clave = var_export("$carpeta/vivo.key", true);
-    return a_mano("Cero\Servidor::vacio()->registro(fn() => null)->tls($certificado, $clave)$ajustes"
+    return a_mano("Cero\servidor()->registro(fn() => null)->tls($certificado, $clave)$ajustes"
         . '->get("/", fn() => "hola")'
         . '->get("/version", fn(Cero\Peticion $p) => $p->version)'
         . '->get("/sesion", function (Cero\Peticion $p) { $p->abrirSesion()->poner("a", "b"); return "ok"; })'

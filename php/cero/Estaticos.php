@@ -28,10 +28,10 @@ function tipo_de(string $nombre): string
     return $punto === false ? 'application/octet-stream' : MIME[strtolower(substr($nombre, $punto + 1))] ?? 'application/octet-stream';
 }
 
+const TROZO = 65536;
+
 final class Tramo
 {
-    public const TROZO = 65536;
-
     public function __construct(private readonly string $ruta, private readonly int $desde, public readonly int $largo, private readonly array $huella)
     {
     }
@@ -64,7 +64,7 @@ function largo(string|Tramo $cuerpo): int
 
 function en_memoria(string|Tramo $cuerpo): int
 {
-    return is_string($cuerpo) ? strlen($cuerpo) : Tramo::TROZO;
+    return is_string($cuerpo) ? strlen($cuerpo) : TROZO;
 }
 
 function trozo(string|Tramo $cuerpo, int $desde, int $n): string
@@ -74,14 +74,14 @@ function trozo(string|Tramo $cuerpo, int $desde, int $n): string
 
 function fecha_http(?string $valor): ?int
 {
-    $fecha = DateTimeImmutable::createFromFormat('!' . FECHA_HTTP, $valor ?? '', new DateTimeZone('UTC'));
+    $fecha = date_create_immutable_from_format('!' . FECHA_HTTP, $valor ?? '', new DateTimeZone('UTC'));
     return $fecha !== false && $fecha->format(FECHA_HTTP) === $valor ? $fecha->getTimestamp() : null;
 }
 
+const EN_MEMORIA = 1 << 20;
+
 final class Estaticos
 {
-    private const EN_MEMORIA = 1 << 20;
-
     private readonly string $raiz;
 
     public function __construct(
@@ -107,7 +107,7 @@ final class Estaticos
         if ($ruta === null && $this->spa && $this->paraLaPagina($peticion, $relativo)) {
             $ruta = $this->buscar($this->indice);
         }
-        return ($ruta === null ? null : $this->archivo($peticion, $ruta)) ?? Respuesta::texto('no encontrado', 404);
+        return ($ruta === null ? null : $this->archivo($peticion, $ruta)) ?? texto('no encontrado', 404);
     }
 
     private function buscar(string $relativo): ?string
@@ -147,7 +147,7 @@ final class Estaticos
             $etiqueta = "W/$etiqueta";
         }
         $cabeceras = [['ETag', $etiqueta], ['Last-Modified', $fecha], ['Cache-Control', $cache], ...($variante ? [['Vary', 'Accept-Encoding']] : [])];
-        if (self::fresca($peticion, $etiqueta, $estado['mtime'])) {
+        if (fresca($peticion, $etiqueta, $estado['mtime'])) {
             return new Respuesta(304, $cabeceras);
         }
         $cabeceras = [['Content-Type', $tipo], ['Accept-Ranges', 'bytes'], ...$cabeceras];
@@ -160,23 +160,23 @@ final class Estaticos
         }
         $tramo = new Tramo($ruta, $desde, $largo, huella($estado));
         try {
-            $cuerpo = $tramo->leer(0, $largo > self::EN_MEMORIA ? 0 : $largo);
+            $cuerpo = $tramo->leer(0, $largo > EN_MEMORIA ? 0 : $largo);
         } catch (RuntimeException) {
             return null;
         }
-        return new Respuesta($rango === null ? 200 : 206, $cabeceras, $largo > self::EN_MEMORIA ? $tramo : $cuerpo);
+        return new Respuesta($rango === null ? 200 : 206, $cabeceras, $largo > EN_MEMORIA ? $tramo : $cuerpo);
     }
+}
 
-    private static function fresca(Peticion $peticion, string $etiqueta, int $modificado): bool
-    {
-        $pedidas = $peticion->cabecera('if-none-match');
-        if ($pedidas !== null) {
-            $pedidas = array_map(fn(string $e) => preg_replace('~^W/~', '', trim($e)), explode(',', $pedidas));
-            return in_array('*', $pedidas, true) || in_array(preg_replace('~^W/~', '', $etiqueta), $pedidas, true);
-        }
-        $desde = fecha_http($peticion->cabecera('if-modified-since'));
-        return $desde !== null && $modificado <= $desde;
+function fresca(Peticion $peticion, string $etiqueta, int $modificado): bool
+{
+    $pedidas = $peticion->cabecera('if-none-match');
+    if ($pedidas !== null) {
+        $pedidas = array_map(fn(string $e) => preg_replace('~^W/~', '', trim($e)), explode(',', $pedidas));
+        return in_array('*', $pedidas, true) || in_array(preg_replace('~^W/~', '', $etiqueta), $pedidas, true);
     }
+    $desde = fecha_http($peticion->cabecera('if-modified-since'));
+    return $desde !== null && $modificado <= $desde;
 }
 
 function rango(?string $pedido, int $tamano): array|false|null

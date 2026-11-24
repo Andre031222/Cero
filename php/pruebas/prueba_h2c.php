@@ -2,18 +2,19 @@
 
 use Cero\Conexion;
 use Cero\Hpack;
-use Cero\Http2;
 use Cero\Peticion;
 use Cero\Respuesta;
 use Cero\Servidor;
+use function Cero\{hpack_codificar, json, servidor, trama};
+use const Cero\{DATA, FIN_CABECERAS, FIN_FLUJO, HEADERS, PREAMBULO, SETTINGS, WINDOW_UPDATE};
 
 function servidor_h2c(): Servidor
 {
     $eco = fn(Peticion $p) => new Respuesta(200, [], $p->cuerpo);
-    return Servidor::vacio()
+    return servidor()
         ->get('/', fn() => 'ok')
         ->post('/eco', $eco)
-        ->get('/version', fn(Peticion $p) => Respuesta::json([$p->version, $p->cabecera('upgrade'), $p->cabecera('http2-settings'), $p->cabecera('x-a')]));
+        ->get('/version', fn(Peticion $p) => json([$p->version, $p->cabecera('upgrade'), $p->cabecera('http2-settings'), $p->cabecera('x-a')]));
 }
 
 function base64url(string $crudo): string
@@ -53,38 +54,38 @@ function prueba_h2c_el_ascenso_responde_la_primera_peticion_en_el_flujo_1(): voi
     [$h, $cabeza, $tramas] = ascender(pide_h2c(ajustes: pack('nN', 3, 100)));
     cierto($h !== null, 'se asciende');
     igual("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n", $cabeza);
-    igual(Http2::SETTINGS, $tramas[0]['tipo'], 'lo primero tras el 101 son los SETTINGS del servidor');
-    $campos = (new Hpack())->decodificar(del_flujo($tramas, 1, Http2::HEADERS));
+    igual(SETTINGS, $tramas[0]['tipo'], 'lo primero tras el 101 son los SETTINGS del servidor');
+    $campos = (new Hpack())->decodificar(del_flujo($tramas, 1, HEADERS));
     igual([':status', '200'], $campos[0]);
-    igual('["HTTP/2",null,null,null]', del_flujo($tramas, 1, Http2::DATA), 'la acción la ve como HTTP/2 y sin las cabeceras del ascenso');
+    igual('["HTTP/2",null,null,null]', del_flujo($tramas, 1, DATA), 'la acción la ve como HTTP/2 y sin las cabeceras del ascenso');
 }
 
 function prueba_h2c_los_ajustes_del_ascenso_son_del_cliente(): void
 {
     [$h, , $tramas] = ascender(pide_h2c(ajustes: pack('nN', 4, 5)));
-    igual(5, strlen(del_flujo($tramas, 1, Http2::DATA)), 'su ventana inicial vale para el flujo 1');
-    $h->recibir(Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0) . Http2::trama(Http2::WINDOW_UPDATE, 0, 1, pack('N', 100)), 0.0);
+    igual(5, strlen(del_flujo($tramas, 1, DATA)), 'su ventana inicial vale para el flujo 1');
+    $h->recibir(PREAMBULO . trama(SETTINGS, 0, 0) . trama(WINDOW_UPDATE, 0, 1, pack('N', 100)), 0.0);
     $octetos = $h->porcion(PHP_INT_MAX);
     $resto = desarmar($octetos);
-    igual(20, strlen(del_flujo($resto, 1, Http2::DATA)), 'y el crédito siguiente completa la respuesta');
+    igual(20, strlen(del_flujo($resto, 1, DATA)), 'y el crédito siguiente completa la respuesta');
 }
 
 function prueba_h2c_el_cuerpo_se_lee_entero_antes_de_ascender(): void
 {
     [$h, , $tramas] = ascender(pide_h2c('POST', '/eco', cuerpo: 'hola'));
     cierto($h !== null, 'se asciende con cuerpo');
-    igual('hola', del_flujo($tramas, 1, Http2::DATA));
+    igual('hola', del_flujo($tramas, 1, DATA));
     [$h, , $tramas] = ascender(str_replace("Content-Length: 4\r\n\r\nhola", "Transfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n0\r\n\r\n", pide_h2c('POST', '/eco', cuerpo: 'hola')));
-    igual('hola', del_flujo($tramas, 1, Http2::DATA), 'también por trozos');
+    igual('hola', del_flujo($tramas, 1, DATA), 'también por trozos');
 }
 
 function prueba_h2c_lo_que_sigue_al_ascenso_es_http2(): void
 {
-    $despues = Http2::PREAMBULO . Http2::trama(Http2::SETTINGS, 0, 0)
-        . Http2::trama(Http2::HEADERS, Http2::FIN_FLUJO | Http2::FIN_CABECERAS, 3, Hpack::codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/']]));
+    $despues = PREAMBULO . trama(SETTINGS, 0, 0)
+        . trama(HEADERS, FIN_FLUJO | FIN_CABECERAS, 3, hpack_codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/']]));
     [$h, , $tramas] = ascender(pide_h2c(), $despues);
-    igual('ok', del_flujo($tramas, 3, Http2::DATA), 'el preámbulo y el flujo 3 en el mismo paquete');
-    $h->recibir(Http2::trama(Http2::HEADERS, Http2::FIN_FLUJO | Http2::FIN_CABECERAS, 1, Hpack::codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 0.0);
+    igual('ok', del_flujo($tramas, 3, DATA), 'el preámbulo y el flujo 3 en el mismo paquete');
+    $h->recibir(trama(HEADERS, FIN_FLUJO | FIN_CABECERAS, 1, hpack_codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 0.0);
     cierto($h->cerrando, 'el flujo 1 ya está usado');
 }
 

@@ -3,11 +3,11 @@
 require __DIR__ . '/../cero.php';
 
 use Cero\Eventos;
-use Cero\Servidor;
 use Cero\Socket;
+use function Cero\servidor;
 
 $sala = new SplObjectStorage();
-$servidor = Servidor::vacio()
+$servidor = servidor()
     ->topes(conexiones: 1000)
     ->websocket('/ws', function (Socket $s) use ($sala) {
         $sala->offsetSet($s);

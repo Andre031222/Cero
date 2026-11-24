@@ -2,6 +2,7 @@
 
 use Cero\Respuesta;
 use Cero\Servidor;
+use function Cero\{json, texto};
 
 use function Cero\acepta_gzip;
 
@@ -10,17 +11,17 @@ function con_textos(): Servidor
     $largo = str_repeat('{"campo":"valor"},', 200);
     return callado()
         ->get('/texto', fn() => $largo)
-        ->get('/json', fn() => Respuesta::json(array_fill(0, 200, 'valor')))
+        ->get('/json', fn() => json(array_fill(0, 200, 'valor')))
         ->get('/corto', fn() => 'corto')
         ->get('/png', fn() => new Respuesta(200, [['Content-Type', 'image/png']], $largo))
         ->get('/ya', fn() => new Respuesta(200, [['Content-Type', 'text/plain'], ['Content-Encoding', 'br']], $largo))
-        ->get('/vary', fn() => Respuesta::texto($largo, 200, [['Vary', 'Origin']]))
-        ->get('/creado', fn() => Respuesta::texto($largo, 201))
-        ->get('/azar', fn() => Respuesta::texto(random_bytes(4000)))
-        ->get('/mega', fn() => Respuesta::texto(str_repeat('m', (1 << 20) + 1)))
+        ->get('/vary', fn() => texto($largo, 200, [['Vary', 'Origin']]))
+        ->get('/creado', fn() => texto($largo, 201))
+        ->get('/azar', fn() => texto(random_bytes(4000)))
+        ->get('/mega', fn() => texto(str_repeat('m', (1 << 20) + 1)))
         ->get('/eventos', fn() => new Respuesta(200, [['Content-Type', 'text/event-stream']], $largo))
-        ->get('/intacto', fn() => Respuesta::texto($largo, 200, [['Cache-Control', 'public, no-transform']]))
-        ->get('/fijo', fn() => Respuesta::texto($largo, 200, [['ETag', '"fijo"']]));
+        ->get('/intacto', fn() => texto($largo, 200, [['Cache-Control', 'public, no-transform']]))
+        ->get('/fijo', fn() => texto($largo, 200, [['ETag', '"fijo"']]));
 }
 
 function gz(string $camino, ?string $acepta = 'gzip', ?Servidor $servidor = null): Respuesta

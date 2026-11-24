@@ -5,10 +5,10 @@ namespace Cero;
 use Closure;
 use InvalidArgumentException;
 
+const TIPO = ['Content-Type', 'text/event-stream; charset=utf-8'];
+
 final class Eventos extends Canal
 {
-    private const TIPO = ['Content-Type', 'text/event-stream; charset=utf-8'];
-
     private ?Closure $flujo = null;
 
     public function __construct(Servidor $servidor, Peticion $peticion, Closure $alAbrir, int $tope, private readonly float $latido)
@@ -16,21 +16,9 @@ final class Eventos extends Canal
         parent::__construct($servidor, $peticion, $alAbrir, $tope);
     }
 
-    public static function ruta(Servidor $servidor, callable $alAbrir, int $tope = 1 << 20, float $latido = 30): Closure
-    {
-        positivos(['tope' => $tope, 'latido' => $latido], ' de los eventos');
-        $alAbrir = $alAbrir(...);
-        return function (Peticion $p) use ($servidor, $alAbrir, $tope, $latido) {
-            if ($p->verbo === 'GET') {
-                $p->canal = new self($servidor, $p, $alAbrir, $tope, $latido);
-            }
-            return new Respuesta(200, [self::TIPO, ['Cache-Control', 'no-cache'], ['X-Accel-Buffering', 'no']]);
-        };
-    }
-
     public function propia(Respuesta $respuesta): bool
     {
-        return $respuesta->estado === 200 && $respuesta->cuerpo === '' && in_array(self::TIPO, $respuesta->cabeceras, true);
+        return $respuesta->estado === 200 && $respuesta->cuerpo === '' && in_array(TIPO, $respuesta->cabeceras, true);
     }
 
     public function enviar(string $datos, ?string $evento = null, ?string $id = null): bool
@@ -40,12 +28,12 @@ final class Eventos extends Canal
                 throw new InvalidArgumentException("el $nombre de un evento no lleva saltos de línea ni nulos");
             }
         }
-        return $this->meter(($id === null ? '' : "id: $id\n") . ($evento === null ? '' : "event: $evento\n") . 'data: ' . self::lineas($datos, 'data: ') . "\n\n");
+        return $this->meter(($id === null ? '' : "id: $id\n") . ($evento === null ? '' : "event: $evento\n") . 'data: ' . lineas($datos, 'data: ') . "\n\n");
     }
 
     public function comentario(string $texto = ''): bool
     {
-        return $this->meter(': ' . self::lineas($texto, ': ') . "\n\n");
+        return $this->meter(': ' . lineas($texto, ': ') . "\n\n");
     }
 
     public function reintento(int $milisegundos): bool
@@ -88,7 +76,7 @@ final class Eventos extends Canal
         $this->comentario();
     }
 
-    protected function meter(string $octetos, ?Difusion $difusion = null): bool
+    public function meter(string $octetos, ?Difusion $difusion = null): bool
     {
         return $this->flujo === null ? parent::meter($octetos, $difusion) : ($this->flujo)($octetos);
     }
@@ -108,9 +96,21 @@ final class Eventos extends Canal
         $this->terminar(reloj());
         $this->cuadrar();
     }
+}
 
-    private static function lineas(string $texto, string $prefijo): string
-    {
-        return preg_replace('/\r\n|\r|\n/', "\n$prefijo", $texto);
-    }
+function ruta_eventos(Servidor $servidor, callable $alAbrir, int $tope = 1 << 20, float $latido = 30): Closure
+{
+    positivos(['tope' => $tope, 'latido' => $latido], ' de los eventos');
+    $alAbrir = $alAbrir(...);
+    return function (Peticion $p) use ($servidor, $alAbrir, $tope, $latido) {
+        if ($p->verbo === 'GET') {
+            $p->canal = new Eventos($servidor, $p, $alAbrir, $tope, $latido);
+        }
+        return new Respuesta(200, [TIPO, ['Cache-Control', 'no-cache'], ['X-Accel-Buffering', 'no']]);
+    };
+}
+
+function lineas(string $texto, string $prefijo): string
+{
+    return preg_replace('/\r\n|\r|\n/', "\n$prefijo", $texto);
 }

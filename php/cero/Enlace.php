@@ -4,10 +4,10 @@ namespace Cero;
 
 use InvalidArgumentException;
 
+const TRAMO = 16384;
+
 abstract class Enlace
 {
-    private const TRAMO = 16384;
-
     public bool $cerrando = false;
     public bool $cortada = false;
     public bool $finLectura = false;
@@ -17,7 +17,7 @@ abstract class Enlace
     private int $cuenta = 0;
     private int $hito = 0;
 
-    public function __construct(protected readonly Servidor $servidor, public ?string $cliente = null)
+    public function __construct(public readonly Servidor $servidor, public ?string $cliente = null)
     {
     }
 
@@ -53,7 +53,7 @@ abstract class Enlace
     {
         if (!$this->pendiente()) {
             $this->limiteEscritura = $ahora + $this->servidor->espera;
-            $this->hito = self::TRAMO;
+            $this->hito = TRAMO;
         }
     }
 
@@ -61,7 +61,7 @@ abstract class Enlace
     {
         $this->hito -= $octetos;
         if ($this->hito <= 0) {
-            $this->hito = self::TRAMO;
+            $this->hito = TRAMO;
             $this->limiteEscritura = $ahora + $this->servidor->espera;
         }
         if (!$this->pendiente()) {

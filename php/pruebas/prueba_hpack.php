@@ -2,7 +2,8 @@
 
 use Cero\FalloH2;
 use Cero\Hpack;
-use Cero\Http2;
+use function Cero\{hpack_codificar, hpack_comprimir, hpack_descomprimir};
+use const Cero\{CALMA, CAMPOS, COMPRESION};
 
 function hex(string $texto): string
 {
@@ -21,7 +22,7 @@ function codigo_de_fallo(callable $codigo): ?int
 
 function prueba_hpack_el_codigo_de_huffman_es_un_prefijo_completo(): void
 {
-    $constante = fn(string $nombre) => (new ReflectionClassConstant(Hpack::class, $nombre))->getValue();
+    $constante = fn(string $nombre) => constant('Cero\\' . $nombre);
     igual(1.0, array_sum(array_map(fn($l) => 2 ** -$l, $constante('LARGO'))), 'suma de Kraft');
     $estatica = $constante('ESTATICA');
     igual(61, count($estatica));
@@ -63,7 +64,7 @@ function prueba_hpack_c4_peticiones_encadenadas_con_huffman(): void
     igual(['cache-control', 'no-cache'], $d->decodificar(hex('8286 84be 5886 a8eb 1064 9cbf'))[4], 'C.4.2');
     igual(['custom-key', 'custom-value'], $d->decodificar(hex('8287 85bf 4088 25a8 49e9 5ba9 7d7f 8925 a849 e95b b8e8 b4bf'))[4], 'C.4.3');
     igual(164, $d->ocupado);
-    igual(hex('f1e3 c2e5 f23a 6ba0 ab90 f4ff'), Hpack::comprimir('www.example.com'), 'comprimir es la inversa');
+    igual(hex('f1e3 c2e5 f23a 6ba0 ab90 f4ff'), hpack_comprimir('www.example.com'), 'comprimir es la inversa');
 }
 
 function prueba_hpack_c5_respuestas_con_tabla_pequena_desalojan(): void
@@ -95,50 +96,50 @@ function prueba_hpack_c6_respuestas_con_huffman_y_desalojo(): void
 function prueba_hpack_lo_codificado_se_decodifica_igual(): void
 {
     $campos = [[':status', '200'], [':status', '413'], ['content-type', 'text/plain; charset=utf-8'], ['x-propia', str_repeat('ñ', 200)], ['', '']];
-    igual($campos, (new Hpack())->decodificar(Hpack::codificar($campos)));
-    igual("\x08\x03413", Hpack::codificar([[':status', '413']]), ':status sin índice exacto va con nombre indexado y sin indexar');
+    igual($campos, (new Hpack())->decodificar(hpack_codificar($campos)));
+    igual("\x08\x03413", hpack_codificar([[':status', '413']]), ':status sin índice exacto va con nombre indexado y sin indexar');
 }
 
 function prueba_h2_015_indice_fuera_de_la_tabla(): void
 {
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\xbe")));
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x80")), 'el índice 0 tampoco vale');
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x7e\x01a")), 'ni como nombre de un literal');
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\xbe")));
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x80")), 'el índice 0 tampoco vale');
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x7e\x01a")), 'ni como nombre de un literal');
 }
 
 function prueba_h2_016_eos_dentro_de_una_cadena(): void
 {
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x00\x81a\x84\xff\xff\xff\xff")), 'EOS');
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => Hpack::descomprimir("\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff\xff")), 'relleno de ocho bits');
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => Hpack::descomprimir("\x00")), 'relleno de ceros');
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x00\x81a\x84\xff\xff\xff\xff")), 'EOS');
+    igual(COMPRESION, codigo_de_fallo(fn() => hpack_descomprimir("\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff\xff")), 'relleno de ocho bits');
+    igual(COMPRESION, codigo_de_fallo(fn() => hpack_descomprimir("\x00")), 'relleno de ceros');
 }
 
 function prueba_h2_039_la_lista_que_se_expande_al_descomprimirse(): void
 {
     $bloque = "\x40\x03big\x7f\xe9\x06" . str_repeat('a', 1000) . str_repeat("\xbe", 100);
-    igual(Http2::CALMA, codigo_de_fallo(fn() => (new Hpack(4096, 2048))->decodificar($bloque)));
+    igual(CALMA, codigo_de_fallo(fn() => (new Hpack(4096, 2048))->decodificar($bloque)));
 }
 
 function prueba_h2_050_mas_de_256_campos_con_cookies_partidas(): void
 {
     $bloque = fn(int $campos) => "\x40\x06cookie\x03a=1" . str_repeat("\xbe", $campos - 1);
-    igual(Hpack::CAMPOS, count((new Hpack(4096, 1 << 20))->decodificar($bloque(256))), '256 sí');
-    igual(Http2::CALMA, codigo_de_fallo(fn() => (new Hpack(4096, 1 << 20))->decodificar($bloque(257))), '257 no');
+    igual(CAMPOS, count((new Hpack(4096, 1 << 20))->decodificar($bloque(256))), '256 sí');
+    igual(CALMA, codigo_de_fallo(fn() => (new Hpack(4096, 1 << 20))->decodificar($bloque(257))), '257 no');
 }
 
 function prueba_h2_051_el_tope_de_lista_se_mira_campo_a_campo(): void
 {
     $d = new Hpack(4096, 3 * 34);
     igual(3, count($d->decodificar("\x40\x01a\x01b\xbe\xbe")), 'lo anunciado cabe');
-    igual(Http2::CALMA, codigo_de_fallo(fn() => $d->decodificar("\xbe\xbe\xbe\xbe")), 'un campo más no');
+    igual(CALMA, codigo_de_fallo(fn() => $d->decodificar("\xbe\xbe\xbe\xbe")), 'un campo más no');
 }
 
 function prueba_hpack_las_actualizaciones_de_tabla_tienen_su_sitio_y_su_tope(): void
 {
     igual([[':method', 'GET']], (new Hpack())->decodificar("\x20\x82"), 'al principio sí');
     igual([[':method', 'GET']], (new Hpack())->decodificar("\x20\x3f\xe1\x1f\x82"), 'varias seguidas también');
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack(256))->decodificar("\x3f\xe1\x1f")), '4096 > 256');
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x82\x20")), 'al final no');
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack(256))->decodificar("\x3f\xe1\x1f")), '4096 > 256');
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x82\x20")), 'al final no');
     $d = new Hpack();
     $d->decodificar(hex('8286 8441 0f77 7777 2e65 7861 6d70 6c65 2e63 6f6d'));
     $d->decodificar("\x20");
@@ -147,8 +148,8 @@ function prueba_hpack_las_actualizaciones_de_tabla_tienen_su_sitio_y_su_tope(): 
 
 function prueba_hpack_un_entero_o_una_cadena_cortados_no_cuelgan(): void
 {
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x7f" . str_repeat("\xff", 20))));
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x7f")));
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x00\x05ab")));
-    igual(Http2::COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x00")));
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x7f" . str_repeat("\xff", 20))));
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x7f")));
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x00\x05ab")));
+    igual(COMPRESION, codigo_de_fallo(fn() => (new Hpack())->decodificar("\x00")));
 }

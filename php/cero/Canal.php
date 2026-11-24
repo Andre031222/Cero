@@ -129,7 +129,7 @@ abstract class Canal extends Enlace
         }
     }
 
-    protected function meter(string $octetos, ?Difusion $difusion = null): bool
+    public function meter(string $octetos, ?Difusion $difusion = null): bool
     {
         if (!$this->abierto() || $this->cerrando) {
             return false;

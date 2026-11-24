@@ -40,11 +40,6 @@ final class Sesion
         $this->fila = $this->emitida = $guardada ? $id : null;
     }
 
-    public static function nueva(Almacen $almacen): self
-    {
-        return new self($almacen, identificador(), [], false);
-    }
-
     public function leer(string $clave, ?string $defecto = null): ?string
     {
         $this->comprobar();
@@ -140,6 +135,11 @@ final class Sesion
     }
 }
 
+function nueva_sesion(Almacen $almacen): Sesion
+{
+    return new Sesion($almacen, identificador(), [], false);
+}
+
 function identificador(): string
 {
     return bin2hex(random_bytes(32));
@@ -178,11 +178,11 @@ function fundir(array $atributos, array $cambios): array
     return $atributos;
 }
 
+const FILA = 1024;
+const COSTE_ATRIBUTO = 96;
+
 final class Memoria implements Almacen
 {
-    private const FILA = 1024;
-    private const ATRIBUTO = 96;
-
     private array $filas = [];
     private int $octetos = 0;
     private float $barrido = 0;
@@ -235,9 +235,9 @@ final class Memoria implements Almacen
             $id = identificador();
         }
         $atributos = fundir($fila[0], $cambios);
-        $octetos = self::FILA + strlen($id);
+        $octetos = FILA + strlen($id);
         foreach ($atributos as $clave => $valor) {
-            $octetos += self::ATRIBUTO + strlen((string) $clave) + strlen($valor);
+            $octetos += COSTE_ATRIBUTO + strlen((string) $clave) + strlen($valor);
         }
         $this->ajustar($octetos - $fila[3], $desde);
         if ($desde !== null) {
@@ -298,10 +298,10 @@ final class Memoria implements Almacen
     }
 }
 
+const LOTE = 1000;
+
 final class Tabla implements Almacen
 {
-    private const LOTE = 1000;
-
     private readonly PDO $base;
     private float $proximo = 0;
     private int $filas = 0;
@@ -405,7 +405,7 @@ final class Tabla implements Almacen
 
     private function hacerSitio(float $ahora): void
     {
-        $lote = self::LOTE;
+        $lote = LOTE;
         if ($ahora >= $this->proximo) {
             $vencidas = $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE rowid IN (SELECT rowid FROM \"$this->tabla\" WHERE tocada < ? OR creada < ? LIMIT $lote)", [$ahora - $this->inactividad, $ahora - $this->vida])->rowCount();
             $this->filas = (int) $this->base->query("SELECT count(*) FROM \"$this->tabla\"")->fetchColumn();

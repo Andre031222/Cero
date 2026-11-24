@@ -123,7 +123,7 @@ final class Router
         foreach ($verbo === 'HEAD' ? ['HEAD', 'GET'] : [$verbo] as $buscado) {
             $candidatos = array_values(array_filter($casan, fn($c) => $c[0] === $buscado));
             if ($candidatos) {
-                usort($candidatos, fn($a, $b) => self::antes($a[1]->peso(), $b[1]->peso()));
+                usort($candidatos, fn($a, $b) => antes($a[1]->peso(), $b[1]->peso()));
                 [, $patron, $accion, $variables] = $candidatos[0];
                 return new Resuelto($accion, $variables, $patron->texto);
             }
@@ -136,17 +136,17 @@ final class Router
         sort($verbos);
         return new NoPermitido($verbos);
     }
+}
 
-    private static function antes(array $a, array $b): int
-    {
-        foreach ($a as $i => $x) {
-            if (!isset($b[$i])) {
-                return 1;
-            }
-            if ($x !== $b[$i]) {
-                return $x <=> $b[$i];
-            }
+function antes(array $a, array $b): int
+{
+    foreach ($a as $i => $x) {
+        if (!isset($b[$i])) {
+            return 1;
         }
-        return count($a) <=> count($b);
+        if ($x !== $b[$i]) {
+            return $x <=> $b[$i];
+        }
     }
+    return count($a) <=> count($b);
 }

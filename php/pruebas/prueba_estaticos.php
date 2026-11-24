@@ -1,10 +1,10 @@
 <?php
 
 use Cero\Conexion;
-use Cero\Http2;
 use Cero\Respuesta;
 use Cero\Servidor;
 use Cero\Tramo;
+use const Cero\{DATA, TROZO};
 
 function con_estaticos(bool $spa = false): Servidor
 {
@@ -183,7 +183,7 @@ function prueba_estaticos_un_archivo_grande_sale_por_trozos_dentro_del_presupues
     $cuerpo = substr($salida, strpos($salida, "\r\n\r\n") + 4);
     igual(filesize($ruta), strlen($cuerpo));
     igual(md5_file($ruta), md5($cuerpo));
-    cierto($maximo <= Tramo::TROZO + 1024, "la conexión ocupa un trozo, no el archivo: $maximo");
+    cierto($maximo <= TROZO + 1024, "la conexión ocupa un trozo, no el archivo: $maximo");
     igual(0, $servidor->enVuelo, 'al terminar no queda nada contado');
     $r = rango_de('bytes=1000-2099999', 'grande.bin');
     igual(206, $r->estado);
@@ -265,9 +265,9 @@ function prueba_estaticos_por_http2_tambien(): void
         $salida .= $porcion;
         $h->escrito(strlen($porcion), 0.0);
     }
-    $tramas = array_filter(desarmar($salida), fn($t) => $t['tipo'] === Http2::DATA && $t['flujo'] === 1);
+    $tramas = array_filter(desarmar($salida), fn($t) => $t['tipo'] === DATA && $t['flujo'] === 1);
     igual(md5_file($ruta), md5(implode('', array_column($tramas, 'carga'))));
-    cierto(max(array_map(fn($t) => strlen($t['carga']), $tramas)) <= Tramo::TROZO, 'aunque el cliente admita tramas de 16 MiB, cada DATA lee un trozo');
+    cierto(max(array_map(fn($t) => strlen($t['carga']), $tramas)) <= TROZO, 'aunque el cliente admita tramas de 16 MiB, cada DATA lee un trozo');
     cierto($maximo < 256 << 10, "h2 no guarda el archivo: $maximo");
     $par = new Par(con_estaticos());
     $par->mandar(cab(3, bloque('/s/diez.txt', 'GET', [['range', 'bytes=-2']])) . cab(5, bloque('/s/diez.txt', 'HEAD')));

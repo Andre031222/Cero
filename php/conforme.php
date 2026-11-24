@@ -9,7 +9,7 @@ use Cero\Rechazo;
 use Cero\Registro;
 use Cero\Respuesta;
 use Cero\Salud;
-use Cero\Servidor;
+use function Cero\servidor;
 
 const IGNORADAS = ['/salud', '/metricas', '/control'];
 
@@ -27,7 +27,7 @@ foreach (array_keys($interruptores) as $nombre) {
 }
 $metricas = new Metricas(ignoradas: IGNORADAS);
 $eco = fn(Peticion $p) => new Respuesta(200, [['Content-Type', 'application/octet-stream']], $p->cuerpo);
-$servidor = Servidor::vacio()
+$servidor = servidor()
     ->registro($registro)
     ->metricas($metricas)
     ->acceso(new Acceso($entorno('CERO_CONF_ACCESO'), ignoradas: IGNORADAS))

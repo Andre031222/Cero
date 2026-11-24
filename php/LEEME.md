@@ -50,13 +50,12 @@ php app.php
 require __DIR__ . '/../../php/cero.php';
 
 use Cero\Peticion;
-use Cero\Respuesta;
-use Cero\Servidor;
+use function Cero\{json, servidor};
 
-Servidor::vacio()
+servidor()
     ->get('/', fn() => ['hola' => 'mundo'])
     ->get('/saludo/{nombre}', fn(Peticion $p) => ['saludo' => 'hola, ' . $p->variable('nombre')])
-    ->post('/eco', fn(Peticion $p) => Respuesta::json($p->json()))
+    ->post('/eco', fn(Peticion $p) => json($p->json()))
     ->escuchar((int) (getenv('PUERTO') ?: 8080));
 ```
 
@@ -64,6 +63,11 @@ Servidor::vacio()
 php app.php
 curl 127.0.0.1:8080/saludo/ana     # {"saludo":"hola, ana"}
 ```
+
+Lo que arma la aplicación son funciones del espacio `Cero`, no métodos estáticos: `servidor()`,
+`json()`, `texto()`, `redirigir()`, `descarga()`, `respuesta()`, `prueba()`, `nueva_sesion()` y
+`difundir()`. Se traen con `use function Cero\{...}`, y las clases que se escriben como tipo,
+`Peticion` o `Sesion`, con `use`.
 
 `get`, `post`, `put`, `delete` y `patch` registran la ruta en una línea; `ruta($verbo, $patron,
 $accion)` sirve para cualquier otro verbo. Un patrón mal escrito lanza `InvalidArgumentException`
@@ -77,7 +81,7 @@ Una acción recibe la `Peticion` y devuelve:
 | una cadena | `text/plain; charset=utf-8` |
 | un array o un objeto | JSON (`RUT-019`) |
 | `null` | 204 (`RUT-020`) |
-| una `Respuesta` | tal cual: `Respuesta::json`, `Respuesta::texto`, `Respuesta::redirigir` (`RUT-021`) o `new Respuesta($estado, $cabeceras, $cuerpo)` |
+| una `Respuesta` | tal cual: `json`, `texto`, `redirigir` (`RUT-021`) o `new Respuesta($estado, $cabeceras, $cuerpo)` |
 
 `$p->json()` lee el cuerpo con los objetos como `stdClass`, para que `{}` vuelva como `{}` y no como
 `[]`; un JSON mal formado responde 400. Lanzar `new Rechazo(409, 'ya existe')` responde ese estado
@@ -94,13 +98,13 @@ Una acción declara lo que necesita y Cero se lo da. La vinculación se arma una
 registrar la ruta, con reflexión; un tipo que no se puede vincular falla ahí, no en cada petición.
 
 ```php
-Servidor::vacio()
+servidor()
     ->usar(fn(Peticion $p, callable $siguiente) => $siguiente($p)->con('X-Capa', 'si'))
     ->get('/usuarios/{id}', fn(int $id, int $pagina = 1) => ['id' => $id, 'pagina' => $pagina])
     ->get('/yo', fn(#[Cabecera('X-Cuenta')] ?string $cuenta) => ['cuenta' => $cuenta])
     ->post('/altas', fn(Alta $alta) => ['nombre' => $alta->nombre])
-    ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => Respuesta::json(['error' => $e->getMessage()], 404))
-    ->porDefecto(fn(Peticion $p) => Respuesta::texto('la aplicación de una sola página'));
+    ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => json(['error' => $e->getMessage()], 404))
+    ->porDefecto(fn(Peticion $p) => texto('la aplicación de una sola página'));
 ```
 
 - **Variables de ruta** (`{id}`): se convierten al tipo declarado, `int`, `float`, `bool` o
@@ -116,10 +120,10 @@ Servidor::vacio()
   con defecto lo puede fijar el cliente: para la entrada conviene una clase aparte.
 - **Cabeceras:** `#[Cabecera('X-Nombre')]`; ausente queda en `null` (`RUT-018`).
 - **La petición:** un parámetro `Peticion` la recibe tal cual.
-- **Descargas:** `Respuesta::descarga($contenido, $nombre)` sanea el nombre con `sanear_nombre`,
+- **Descargas:** `descarga($contenido, $nombre)` sanea el nombre con `sanear_nombre`,
   la misma de [Seguridad](#seguridad): en `filename*` se quedan las letras y las cifras de cualquier
   alfabeto, y en `filename` va la versión ASCII (`RUT-022`).
-  `Respuesta::redirigir` codifica lo que no es ASCII visible, así que no se puede inyectar una
+  `redirigir` codifica lo que no es ASCII visible, así que no se puede inyectar una
   cabecera por `Location`.
 - **Middleware:** `usar(fn(Peticion $p, callable $siguiente))` envuelve en el orden en que se
   declara, también los 404 (`RUT-028`, `RUT-029`). Un `Rechazo` lanzado ahí conserva su estado.
@@ -147,7 +151,7 @@ una, que es justo lo contrario de un servidor propio. Quedaban tres caminos:
    son del núcleo de PHP y están en todas partes.
 
 Se eligió el tercero. Cada conexión es un objeto `Conexion` con su búfer de entrada, su salida
-pendiente y sus dos relojes, lectura y escritura. El bucle (`Servidor::vuelta`) solo mueve octetos:
+pendiente y sus dos relojes, lectura y escritura. El bucle (`$servidor->vuelta`) solo mueve octetos:
 espera con `stream_select` hasta que haya algo que leer o escribir o hasta el plazo más próximo,
 escribe lo que el socket acepte, lee lo que haya y se lo da a la conexión. Todo lo demás —el parser,
 los plazos, el 100-continue, las peticiones canalizadas— vive en `Conexion` y se prueba sin socket:
@@ -186,7 +190,7 @@ no se ha medido todavía.
 | `memoria` | la mitad de `memory_limit`, o 512 MiB si es `-1` | 503 y cierre al cuerpo que ya no cabe en el proceso |
 
 ```php
-Servidor::vacio()->plazos(espera: 30, inactividad: 10, cabecera: 10, cuerpo: 60)->topes(cuerpo: 10 << 20, conexiones: 256, memoria: 64 << 20);
+servidor()->plazos(espera: 30, inactividad: 10, cabecera: 10, cuerpo: 60)->topes(cuerpo: 10 << 20, conexiones: 256, memoria: 64 << 20);
 ```
 
 Un valor de 0 o negativo en cualquiera es una `InvalidArgumentException` en `escuchar`, antes de
@@ -221,7 +225,7 @@ tener abierta una respuesta grande; es lo mismo que hace Java, que pone el plazo
 
 Una respuesta final con un estado fuera de 200–599, o una cabecera con un carácter de control que no
 sea el tabulador, no se envía: la conexión recibe 500 con la ruta y se cierra. Es la misma regla de
-caracteres de control (`Http::CONTROL`) que se aplica a las cabeceras que llegan.
+caracteres de control (`CONTROL`) que se aplica a las cabeceras que llegan.
 
 Al rechazar una petición —400, 408, 413, 431, 501, 505— la respuesta lleva `Connection: close`, se
 cierra la mitad de escritura y se descarta lo que el cliente siga mandando durante un segundo,
@@ -231,7 +235,7 @@ para que el cierre no llegue como un RST que se lleve la respuesta por delante.
 
 h2c por conocimiento previo y por `Upgrade: h2c`, en el mismo puerto y el mismo bucle que HTTP/1.1.
 La aplicación no se entera: recibe la misma `Peticion`, con `version` en `HTTP/2`, y su respuesta
-pasa por el mismo `Servidor::responder`, así que el ruteo, el middleware, los manejadores de error
+pasa por el mismo `$servidor->responder`, así que el ruteo, el middleware, los manejadores de error
 y el manejador por defecto se comportan igual en los dos protocolos.
 
 | Juez | Resultado |
@@ -380,7 +384,7 @@ como los demás.
 ## TLS
 
 ```php
-Servidor::vacio()
+servidor()
     ->tls('/etc/cero/certificado.pem', '/etc/cero/clave.pem')
     ->get('/', fn() => 'hola')
     ->escuchar(8443);
@@ -415,7 +419,7 @@ devuelve `false`, se cierra; si termina, mira qué protocolo eligió ALPN y pone
 - **`Peticion->segura`** vale `true`: la cookie de sesión sale `Secure` (`SES-009`) y sale HSTS
   (`SEG-005`). En claro sigue en `false`.
 - **Un registro partido no es un cierre.** Si un registro TLS llega en dos paquetes, `fread`
-  devuelve `''` sin que el otro lado haya cerrado. Por eso `Servidor::atender` mira `feof` antes de
+  devuelve `''` sin que el otro lado haya cerrado. Por eso `$servidor->atender` mira `feof` antes de
   dar la conexión por terminada; en claro, un `''` tras `stream_select` ya era el fin, y `feof` lo
   confirma.
 
@@ -490,12 +494,12 @@ conexión y el bucle los manda cuando el socket los acepta.
 
 ```php
 $sala = new SplObjectStorage();
-$servidor = Servidor::vacio()->websocket('/chat', function (Socket $s) use ($sala) {
+$servidor = servidor()->websocket('/chat', function (Socket $s) use ($sala) {
     $sala->offsetSet($s);
-    $s->alMensaje(fn(string $mensaje, bool $binario) => Socket::difundir($sala, $mensaje));
+    $s->alMensaje(fn(string $mensaje, bool $binario) => difundir($sala, $mensaje));
     $s->alCerrar(fn(int $codigo, string $motivo) => $sala->offsetUnset($s));
 });
-$servidor->cada(30, fn() => Socket::difundir($sala, 'sigo aquí'));
+$servidor->cada(30, fn() => difundir($sala, 'sigo aquí'));
 $servidor->escuchar(8080);
 ```
 
@@ -507,7 +511,7 @@ acción o tarea puede escribir en él después.
 | Método | Qué hace |
 |---|---|
 | `enviar(string $mensaje, bool $binario = false): bool` | un mensaje; un texto que no es UTF-8 es `InvalidArgumentException`. `false` si ya está cerrado |
-| `Socket::difundir(iterable $sockets, string $mensaje, bool $binario = false): int` | el mismo marco a todos, armado una sola vez y contado una sola vez en el presupuesto; recorre una copia de la lista y cuenta a cuántos llegó |
+| `difundir(iterable $sockets, string $mensaje, bool $binario = false): int` | el mismo marco a todos, armado una sola vez y contado una sola vez en el presupuesto; recorre una copia de la lista y cuenta a cuántos llegó |
 | `ping(string $datos = '')`, `cerrar(int $codigo = 1000, string $motivo = '')` | un ping de hasta 125 octetos; el cierre, con un código que se puede mandar y un motivo de hasta 123 |
 | `abierto()`, `peticion`, `datos` | si sigue abierto; la petición del apretón; un arreglo para lo que la aplicación quiera guardar |
 
@@ -523,10 +527,10 @@ fn(?string $origen, Peticion $p): bool`. El rechazo es 403 y no devuelve ni el o
 Por HTTP/2 no hay WebSocket (RFC 8441 no está): la misma ruta responde 400. Por TLS (`wss://`) va por
 el mismo camino que por TCP.
 
-**El traspaso.** La acción de la ruta comprueba el apretón, deja un `Socket` en `Peticion::$canal` y
+**El traspaso.** La acción de la ruta comprueba el apretón, deja un `Socket` en `$peticion->canal` y
 devuelve un 101. Si lo que sale de la guardia y del middleware sigue siendo un 101, `Conexion` le
 pasa la conexión al socket, con lo que haya llegado detrás de la cabeza y lo que quedara en su cola,
-por el mismo `Conexion::$relevo` del ascenso a `h2c`. Un 101 que no viene de una ruta `websocket()` es una respuesta imposible: 500, por
+por el mismo `$conexion->relevo` del ascenso a `h2c`. Un 101 que no viene de una ruta `websocket()` es una respuesta imposible: 500, por
 HTTP/1.1 y por HTTP/2.
 
 **Los marcos.** `Socket` es una máquina de estados como `Conexion`: recibe octetos y una hora y deja
@@ -573,7 +577,7 @@ pisan, y no se pierde ni se repite un mensaje. `abierto()` sí cambia en el mome
 
 ```php
 $oyentes = new SplObjectStorage();
-$servidor = Servidor::vacio()
+$servidor = servidor()
     ->eventos('/avisos', function (Eventos $e) use ($oyentes) {
         $oyentes->offsetSet($e);
         $e->alCerrar(fn() => $oyentes->offsetUnset($e));
@@ -595,7 +599,7 @@ $servidor->escuchar(8080);
 
 Una acción no puede quedarse escribiendo, porque bloquearía el bucle. Por eso la ruta no devuelve un
 flujo: `alAbrir` recibe un `Eventos`, la aplicación lo guarda y escribe en él desde otra petición o
-desde una tarea de `Servidor::cada(segundos, tarea)`, que corre en el mismo bucle. `cada` devuelve
+desde una tarea de `$servidor->cada(segundos, tarea)`, que corre en el mismo bucle. `cada` devuelve
 una `Tarea` que se para con `cancelar()`. Cada vez se cuenta desde la hora prevista, no desde que
 corrió, así que no se atrasa; si el bucle estuvo parado más de un plazo, corre una vez y vuelve a su
 compás, sin ponerse al día con las que perdió. Una tarea que lanza queda en el registro y no para a
@@ -669,7 +673,7 @@ pruebas/prueba_sesion.php`. `SES-011` y `SES-013` se retiran del contrato por no
 desde fuera; aquí se citan porque las pruebas sí los ven, como en Python.
 
 ```php
-Servidor::vacio()
+servidor()
     ->sesiones(new Tabla(__DIR__ . '/sesiones.db'))
     ->post('/entrar', function (Sesion $s) {
         $s->rotar();
@@ -716,7 +720,7 @@ Servidor::vacio()
   (`SES-008`). Pedirla la consume: una segunda consulta ya no la da (`SES-011`).
 
 **Un solo punto de salida (`SES-010`).** La sesión se guarda y la cookie se añade en
-`Servidor::responder`, después del middleware, del manejador de error y del manejador por defecto, y
+`$servidor->responder`, después del middleware, del manejador de error y del manejador por defecto, y
 antes de que la respuesta llegue a ningún protocolo. Es la misma función por la que tiene que pasar
 HTTP/2, así que la cookie no depende de la versión. Probado con HTTP/1.0 y HTTP/1.1, por
 `responder` y por el socket, y con HTTP/2 en `prueba_http2.php`. Una acción que falla sin manejador (500) no guarda nada ni emite la cookie; un `Rechazo` o un error que
@@ -774,7 +778,7 @@ $db = new Db('pgsql:host=127.0.0.1;dbname=tienda', 'tienda', getenv('CLAVE_BD'))
 (new Migraciones($db, __DIR__ . '/migraciones'))->correr();
 $articulos = new Repositorio($db, 'articulos');
 
-Servidor::vacio()
+servidor()
     ->get('/articulos', fn(int $pagina = 1) => $db->pagina('SELECT * FROM articulos ORDER BY id', [], $pagina, 20))
     ->get('/articulos/{id}', fn(int $id) => $articulos->buscar($id) ?? throw new Rechazo(404, 'no está'))
     ->post('/pedidos', fn(Pedido $pedido) => $db->transaccion(function (Db $db) use ($pedido) {
@@ -815,7 +819,7 @@ Servidor::vacio()
   como `bool` en PostgreSQL y como 0 o 1 en los otros dos. Para un importe exacto se pasa y se lee la
   cadena.
 - **`actualizar` cuenta las filas que casan, no las que cambian**, en los tres motores: en MySQL se
-  enciende `ATTR_FOUND_ROWS`, sin el cual da 0 cuando el valor ya era ese. `Repositorio::guardar`
+  enciende `ATTR_FOUND_ROWS`, sin el cual da 0 cuando el valor ya era ese. `$repositorio->guardar`
   depende de eso.
 - **`insertar` devuelve la clave.** Si la fila la trae, esa; si no, la generada: `RETURNING` en
   PostgreSQL y `lastInsertId()` en los otros. La columna es `id` salvo que se diga otra; con `null`
@@ -850,7 +854,7 @@ su propia `transaccion()` anidada: el punto de guardado deshace solo eso, tambi�
 guardado. En una de primer nivel no pasa nada más: lo que vino antes queda confirmado y no se intenta
 confirmar otra vez. En una anidada, en cambio, la de fuera ya no existe aunque la aplicación crea
 que sí, así que `transaccion()` lanza `LogicException` («el motor confirmó la transacción…») en vez
-de fingir. Lo mismo pasa con `Migraciones::correr()` dentro de una transacción de la aplicación: en
+de fingir. Lo mismo pasa con `$migraciones->correr()` dentro de una transacción de la aplicación: en
 MySQL las migraciones se corren fuera de cualquier transacción.
 
 ### Un proceso, una conexión
@@ -963,7 +967,7 @@ php pruebas/correr.php pruebas/prueba_datos.php
 `cero/Validacion.php`; `Servidor` solo le pasa la petición y la respuesta a `Guardia`.
 
 ```php
-Servidor::vacio()
+servidor()
     ->cabeceras(new Cabeceras(enmarcado: 'SAMEORIGIN', csp: "default-src 'self'"))
     ->cors(new Cors(['https://app.pe'], credenciales: true))
     ->csrf(new Csrf(exentas: ['/api/publico']))
@@ -986,7 +990,7 @@ strict-origin-when-cross-origin` y `Permissions-Policy: camera=(), microphone=()
 van en lo que sale de `responder` —también el 404, el 405, el 500, el 429 y el `OPTIONS *`— y en lo
 que no pasa por ahí: los rechazos del parser (400, 408, 413, 417, 431, 505, 503 por memoria), el 500
 de una respuesta imposible de enviar y el 503 por conexiones. En HTTP/2 es igual: todos esos, y el
-rechazo de un flujo (408, 413, 503), salen de `Servidor::rehusada()`, y `Enlace::contestar()` pone
+rechazo de un flujo (408, 413, 503), salen de `$servidor->rehusada()`, y `$enlace->contestar()` pone
 `$peticion->cliente` para el limitador en los dos protocolos. HSTS solo sale con
 `$peticion->segura` (`SEG-005`), así que por el socket nunca, porque no hay TLS. No hay CSP salvo que
 se declare (`SEG-006`). `enmarcado: null` quita `X-Frame-Options` sin tocar lo demás (`SEG-007`), y
@@ -1063,7 +1067,7 @@ etiqueta. `sanear_nombre` se queda con lo que va detrás del último `/` o `\`, 
 Windows, corta en 255 octetos y nunca devuelve vacío: `archivo`, o `archivo.pdf` si de
 `日本語.pdf` solo queda la extensión. Con `sanear_nombre($n, true)` se
 quedan también las letras, las marcas y las cifras de cualquier alfabeto, y el corte no parte un
-carácter; es lo que usa `Respuesta::descarga`. La descarga ya no pone su propio `nosniff`: lo pone
+carácter; es lo que usa `descarga`. La descarga ya no pone su propio `nosniff`: lo pone
 `Cabeceras`, así que `->cabeceras(null)` también lo quita de las descargas.
 
 **El saneado es lineal.** Cada pieza se lee con una expresión anclada y con cuantificadores
@@ -1137,13 +1141,13 @@ cabeceras, CORS y limitador.
 métricas van en **texto de Prometheus 0.0.4**, el acceso en el **Common Log Format de NCSA**, y los
 nombres de las series son los de Python, para que un mismo juez lea los dos. Todo está en
 `cero/Observabilidad.php`; `Enlace`, la base de `Conexion` y `Http2`, solo llama a
-`Servidor::observar()` con la respuesta que sale. Las pruebas están en
+`$servidor->observar()` con la respuesta que sale. Las pruebas están en
 `pruebas/prueba_observabilidad.php` y citan los 23 requisitos.
 
 ```php
 $salud = (new Salud(plazo: 2, reposo: 10, vigencia: 5))->comprobacion('bd', fn(float $plazo) => $bd->ping($plazo));
 $metricas = new Metricas(ignoradas: ['/salud', '/metricas']);
-Servidor::vacio()
+servidor()
     ->get('/salud/vida', $salud->vivo(...))
     ->get('/salud/lista', $salud->listo(...))
     ->get('/metricas', $metricas->exponer(...))
@@ -1158,7 +1162,7 @@ Servidor::vacio()
 | `Registro` | encendido: `STDERR`, nivel `INFO` | `OBS-008`–`OBS-011` |
 | `Metricas` | apagadas | `OBS-013`–`OBS-018` |
 | `Acceso` | apagado; `new Acceso()` sin destino escribe en `STDOUT` | `OBS-019`–`OBS-023` |
-| el estado que se anota | el que sale, en `Enlace::contestar` y `Enlace::rechazada` | `OBS-012` |
+| el estado que se anota | el que sale, en `$enlace->contestar` y `$enlace->rechazada` | `OBS-012` |
 
 `Registro` y `Acceso` reciben como destino un camino de archivo (se abre una vez, en modo `a`; si no
 se puede, `RuntimeException` al construir), un flujo abierto, una función que recibe la línea, o
@@ -1210,7 +1214,7 @@ pasada sí bloquea el bucle entero, `vivo` incluido; para sondas frecuentes cont
 lentas, la salida es la de varios procesos, que sigue en «Lo que falta».
 
 ```bash
-php -r 'require "php/cero.php"; $s = (new Cero\Salud())->comprobacion("bd", function () { usleep(1900000); return true; }); Cero\Servidor::vacio()->get("/vida", $s->vivo(...))->get("/lista", $s->listo(...))->escuchar(18950);' &
+php -r 'require "php/cero.php"; $s = (new Cero\Salud())->comprobacion("bd", function () { usleep(1900000); return true; }); Cero\servidor()->get("/vida", $s->vivo(...))->get("/lista", $s->listo(...))->escuchar(18950);' &
 ```
 
 Un cliente abre cinco conexiones con `GET /lista`, espera 50 ms y mide `GET /vida`: 9,47 s antes de
@@ -1337,7 +1341,7 @@ antes (los ganchos vacíos no se distinguen del ruido), +0,4 µs con métricas y
 archivo:
 
 ```php
-$s = Cero\Servidor::vacio()->get('/rut/a/{x}', fn(string $x) => "x=$x")->metricas(new Cero\Metricas())->acceso(new Cero\Acceso('/tmp/a.log'));
+$s = Cero\servidor()->get('/rut/a/{x}', fn(string $x) => "x=$x")->metricas(new Cero\Metricas())->acceso(new Cero\Acceso('/tmp/a.log'));
 $c = new Cero\Conexion($s, 0.0);
 $t = hrtime(true);
 for ($i = 0; $i < 200000; $i++) {
@@ -1364,7 +1368,7 @@ al de `java/cero-http`, salvo donde se dice.
 ### Estáticos
 
 ```php
-Servidor::vacio()
+servidor()
     ->get('/api/hola', fn() => 'hola')
     ->estaticos('/', __DIR__ . '/publico', spa: true)
     ->estaticos('/descargas', '/srv/descargas', cache: 'public, max-age=600', documento: 'no-store');
@@ -1522,7 +1526,7 @@ nivel 4, de la extensión `zlib`; un PHP compilado sin ella no comprime.
 - **El `ETag` pasa a débil** (`W/"…"`) en la versión comprimida, porque no es la misma serie de
   octetos. Un `If-None-Match` con él sigue dando 304, y en `If-Range` no vale, que es lo correcto.
   Java deja el fuerte.
-- **El mismo camino en los dos protocolos:** la compresión es lo último de `Servidor::responder`,
+- **El mismo camino en los dos protocolos:** la compresión es lo último de `$servidor->responder`,
   después de la guardia, así que HTTP/1.1 y HTTP/2 ven la misma respuesta y la longitud es la
   comprimida.
 
@@ -1554,17 +1558,15 @@ borra.
 ```php
 require __DIR__ . '/vendor/cero/php/cero.php';
 
-use Cero\Peticion;
-use Cero\Prueba;
-use Cero\Servidor;
-use Cero\Sesion;
+use Cero\{Peticion, Sesion};
+use function Cero\{prueba, servidor};
 
-$servidor = Servidor::vacio()
+$servidor = servidor()
     ->get('/', fn() => ['hola' => 'mundo'])
     ->post('/entrar', fn(Peticion $p, Sesion $s) => $s->poner('usuario', $p->json()->usuario))
     ->get('/yo', fn(Sesion $s) => ['usuario' => $s->leer('usuario')]);
 
-$cliente = Prueba::de($servidor);
+$cliente = prueba($servidor);
 $cliente->post('/entrar', ['usuario' => 'ana'])->es(204)->fija('cero_sid');
 $cliente->get('/yo')->ok()->tipo('application/json')->vale('usuario', 'ana');
 $cliente->get('/nada')->es(404);
@@ -1615,15 +1617,15 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | Archivo | Qué tiene |
 |---|---|
 | `Servidor.php` | la configuración, el bucle (`escuchar`, `vuelta`, `vigilar`, `atender`), `responder` —guardia, middleware, sesión, manejadores de error— y `rehusada()`, de donde sale toda respuesta de error que no escribe la aplicación. `positivos()` comprueba los ajustes numéricos de servidor, sesiones, limitador y salud |
-| `Enlace.php` | lo que comparten `Conexion` y `Http2`: la cuenta en el presupuesto del proceso, el plazo de escritura que se reinicia cada 16 KiB, y el camino de una respuesta (`contestar`, `rechazada`): validación de estado y cabeceras con `Respuesta::campos`, presupuesto y observación, una línea de acceso y sus métricas por petición o por flujo |
-| `Http.php` | el parser de HTTP/1.1 (`Http::cabeza`, `Trozos`) y las reglas que usa también HTTP/2: el método (`token`, `destino`), el destino, el `Content-Length` (`longitud`) y los caracteres de control (`CONTROL`) |
+| `Enlace.php` | lo que comparten `Conexion` y `Http2`: la cuenta en el presupuesto del proceso, el plazo de escritura que se reinicia cada 16 KiB, y el camino de una respuesta (`contestar`, `rechazada`): validación de estado y cabeceras con `$respuesta->campos`, presupuesto y observación, una línea de acceso y sus métricas por petición o por flujo |
+| `Http.php` | el parser de HTTP/1.1 (`cabeza`, `Trozos`) y las reglas que usa también HTTP/2: el método (`token`, `destino`), el destino, el `Content-Length` (`longitud`) y los caracteres de control (`CONTROL`) |
 | `Tls.php` | `Tls`, las opciones del contexto y la comprobación del par al arrancar, y `Saludo`, la conexión mientras dura el saludo TLS |
-| `Conexion.php` | una conexión HTTP/1.1, como máquina de estados: recibe octetos y una hora, deja en cola lo que sale y, si ve el preámbulo o un `Upgrade: h2c`, deja el relevo en `$relevo`, que `Servidor::atender` pone en su lugar en el mismo turno |
+| `Conexion.php` | una conexión HTTP/1.1, como máquina de estados: recibe octetos y una hora, deja en cola lo que sale y, si ve el preámbulo o un `Upgrade: h2c`, deja el relevo en `$relevo`, que `$servidor->atender` pone en su lugar en el mismo turno |
 | `Http2.php`, `Hpack.php` | la conexión HTTP/2 entera, con la misma forma que `Conexion`, y HPACK |
 | `Cola.php` | la cola de salida de `Conexion` y de `Canal`: una lista de cadenas con lo enviado de la primera, que se vacía en tiempo lineal y junta varias en una escritura, y `Difusion`, la cuenta única de un marco compartido |
 | `Canal.php` | lo que comparten `Socket` y `Eventos`: el `tope`, el traspaso desde `Conexion`, los plazos, `alCerrar`, que se llama una sola vez y después de la operación en curso, y las acciones de la aplicación, que si lanzan cierran el canal y quedan en el registro |
-| `Tarea.php` | lo que devuelve `Servidor::cada`, con su hora prevista y `cancelar()` |
-| `Socket.php`, `Eventos.php` | el apretón y los marcos de WebSocket, como máquina de estados; los eventos del servidor, que por HTTP/2 escriben en su flujo con `Http2::empujar` |
+| `Tarea.php` | lo que devuelve `$servidor->cada`, con su hora prevista y `cancelar()` |
+| `Socket.php`, `Eventos.php` | el apretón y los marcos de WebSocket, como máquina de estados; los eventos del servidor, que por HTTP/2 escriben en su flujo con `$http2->empujar` |
 | `Peticion.php`, `Respuesta.php` | lo que ve la aplicación; `fichas()` parte las listas separadas por comas de `Connection`, `Upgrade`, `Transfer-Encoding`, `Vary` y CORS |
 | `Ruta.php`, `Vinculo.php`, `Dependencias.php` | patrones y `Router`, la vinculación por tipo y el contenedor de dependencias |
 | `Sesion.php` | `Sesion`, `Memoria` y `Tabla` |
@@ -1631,8 +1633,8 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | `Seguridad.php`, `Saneado.php`, `Validacion.php` | `Guardia` con `Cabeceras`, `Cors`, `Csrf` y `Limitador`; el saneado; `validado` y `Campo` |
 | `Observabilidad.php` | `Registro`, `Salud`, `Metricas`, `Acceso`, y `prefijos()` para las rutas ignoradas y exentas |
 | `Estaticos.php` | `Estaticos`, los tipos por extensión (`MIME`), los rangos (`rango()`), `fecha_http()` y `Tramo`, el cuerpo que se lee del disco por trozos; `largo()`, `en_memoria()` y `trozo()` tratan igual una cadena y un `Tramo`, para que `Conexion` y `Http2` no distingan |
-| `Multiparte.php` | `Parte` y `partes()`, que usa `Peticion::partes` |
-| `Compresion.php` | `Gzip`, que decide, comprime y guarda lo estable, y `acepta_gzip()`; `Gzip::comprimir` es lo último de `Servidor::responder` |
+| `Multiparte.php` | `Parte` y `partes()`, que usa `$peticion->partes` |
+| `Compresion.php` | `Gzip`, que decide, comprime y guarda lo estable, y `acepta_gzip()`; `$gzip->comprimir` es lo último de `$servidor->responder` |
 | `Prueba.php` | `Prueba` y `Recibida`, el cliente de pruebas sin socket |
 
 `cero.php` los carga. No hay comentarios en el código, como en el resto del repositorio
@@ -1665,7 +1667,7 @@ No hay PHPUnit: `pruebas/correr.php` carga los `prueba_*.php`, corre cada funci�
 `prueba_rut_008_literal_gana_a_variable`, y `./cero verificar` cuenta los IDs distintos que
 aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos: arrancar
 `conforme.php` o un servidor a mano en otro proceso, `pedir` y `cabecera` para hablarle a
-`Servidor::responder`, y `vaciar` y `hablarle` para hablarle a una conexión sin socket.
+`$servidor->responder`, y `vaciar` y `hablarle` para hablarle a una conexión sin socket.
 
 ```bash
 cd php
@@ -1679,7 +1681,7 @@ h2spec -h 127.0.0.1 -p 8777 --timeout 5
 `prueba_socket.php` arranca `conforme.php` en un proceso aparte y le habla por un socket de
 `127.0.0.1`: un cliente que corta a mitad de una respuesta de 8 MiB, 50 conexiones mudas que no
 retrasan a la siguiente, un cliente que no lee, el tope de conexiones, el puerto ocupado y los
-descriptores agotados. Las demás llaman a `Conexion` y a `Servidor::responder` sin socket.
+descriptores agotados. Las demás llaman a `Conexion` y a `$servidor->responder` sin socket.
 
 `ataques.py` corre los tres vectores de HTTP/1.1 (`HTTP-024` a `HTTP-026`) y los ocho de HTTP/2;
 lo que dan, y h2spec, está en [HTTP/2](#http2). `./cero verificar` desde la raíz corre todo eso y

@@ -1,7 +1,6 @@
 <?php
 
 use Cero\Almacen;
-use Cero\Http;
 use Cero\Memoria;
 use Cero\Peticion;
 use Cero\Rechazo;
@@ -10,6 +9,7 @@ use Cero\Servidor;
 use Cero\Sesion;
 use Cero\SesionInvalidada;
 use Cero\Tabla;
+use function Cero\{cabeza, nueva_sesion, servidor};
 use function Cero\galleta;
 use function Cero\id_de_cookie;
 
@@ -27,7 +27,7 @@ function almacenes(): array
 
 function guardada(Almacen $almacen, array $atributos = ['quien' => 'ana']): Sesion
 {
-    $sesion = Sesion::nueva($almacen);
+    $sesion = nueva_sesion($almacen);
     foreach ($atributos as $clave => $valor) {
         $sesion->poner((string) $clave, $valor);
     }
@@ -37,7 +37,7 @@ function guardada(Almacen $almacen, array $atributos = ['quien' => 'ana']): Sesi
 
 function con_sesiones(?Almacen $almacen = null): Servidor
 {
-    $servidor = Servidor::vacio()->registro(fn() => null)
+    $servidor = servidor()->registro(fn() => null)
         ->get('/entrar', function (Sesion $s) {
             $s->poner('usuario', 'ana');
             return 'dentro';
@@ -66,7 +66,7 @@ function pedir_con(Servidor $servidor, string $camino, ?string $id = null, strin
 {
     $cookie ??= $id === null ? null : "a=1; cero_sid=$id; b=2";
     $linea = $cookie === null ? '' : "Cookie: $cookie\r\n";
-    [$peticion] = Http::cabeza("GET $camino $version\r\nHost: x\r\n$linea\r\n");
+    [$peticion] = cabeza("GET $camino $version\r\nHost: x\r\n$linea\r\n");
     $peticion->segura = $segura;
     return $servidor->responder($peticion);
 }
@@ -134,7 +134,7 @@ function prueba_ses_002_identificador_de_64_hexadecimales(): void
         $id = guardada($almacen)->id;
         cierto(preg_match('/^[0-9a-f]{64}$/', $id) === 1, "$nombre: $id");
     }
-    $cifras = count_chars(implode('', array_map(fn() => Sesion::nueva(new Memoria())->id, range(1, 50))), 3);
+    $cifras = count_chars(implode('', array_map(fn() => nueva_sesion(new Memoria())->id, range(1, 50))), 3);
     igual('0123456789abcdef', $cifras, 'salen todas las cifras');
 }
 
@@ -272,7 +272,7 @@ function prueba_ses_007_dos_vistas_no_se_pisan(): void
 function prueba_ses_007_conexiones_a_la_vez_no_se_pisan(): void
 {
     $servidor = a_mano(<<<'PHP'
-        Cero\Servidor::vacio()
+        Cero\servidor()
             ->get('/entrar', function (Cero\Sesion $s) { $s->poner('usuario', 'ana'); return 'dentro'; })
             ->get('/poner/{clave}', function (string $clave, Cero\Sesion $s) { $s->poner($clave, 'v'); return 'puesta'; })
             ->get('/todo', fn(Cero\Sesion $s) => $s->todos())
@@ -396,7 +396,7 @@ function prueba_ses_010_cada_camino_de_salida_emite_la_cookie(): void
             $abrir($p);
             return 'por defecto';
         });
-    $capa = Servidor::vacio()->usar(function (Peticion $p, callable $siguiente) use ($abrir) {
+    $capa = servidor()->usar(function (Peticion $p, callable $siguiente) use ($abrir) {
         $abrir($p);
         return $siguiente($p);
     })->get('/quien', fn(?Sesion $s) => $s?->leer('usuario') ?? 'nadie');
@@ -413,7 +413,7 @@ function prueba_ses_010_cada_camino_de_salida_emite_la_cookie(): void
 function prueba_ses_010_la_cookie_viaja_por_el_socket_en_http_1_0_y_1_1(): void
 {
     $servidor = a_mano(<<<'PHP'
-        Cero\Servidor::vacio()
+        Cero\servidor()
             ->get('/entrar', function (Cero\Sesion $s) { $s->poner('usuario', 'ana'); return 'dentro'; })
             ->get('/quien', fn(?Cero\Sesion $s) => $s?->leer('usuario') ?? 'nadie')
             ->escuchar((int) $argv[1]);
@@ -547,7 +547,7 @@ function prueba_sesion_una_clave_numerica_sigue_siendo_cadena(): void
         $vuelta = $almacen->recuperar($s->id);
         igual('a', $vuelta->leer('1'), $nombre);
         igual('{"1":"a","07":"b"}', json_encode($vuelta->todos()), $nombre);
-        igual('{}', json_encode(Sesion::nueva($almacen)->todos()), "$nombre: vacía es un objeto");
+        igual('{}', json_encode(nueva_sesion($almacen)->todos()), "$nombre: vacía es un objeto");
     }
 }
 

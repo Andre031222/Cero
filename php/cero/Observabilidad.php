@@ -29,7 +29,7 @@ function escapar(string $linea): string
     }, $linea);
 }
 
-function texto(mixed $valor): string
+function como_texto(mixed $valor): string
 {
     return match (true) {
         is_string($valor) => $valor,
@@ -57,7 +57,7 @@ function interpolar(string $plantilla, mixed ...$valores): string
     $partes = explode('{}', $plantilla);
     $salida = array_shift($partes);
     foreach ($partes as $i => $parte) {
-        $salida .= (array_key_exists($i, $valores) ? texto($valores[$i]) : '{}') . $parte;
+        $salida .= (array_key_exists($i, $valores) ? como_texto($valores[$i]) : '{}') . $parte;
     }
     return $salida;
 }
@@ -189,7 +189,7 @@ final class Salud
 
     public function vivo(): Respuesta
     {
-        return Respuesta::json(['estado' => 'vivo', 'activo_ms' => intdiv(hrtime(true) - $this->arranque, 1000000)]);
+        return json(['estado' => 'vivo', 'activo_ms' => intdiv(hrtime(true) - $this->arranque, 1000000)]);
     }
 
     public function listo(): Respuesta
@@ -208,7 +208,7 @@ final class Salud
             $cuerpo['comprobaciones'] = $detalle;
         }
         $this->hasta = reloj() + $this->vigencia;
-        return $this->ultima = Respuesta::json($cuerpo, $listo ? 200 : 503);
+        return $this->ultima = json($cuerpo, $listo ? 200 : 503);
     }
 
     private function probar(string $nombre, Closure $funcion, float $limite): string
@@ -242,10 +242,10 @@ final class Serie
     public array $recientes = [];
 }
 
+const CUANTILES = ['0.5' => 50, '0.95' => 95, '0.99' => 99];
+
 final class Metricas
 {
-    private const CUANTILES = ['0.5' => 50, '0.95' => 95, '0.99' => 99];
-
     private readonly Closure $ignorada;
     private array $series = [];
     private readonly int $arranque;
@@ -296,7 +296,7 @@ final class Metricas
             $ordenadas = $serie->recientes;
             sort($ordenadas);
             $n = count($ordenadas);
-            foreach (self::CUANTILES as $q => $centesimas) {
+            foreach (CUANTILES as $q => $centesimas) {
                 $valor = $ordenadas[max(intdiv($centesimas * $n + 99, 100) - 1, 0)];
                 $lineas[] = "cero_request_duration_ms{{$etiquetas[$ruta]},quantile=\"$q\"} " . round($valor, 3);
             }

@@ -2,10 +2,10 @@
 
 use Cero\Conexion;
 use Cero\Eventos;
-use Cero\Http2;
 use Cero\Peticion;
-use Cero\Respuesta;
 use Cero\Servidor;
+use function Cero\{json, texto, trama};
+use const Cero\{CANCELADO, RST_STREAM};
 
 use function Cero\reloj;
 
@@ -124,7 +124,7 @@ function prueba_sse_head_y_el_middleware_no_abren(): void
     $o = new Oyentes();
     [$c, $salida] = sse_abrir($o->servidor(), "HEAD /e HTTP/1.1\r\nHost: x\r\n\r\n");
     cierto($c instanceof Conexion && str_contains($salida, "Content-Length: 0\r\n"), "un HEAD responde las cabeceras: $salida");
-    $cortado = $o->servidor()->usar(fn(Peticion $p, Closure $siguiente) => $siguiente($p)->estado === 200 ? Respuesta::texto('no', 401) : null);
+    $cortado = $o->servidor()->usar(fn(Peticion $p, Closure $siguiente) => $siguiente($p)->estado === 200 ? texto('no', 401) : null);
     [$c, $salida] = sse_abrir($cortado);
     cierto($c instanceof Conexion && str_starts_with($salida, 'HTTP/1.1 401'), 'un middleware que cambia la respuesta');
     igual(0, $o->cierres);
@@ -171,7 +171,7 @@ function prueba_sse_por_http2_respeta_la_ventana(): void
     $o->abiertos[0]->enviar(str_repeat('x', 200));
     $par->leer();
     $par->esperar(31);
-    igual(Http2::CANCELADO, corte($par->vistas, 1), 'un flujo sin crédito pasado el plazo se corta');
+    igual(CANCELADO, corte($par->vistas, 1), 'un flujo sin crédito pasado el plazo se corta');
     igual(1, $o->cierres, 'y la aplicación se entera');
 }
 
@@ -182,11 +182,11 @@ function prueba_sse_por_http2_tope_y_rst(): void
     $par->mandar(cab(1, bloque('/e')));
     $e = end($o->abiertos);
     igual(false, $e->enviar(str_repeat('x', 100)), 'lo que no cabe en el tope');
-    igual(Http2::CANCELADO, corte($par->leer(), 1), 'corta el flujo');
+    igual(CANCELADO, corte($par->leer(), 1), 'corta el flujo');
     igual(1, $o->cierres);
     $o = new Oyentes();
     $par = sse_h2($o);
-    $par->mandar(Http2::trama(Http2::RST_STREAM, 0, 1, pack('N', Http2::CANCELADO)));
+    $par->mandar(trama(RST_STREAM, 0, 1, pack('N', CANCELADO)));
     igual(1, $o->cierres, 'un RST del cliente avisa');
     igual(false, $o->abiertos[0]->enviar('tarde'));
     $par = sse_h2($o);
@@ -223,7 +223,7 @@ function prueba_sse_por_el_socket(): void
 {
     $servidor = a_mano('
         $oyentes = new SplObjectStorage();
-        $servidor = Cero\Servidor::vacio()
+        $servidor = Cero\servidor()
             ->eventos("/e", function (Cero\Eventos $e) use ($oyentes) {
                 $oyentes->offsetSet($e);
                 $e->alCerrar(fn() => $oyentes->offsetUnset($e));
@@ -258,7 +258,7 @@ function prueba_sse_por_el_socket(): void
 function prueba_sse_un_middleware_que_pone_otro_200_no_abre(): void
 {
     $o = new Oyentes();
-    $servidor = $o->servidor()->usar(fn(Peticion $p, Closure $siguiente) => $siguiente($p) ? Respuesta::json(['otro' => 1]) : null);
+    $servidor = $o->servidor()->usar(fn(Peticion $p, Closure $siguiente) => $siguiente($p) ? json(['otro' => 1]) : null);
     [$c, $salida] = sse_abrir($servidor);
     cierto($c instanceof Conexion && str_ends_with($salida, '{"otro":1}'), "sale la respuesta del middleware, entera: $salida");
     $par = new Par($servidor);
