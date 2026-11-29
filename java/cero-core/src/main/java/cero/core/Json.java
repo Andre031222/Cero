@@ -3,7 +3,9 @@ package cero.core;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
@@ -21,6 +23,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -70,6 +73,7 @@ public final class Json {
                 case Boolean flag -> out.append(flag);
                 case Double number -> out.append(number.isNaN() || number.isInfinite() ? "null" : number.toString());
                 case Float number -> out.append(number.isNaN() || number.isInfinite() ? "null" : number.toString());
+                case BigDecimal number -> out.append(number.toString().replace("E+", "e").replace('E', 'e'));
                 case Number number -> out.append(number);
                 case Enum<?> constant -> string(constant.name());
                 case Optional<?> maybe -> value(maybe.orElse(null));
@@ -394,12 +398,22 @@ public final class Json {
                 throw error("número inválido");
             }
             try {
-                if (decimal) {
-                    return Double.parseDouble(raw);
+                if (!decimal) {
+                    return entero(raw);
                 }
-                return Long.parseLong(raw);
+                double valor = Double.parseDouble(raw);
+                boolean cabe = !Double.isInfinite(valor) && (valor != 0 || new BigDecimal(raw).signum() == 0);
+                return cabe ? valor : new BigDecimal(raw);
             } catch (NumberFormatException cause) {
                 throw error("número inválido: " + raw);
+            }
+        }
+
+        private static Number entero(String raw) {
+            try {
+                return Long.parseLong(raw);
+            } catch (NumberFormatException noCabe) {
+                return new BigInteger(raw);
             }
         }
 
@@ -465,16 +479,8 @@ public final class Json {
             if (source == null) {
                 return type.isPrimitive() ? primitiveDefault(type) : null;
             }
-            if (List.class.isAssignableFrom(type) && source instanceof List<?> items) {
-                Class<?> element = argumentOf(generic, 0);
-                if (element == null) {
-                    return items;
-                }
-                List<Object> converted = new ArrayList<>(items.size());
-                for (Object item : items) {
-                    converted.add(to(item, element, null));
-                }
-                return converted;
+            if (Collection.class.isAssignableFrom(type)) {
+                return toCollection(source, type, generic);
             }
             if (type.isInstance(source) && !(source instanceof Number && type != source.getClass())) {
                 return source;
@@ -486,21 +492,75 @@ public final class Json {
             if (type.isEnum()) {
                 return Enum.valueOf((Class<Enum>) type, String.valueOf(source));
             }
-            if (type.isArray() && source instanceof List<?> items) {
+            if (type.isArray()) {
+                if (!(source instanceof List<?> items)) {
+                    throw noEncaja(source, type);
+                }
                 Object array = Array.newInstance(type.getComponentType(), items.size());
                 for (int i = 0; i < items.size(); i++) {
                     Array.set(array, i, to(items.get(i), type.getComponentType(), null));
                 }
                 return array;
             }
-            if (Map.class.isAssignableFrom(type) && source instanceof Map<?, ?> map) {
+            if (Map.class.isAssignableFrom(type)) {
+                if (!type.isAssignableFrom(LinkedHashMap.class)) {
+                    throw sinSoporte(type);
+                }
+                if (!(source instanceof Map<?, ?> map)) {
+                    throw noEncaja(source, type);
+                }
                 return new LinkedHashMap<>(map);
+            }
+            if (!type.isRecord() && (type.isInterface() || type.isPrimitive()
+                    || Modifier.isAbstract(type.getModifiers()) || type.getName().startsWith("java."))) {
+                throw sinSoporte(type);
             }
             if (source instanceof Map<?, ?> map) {
                 return type.isRecord() ? toRecord(map, type) : toBean(map, type);
             }
-            throw new IllegalArgumentException("no se puede convertir " + source.getClass().getSimpleName()
+            throw noEncaja(source, type);
+        }
+
+        private static Collection<Object> toCollection(Object source, Class<?> type, Type generic) {
+            Collection<Object> converted;
+            if (type.isAssignableFrom(ArrayList.class)) {
+                converted = new ArrayList<>();
+            } else if (type.isAssignableFrom(LinkedHashSet.class)) {
+                converted = new LinkedHashSet<>();
+            } else {
+                throw sinSoporte(type);
+            }
+            if (!(source instanceof List<?> items)) {
+                throw noEncaja(source, type);
+            }
+            Class<?> element = argumentOf(generic, 0);
+            for (Object item : items) {
+                converted.add(element == null ? item : to(item, element, null));
+            }
+            return converted;
+        }
+
+        private static IllegalArgumentException noEncaja(Object source, Class<?> type) {
+            return new IllegalArgumentException("no se puede convertir " + source.getClass().getSimpleName()
                     + " a " + type.getSimpleName());
+        }
+
+        private static IllegalStateException sinSoporte(Class<?> type) {
+            return new IllegalStateException("Json no sabe convertir a " + type.getName());
+        }
+
+        private static Object construir(Constructor<?> constructor, Class<?> type, Object... arguments) {
+            try {
+                constructor.setAccessible(true);
+                return constructor.newInstance(arguments);
+            } catch (InvocationTargetException rechazo) {
+                if (rechazo.getCause() instanceof IllegalArgumentException invalido) {
+                    throw invalido;
+                }
+                throw new IllegalStateException("no se pudo construir " + type.getName(), rechazo.getCause());
+            } catch (ReflectiveOperationException cause) {
+                throw new IllegalStateException("no se pudo construir " + type.getName(), cause);
+            }
         }
 
         private static Object toRecord(Map<?, ?> map, Class<?> type) {
@@ -512,19 +572,15 @@ public final class Json {
                 arguments[i] = to(map.get(components[i].getName()), types[i], components[i].getGenericType());
             }
             try {
-                Constructor<?> constructor = type.getDeclaredConstructor(types);
-                constructor.setAccessible(true);
-                return constructor.newInstance(arguments);
-            } catch (ReflectiveOperationException cause) {
-                throw new IllegalArgumentException("no se pudo construir " + type.getSimpleName(), cause);
+                return construir(type.getDeclaredConstructor(types), type, arguments);
+            } catch (NoSuchMethodException cause) {
+                throw new IllegalStateException("no se pudo construir " + type.getName(), cause);
             }
         }
 
         private static Object toBean(Map<?, ?> map, Class<?> type) {
             try {
-                Constructor<?> constructor = type.getDeclaredConstructor();
-                constructor.setAccessible(true);
-                Object instance = constructor.newInstance();
+                Object instance = construir(type.getDeclaredConstructor(), type);
                 for (Field field : type.getDeclaredFields()) {
                     if (!map.containsKey(field.getName())) {
                         continue;
@@ -534,7 +590,7 @@ public final class Json {
                 }
                 return instance;
             } catch (ReflectiveOperationException cause) {
-                throw new IllegalArgumentException("no se pudo construir " + type.getSimpleName(), cause);
+                throw new IllegalStateException("no se pudo construir " + type.getName(), cause);
             }
         }
 

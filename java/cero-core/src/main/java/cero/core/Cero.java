@@ -2,7 +2,6 @@ package cero.core;
 
 import cero.http.ErrorReporter;
 import cero.http.Handler;
-import cero.http.HttpMethod;
 import cero.http.Server;
 import cero.http.ServerOptions;
 
@@ -20,8 +19,9 @@ public final class Cero {
     private Config config = Config.empty();
     private Authenticator authenticator;
     private ErrorReporter reporter = ErrorReporter.standardError();
-    private ServerOptions options = ServerOptions.builder().host("127.0.0.1").build();
+    private ServerOptions options = ServerOptions.defaults();
     private boolean portSet;
+    private boolean hostSet;
     private Handler fallback;
     private boolean banner = true;
 
@@ -53,6 +53,7 @@ public final class Cero {
     public Cero options(ServerOptions value) {
         options = value;
         portSet = true;
+        hostSet = true;
         return this;
     }
 
@@ -64,6 +65,7 @@ public final class Cero {
 
     public Cero host(String value) {
         options = options.toBuilder().host(value).build();
+        hostSet = true;
         return this;
     }
 
@@ -75,27 +77,27 @@ public final class Cero {
     }
 
     public Cero get(String pattern, Endpoint endpoint) {
-        return on(HttpMethod.GET, pattern, endpoint);
+        router.get(pattern, endpoint);
+        return this;
     }
 
     public Cero post(String pattern, Endpoint endpoint) {
-        return on(HttpMethod.POST, pattern, endpoint);
+        router.post(pattern, endpoint);
+        return this;
     }
 
     public Cero put(String pattern, Endpoint endpoint) {
-        return on(HttpMethod.PUT, pattern, endpoint);
+        router.put(pattern, endpoint);
+        return this;
     }
 
     public Cero patch(String pattern, Endpoint endpoint) {
-        return on(HttpMethod.PATCH, pattern, endpoint);
+        router.patch(pattern, endpoint);
+        return this;
     }
 
     public Cero delete(String pattern, Endpoint endpoint) {
-        return on(HttpMethod.DELETE, pattern, endpoint);
-    }
-
-    public Cero on(HttpMethod verb, String pattern, Endpoint endpoint) {
-        router.on(verb, pattern, endpoint);
+        router.delete(pattern, endpoint);
         return this;
     }
 
@@ -168,20 +170,29 @@ public final class Cero {
     }
 
     public void listen() {
-        Server server = start();
+        Server server = escuchando(System.getenv());
         try {
             server.await();
         } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
             server.stop();
+            Thread.currentThread().interrupt();
         }
+    }
+
+    Server escuchando(Map<String, String> entorno) {
+        ServerOptions.Builder corto = options.toBuilder();
+        if (!hostSet) {
+            corto.host("127.0.0.1");
+        }
+        if (!portSet) {
+            corto.port(puerto(entorno.get("PUERTO")));
+        }
+        options = corto.build();
+        return start();
     }
 
     public Server start() {
         long began = System.nanoTime();
-        if (!portSet) {
-            options = options.toBuilder().port(puerto(System.getenv())).build();
-        }
         Handler handler = handler();
         config.revisarEntorno();
 
@@ -195,16 +206,23 @@ public final class Cero {
         return server;
     }
 
-    static int puerto(Map<String, String> entorno) {
-        String declarado = entorno.get("PUERTO");
-        if (declarado == null || declarado.isBlank()) {
+    static int puerto(String texto) {
+        if (texto == null || texto.isEmpty()) {
             return 8080;
         }
-        try {
-            return Integer.parseInt(declarado.strip());
-        } catch (NumberFormatException noEsNumero) {
-            throw new IllegalArgumentException("PUERTO no es un número: " + declarado);
+        int valor = 0;
+        for (int i = 0; i < texto.length() && valor <= 65535; i++) {
+            char cifra = texto.charAt(i);
+            if (cifra < '0' || cifra > '9') {
+                valor = -1;
+                break;
+            }
+            valor = valor * 10 + (cifra - '0');
         }
+        if (valor < 1 || valor > 65535) {
+            throw new IllegalArgumentException("PUERTO=\"" + texto + "\" no es un puerto entre 1 y 65535");
+        }
+        return valor;
     }
 
     private ServerOptions applyConfig(ServerOptions current, Config config) {
@@ -215,6 +233,7 @@ public final class Cero {
         }
         if (config.has("server.host")) {
             builder.host(config.get("server.host"));
+            hostSet = true;
         }
         if (config.has("server.maxConnections")) {
             builder.maxConnections(config.getInt("server.maxConnections", current.maxConnections()));

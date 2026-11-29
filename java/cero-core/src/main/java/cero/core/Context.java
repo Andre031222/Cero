@@ -7,6 +7,7 @@ import cero.http.Request;
 import cero.http.Response;
 import cero.http.Session;
 
+import java.time.DateTimeException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -146,10 +147,11 @@ public final class Context {
     }
 
     public Object json() {
+        String cuerpo = request.bodyText();
         try {
-            return Json.read(request.bodyText());
+            return Json.read(cuerpo);
         } catch (IllegalArgumentException malFormado) {
-            throw new HttpException(400, "el cuerpo no es JSON: " + malFormado.getMessage());
+            throw new HttpException(400, "el cuerpo no es JSON: " + malFormado.getMessage(), malFormado);
         }
     }
 
@@ -157,12 +159,8 @@ public final class Context {
         Object arbol = json();
         try {
             return Json.bind(arbol, type);
-        } catch (IllegalArgumentException noEncaja) {
-            if (noEncaja.getCause() != null) {
-                throw noEncaja;
-            }
-            throw new HttpException(400, "el cuerpo no encaja en " + type.getSimpleName() + ": "
-                    + noEncaja.getMessage());
+        } catch (IllegalArgumentException | DateTimeException noEncaja) {
+            throw new HttpException(400, "el cuerpo no encaja con lo que espera la ruta", noEncaja);
         }
     }
 

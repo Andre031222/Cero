@@ -8,6 +8,7 @@ import cero.http.Session;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.time.DateTimeException;
 import java.util.Map;
 
 final class Binder {
@@ -144,8 +145,8 @@ final class Binder {
         }
         try {
             return Json.bind(raw, type);
-        } catch (RuntimeException cause) {
-            throw new HttpException(400, "parámetro inválido " + name + ": " + raw);
+        } catch (IllegalArgumentException | DateTimeException cause) {
+            throw new HttpException(400, "parámetro inválido " + name + ": " + raw, cause);
         }
     }
 }
