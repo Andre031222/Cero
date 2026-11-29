@@ -12,7 +12,6 @@ from unittest import mock
 from cero import sesion
 from cero.peticion import Peticion
 from cero.respuesta import Respuesta
-from cero.ruta import Router
 from cero.servidor import Servidor
 from cero.sesion import Memoria, SesionInvalidada, Tabla
 from pruebas.test_servidor import pedir as pedir_por_socket
@@ -188,16 +187,16 @@ class Galleta(unittest.TestCase):
         self.assertIsNone(sesion.id_de_cookie(["xcero_sid=" + id]))
 
 
-def router_de_sesiones():
-    router = Router()
-    router.agregar("GET", "/entrar", entrar)
-    router.agregar("GET", "/quien", lambda p: p.sesion().leer("usuario") if p.sesion() else "nadie")
-    router.agregar("GET", "/rotar", lambda p: p.sesion().rotar() and "rotada")
-    router.agregar("GET", "/salir", lambda p: p.sesion().invalidar())
-    router.agregar("GET", "/poner/{clave}", lambda p: p.sesion().poner(p.variables["clave"], "v"))
-    router.agregar("GET", "/libre", lambda p: "sin sesión")
-    router.agregar("GET", "/fija", lambda p: FIJA)
-    return router
+def servidor_de_sesiones(**ajustes):
+    servidor = Servidor(**ajustes)
+    servidor.ruta("GET", "/entrar", entrar)
+    servidor.ruta("GET", "/quien", lambda p: p.sesion().leer("usuario") if p.sesion() else "nadie")
+    servidor.ruta("GET", "/rotar", lambda p: p.sesion().rotar() and "rotada")
+    servidor.ruta("GET", "/salir", lambda p: p.sesion().invalidar())
+    servidor.ruta("GET", "/poner/{clave}", lambda p: p.sesion().poner(p.variable("clave"), "v"))
+    servidor.ruta("GET", "/libre", lambda p: "sin sesión")
+    servidor.ruta("GET", "/fija", lambda p: FIJA)
+    return servidor
 
 
 FIJA = Respuesta(200, [("X-Fija", "1")], b"fija")
@@ -226,7 +225,7 @@ def id_emitido(respuesta):
 class Emision(unittest.TestCase):
 
     def setUp(self):
-        self.servidor = Servidor(router_de_sesiones())
+        self.servidor = servidor_de_sesiones()
 
     def test_ses_001_sin_cookie_no_hay_sesion_aunque_existan_otras(self):
         pedir(self.servidor, "/entrar")
@@ -250,7 +249,7 @@ class Emision(unittest.TestCase):
         def abre_y_falla(p):
             entrar(p)
             raise LookupError("sin datos")
-        self.servidor.router.agregar("GET", "/abre-y-falla", abre_y_falla)
+        self.servidor.ruta("GET", "/abre-y-falla", abre_y_falla)
         self.servidor.manejar(LookupError, lambda p, fallo: "manejado")
         self.servidor.por_defecto(entrar)
         self.servidor.usar(lambda p, siguiente: siguiente(p))
@@ -264,7 +263,7 @@ class Emision(unittest.TestCase):
         self.assertEqual(galletas(pedir(self.servidor, "/libre")), [])
 
     def test_ses_008_la_cookie_no_ensucia_una_respuesta_compartida(self):
-        self.servidor.router.agregar("GET", "/fija-y-sesion",
+        self.servidor.ruta("GET", "/fija-y-sesion",
                                      lambda p: p.abrir_sesion() and FIJA)
         self.assertEqual(len(galletas(pedir(self.servidor, "/fija-y-sesion"))), 1)
         self.assertEqual(FIJA.cabeceras, [("X-Fija", "1")])
@@ -297,9 +296,9 @@ class Emision(unittest.TestCase):
         def a_la_vez(p):
             s = p.sesion()
             barrera.wait()
-            s.poner(p.variables["clave"], "v")
+            s.poner(p.variable("clave"), "v")
 
-        self.servidor.router.agregar("GET", "/a-la-vez/{clave}", a_la_vez)
+        self.servidor.ruta("GET", "/a-la-vez/{clave}", a_la_vez)
         id = id_emitido(pedir(self.servidor, "/entrar"))
         hilos = [threading.Thread(target=pedir, args=(self.servidor, f"/a-la-vez/k{i}", id))
                  for i in range(32)]
@@ -327,8 +326,8 @@ class Emision(unittest.TestCase):
             p.sesion().poner("usuario", "eva")
             raise RuntimeError("falla")
 
-        self.servidor.router.agregar("GET", "/abre-y-falla", abre_y_falla)
-        self.servidor.router.agregar("GET", "/escribe-y-falla", escribe_y_falla)
+        self.servidor.ruta("GET", "/abre-y-falla", abre_y_falla)
+        self.servidor.ruta("GET", "/escribe-y-falla", escribe_y_falla)
         id = id_emitido(pedir(self.servidor, "/entrar"))
         with contextlib.redirect_stderr(io.StringIO()):
             nueva = pedir(self.servidor, "/abre-y-falla")
@@ -362,7 +361,7 @@ class Emision(unittest.TestCase):
 class SobreElSocket(unittest.TestCase):
 
     def test_ses_008_la_cookie_viaja_por_http_1_1_y_vuelve(self):
-        servidor = Servidor(router_de_sesiones())
+        servidor = servidor_de_sesiones()
         threading.Thread(target=servidor.escuchar, args=(0,), daemon=True).start()
         servidor.listo.wait(5)
         self.addCleanup(servidor.cerrar)
@@ -394,8 +393,8 @@ class Almacenamiento(unittest.TestCase):
         self.ruta = archivo_temporal(self)
 
     def test_ses_012_una_sesion_abierta_en_una_instancia_se_reconoce_en_otra(self):
-        una = Servidor(router_de_sesiones(), sesiones=Tabla(self.ruta, "sesiones"))
-        otra = Servidor(router_de_sesiones(), sesiones=Tabla(self.ruta, "sesiones"))
+        una = servidor_de_sesiones(sesiones=Tabla(self.ruta, "sesiones"))
+        otra = servidor_de_sesiones(sesiones=Tabla(self.ruta, "sesiones"))
         id = id_emitido(pedir(una, "/entrar"))
         respuesta = pedir(otra, "/quien", id)
         self.assertEqual((respuesta.cuerpo, galletas(respuesta)), (b"ana", []))
@@ -436,7 +435,7 @@ class Almacenamiento(unittest.TestCase):
                 Tabla(self.ruta, nombre)
 
     def test_una_peticion_que_no_cambia_nada_no_escribe(self):
-        servidor = Servidor(router_de_sesiones(), sesiones=Tabla(self.ruta, "sesiones"))
+        servidor = servidor_de_sesiones(sesiones=Tabla(self.ruta, "sesiones"))
         id = id_emitido(pedir(servidor, "/entrar"))
         sql(self.ruta, """
             CREATE TABLE escrituras (n INTEGER);

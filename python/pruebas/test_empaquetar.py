@@ -10,14 +10,11 @@ PYTHON = pathlib.Path(__file__).resolve().parent.parent
 
 APLICACION = """import sys
 
-from cero.ruta import Router
-from cero.servidor import Servidor
+from cero import servidor
 
 
 def main():
-    router = Router()
-    router.agregar("GET", "/hola", lambda peticion: "hola desde el pyz")
-    Servidor(router).escuchar(int(sys.argv[1]))
+    servidor().get("/hola", lambda peticion: "hola desde el pyz").escuchar(int(sys.argv[1]))
 """
 
 

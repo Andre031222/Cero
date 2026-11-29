@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from cero.dependencias import Ciclo, Dependencias
 from cero.peticion import Peticion, Rechazo
 from cero.respuesta import Respuesta, descarga, redirigir, texto
-from cero.ruta import Router
 from cero.servidor import Servidor
 from cero.vinculo import Cabecera, vincular
 
@@ -67,13 +66,12 @@ def quien(token=Cabecera("X-Token"), limite: int = Cabecera("X-Limite")):
 
 
 def servidor_vinculado():
-    router = Router()
-    router.get("/usuarios/{id}", vincular(uno))
-    router.get("/busca", vincular(busca))
-    router.post("/alta", vincular(alta))
-    router.get("/quien", vincular(quien))
-    router.get("/con/{id}", vincular(lambda id, peticion: f"{id} {peticion.verbo}"))
-    return Servidor(router)
+    return Servidor() \
+        .get("/usuarios/{id}", vincular(uno)) \
+        .get("/busca", vincular(busca)) \
+        .post("/alta", vincular(alta)) \
+        .get("/quien", vincular(quien)) \
+        .get("/con/{id}", vincular(lambda id, peticion: f"{id} {peticion.verbo}"))
 
 
 def json_de(respuesta):
@@ -256,10 +254,10 @@ class Vinculo(unittest.TestCase):
 class Forma(unittest.TestCase):
 
     def test_rut_019_cadena_es_texto_y_objeto_es_json(self):
-        servidor = Servidor(Router())
-        servidor.router.get("/t", lambda p: "hola")
-        servidor.router.get("/o", lambda p: Alta("ana", 3))
-        servidor.router.get("/d", lambda p: {"a": 1})
+        servidor = Servidor()
+        servidor.get("/t", lambda p: "hola")
+        servidor.get("/o", lambda p: Alta("ana", 3))
+        servidor.get("/d", lambda p: {"a": 1})
         t = servidor.responder(peticion("GET", "/t"))
         self.assertEqual((cabecera(t, "content-type"), t.cuerpo),
                          ("text/plain; charset=utf-8", b"hola"))
@@ -269,8 +267,8 @@ class Forma(unittest.TestCase):
         self.assertEqual(json_de(servidor.responder(peticion("GET", "/d"))), {"a": 1})
 
     def test_rut_020_nada_es_204(self):
-        servidor = Servidor(Router())
-        servidor.router.get("/", lambda p: None)
+        servidor = Servidor()
+        servidor.get("/", lambda p: None)
         respuesta = servidor.responder(peticion("GET", "/"))
         self.assertEqual((respuesta.estado, respuesta.cuerpo), (204, b""))
 
@@ -283,15 +281,13 @@ class Forma(unittest.TestCase):
         self.assertEqual(cabecera(redirigir("/☃ ñ?a=%20"), "location"), "/%E2%98%83%20%C3%B1?a=%20")
         self.assertEqual(cabecera(redirigir("/a\r\nSet-Cookie: x\x00\x7f\xe9"), "location"),
                          "/a%0D%0ASet-Cookie:%20x%00%7F%C3%A9")
-        router = Router()
-        router.get("/", lambda p: redirigir("/☃"))
-        self.assertEqual(Servidor(router).responder(peticion("GET", "/")).estado, 302)
+        servidor = Servidor().get("/", lambda p: redirigir("/☃"))
+        self.assertEqual(servidor.responder(peticion("GET", "/")).estado, 302)
 
     def test_rut_019_el_json_nunca_sale_con_nan(self):
-        router = Router()
-        router.get("/", lambda p: {"x": float("nan")})
+        servidor = Servidor().get("/", lambda p: {"x": float("nan")})
         with contextlib.redirect_stderr(io.StringIO()):
-            respuesta = Servidor(router).responder(peticion("GET", "/"))
+            respuesta = servidor.responder(peticion("GET", "/"))
         self.assertEqual(respuesta.estado, 500)
 
     def test_rut_022_el_nombre_de_la_descarga_se_sanea(self):
@@ -318,10 +314,9 @@ class Forma(unittest.TestCase):
 
     def test_rut_023_el_binario_llega_integro_por_el_socket(self):
         todos = bytes(range(256)) * 64
-        router = Router()
-        router.post("/eco", lambda p: bytes(p.cuerpo))
-        router.get("/archivo", lambda p: descarga(todos, "todo.bin"))
-        servidor = Servidor(router)
+        servidor = Servidor() \
+            .post("/eco", lambda p: bytes(p.cuerpo)) \
+            .get("/archivo", lambda p: descarga(todos, "todo.bin"))
         threading.Thread(target=servidor.escuchar, args=(0,), daemon=True).start()
         servidor.listo.wait(5)
         try:
@@ -338,12 +333,11 @@ class Forma(unittest.TestCase):
 class Errores(unittest.TestCase):
 
     def setUp(self):
-        router = Router()
-        router.get("/falla/{id}", lambda p: 1 / 0)
-        router.get("/secreto", self.secreto)
-        router.get("/prohibido", self.prohibido)
-        router.get("/propio", self.propio)
-        self.servidor = Servidor(router)
+        self.servidor = Servidor() \
+            .get("/falla/{id}", lambda p: 1 / 0) \
+            .get("/secreto", self.secreto) \
+            .get("/prohibido", self.prohibido) \
+            .get("/propio", self.propio)
 
     def secreto(self, p):
         raise RuntimeError("clave=SECRETO-7f3")
@@ -446,10 +440,9 @@ class Middleware(unittest.TestCase):
 
     def setUp(self):
         self.orden = []
-        router = Router()
-        router.get("/", lambda p: self.orden.append("accion") or "ok")
-        router.post("/solo-post", lambda p: "ok")
-        self.servidor = Servidor(router)
+        self.servidor = Servidor() \
+            .get("/", lambda p: self.orden.append("accion") or "ok") \
+            .post("/solo-post", lambda p: "ok")
         self.servidor.usar(capa("a", self.orden))
         self.servidor.usar(capa("b", self.orden))
 
@@ -531,10 +524,9 @@ class Contenedor(unittest.TestCase):
 
     def test_rut_035_en_una_peticion_un_ciclo_es_500(self):
         dependencias = self.con_ciclo()
-        router = Router()
-        router.get("/", lambda p: dependencias.obtener(Gallina) and "nunca")
+        servidor = Servidor().get("/", lambda p: dependencias.obtener(Gallina) and "nunca")
         with contextlib.redirect_stderr(io.StringIO()) as registro:
-            respuesta = Servidor(router).responder(peticion("GET", "/"))
+            respuesta = servidor.responder(peticion("GET", "/"))
         self.assertEqual(respuesta.estado, 500)
         self.assertIn("ciclo de dependencias", registro.getvalue())
 

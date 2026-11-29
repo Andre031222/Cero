@@ -3,10 +3,8 @@ import sys
 import time
 from urllib.parse import parse_qs
 
-from cero.observabilidad import Acceso, Metricas, Registro, Salud, interpolar
-from cero.respuesta import Respuesta
-from cero.ruta import Router
-from cero.servidor import Servidor
+from cero import Acceso, Metricas, Registro, Respuesta, Salud, servidor
+from cero.observabilidad import interpolar
 
 IGNORADAS = ["/salud", "/metricas", "/control"]
 
@@ -52,7 +50,7 @@ def main():
     metricas = Metricas(ignoradas=IGNORADAS)
 
     def control(peticion):
-        interruptores[peticion.variables["n"]].estado = consulta(peticion, "estado", "bien")
+        interruptores[peticion.variable("n")].estado = consulta(peticion, "estado", "bien")
 
     def registrar(peticion):
         registro.escribir(consulta(peticion, "nivel", "INFO"), "conforme", "valor={} y {}",
@@ -62,34 +60,33 @@ def main():
         return interpolar("a={} b={}", 1) if consulta(peticion, "caso") == "menos" \
             else interpolar("a={}", 1, 2)
 
-    router = Router()
-    router.agregar("GET", "/", lambda peticion: "cero, conforme\n")
-    router.agregar("GET", "/eco", eco)
-    router.agregar("POST", "/eco", eco)
-    router.agregar("GET", "/texto", lambda peticion: "texto")
-    router.agregar("GET", "/grande", lambda peticion: b"x" * (1 << 20))
-    router.agregar("GET", "/descarga", lambda peticion: b"x" * (32 << 20))
-    router.agregar("GET", "/lento", lambda peticion: time.sleep(
-        min(int(consulta(peticion, "ms", "0") or 0), 10_000) / 1000))
-    router.agregar("GET", "/rut/a/{x}", lambda peticion: "x=" + peticion.variables["x"])
-    router.agregar("GET", "/falla/excepcion", fallar)
-    router.agregar("GET", "/falla/vista", lambda peticion: Respuesta(200, [("X-Vista", "\n")]))
-    router.agregar("GET", "/salud/vida", salud.vivo)
-    router.agregar("GET", "/salud/lista", salud.listo)
-    router.agregar("POST", "/control/salud/{n}", control)
-    router.agregar("GET", "/metricas", metricas.exponer)
-    router.agregar("GET", "/registrar", registrar)
-    router.agregar("GET", "/registrar/interpolar", interpolado)
     puerto = int(sys.argv[1]) if len(sys.argv) > 1 else 8777
     try:
-        servidor = Servidor(router, registro=registro, metricas=metricas,
-                            acceso=Acceso(entorno.get("CERO_CONF_ACCESO") or None, ignoradas=IGNORADAS),
-                            **plazos(sys.argv[2:3]))
+        app = servidor(registro=registro, metricas=metricas,
+                       acceso=Acceso(entorno.get("CERO_CONF_ACCESO") or None, ignoradas=IGNORADAS),
+                       **plazos(sys.argv[2:3]))
     except ValueError as fallo:
         print(f"cero no arranca: plazo inválido: {fallo}", file=sys.stderr, flush=True)
         raise SystemExit(2)
+    app.get("/", lambda peticion: "cero, conforme\n") \
+        .get("/eco", eco) \
+        .post("/eco", eco) \
+        .get("/texto", lambda peticion: "texto") \
+        .get("/grande", lambda peticion: b"x" * (1 << 20)) \
+        .get("/descarga", lambda peticion: b"x" * (32 << 20)) \
+        .get("/lento", lambda peticion: time.sleep(
+            min(int(consulta(peticion, "ms", "0") or 0), 10_000) / 1000)) \
+        .get("/rut/a/{x}", lambda peticion: "x=" + peticion.variable("x")) \
+        .get("/falla/excepcion", fallar) \
+        .get("/falla/vista", lambda peticion: Respuesta(200, [("X-Vista", "\n")])) \
+        .get("/salud/vida", salud.vivo) \
+        .get("/salud/lista", salud.listo) \
+        .post("/control/salud/{n}", control) \
+        .get("/metricas", metricas.exponer) \
+        .get("/registrar", registrar) \
+        .get("/registrar/interpolar", interpolado)
     print(f"cero escucha en 127.0.0.1:{puerto}", file=sys.stderr, flush=True)
-    servidor.escuchar(puerto)
+    app.escuchar(puerto)
 
 
 if __name__ == "__main__":

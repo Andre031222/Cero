@@ -6,7 +6,6 @@ from unittest import mock
 
 from cero.peticion import Peticion
 from cero.respuesta import Respuesta
-from cero.ruta import Router
 from cero.seguridad import Cabeceras, Cors, Csrf, Limitador
 from cero.servidor import Servidor
 from pruebas.test_servidor import arrancar, pedir
@@ -18,13 +17,13 @@ def peticion(verbo, camino, *cabeceras, cuerpo=b"", cliente="10.0.0.1", segura=F
                     segura=segura, cliente=cliente)
 
 
-def router():
-    r = Router()
-    r.agregar("GET", "/", lambda p: "ok")
-    r.agregar("GET", "/falla", lambda p: 1 / 0)
-    r.agregar("GET", "/propia", lambda p: Respuesta(200, [("X-Frame-Options", "SAMEORIGIN")]))
-    r.agregar("GET", "/variada", lambda p: Respuesta(200, [("Vary", "Accept-Encoding")]))
-    r.agregar("POST", "/guardar", lambda p: "guardado")
+def servidor_de_prueba(**ajustes):
+    r = Servidor(**ajustes)
+    r.ruta("GET", "/", lambda p: "ok")
+    r.ruta("GET", "/falla", lambda p: 1 / 0)
+    r.ruta("GET", "/propia", lambda p: Respuesta(200, [("X-Frame-Options", "SAMEORIGIN")]))
+    r.ruta("GET", "/variada", lambda p: Respuesta(200, [("Vary", "Accept-Encoding")]))
+    r.ruta("POST", "/guardar", lambda p: "guardado")
     return r
 
 
@@ -39,7 +38,7 @@ def nombres(respuesta):
 class CabecerasDeSeguridad(unittest.TestCase):
 
     def responder(self, *args, servidor=None, **kwargs):
-        return (servidor or Servidor(router())).responder(peticion(*args, **kwargs))
+        return (servidor or servidor_de_prueba()).responder(peticion(*args, **kwargs))
 
     def test_seg_001_nosniff_en_toda_respuesta_del_pipeline(self):
         for camino, estado in (("/", 200), ("/nada", 404), ("/falla", 500)):
@@ -94,7 +93,7 @@ class CabecerasDeSeguridad(unittest.TestCase):
 
     def test_seg_007_aflojar_el_enmarcado_y_declarar_csp_sin_tocar_el_resto(self):
         base = cabeceras(self.responder("GET", "/"))
-        medida = Servidor(router(), cabeceras=Cabeceras(enmarcado="SAMEORIGIN",
+        medida = servidor_de_prueba(cabeceras=Cabeceras(enmarcado="SAMEORIGIN",
                                                         csp="default-src 'self'"))
         r = cabeceras(self.responder("GET", "/", servidor=medida))
         self.assertEqual(r["x-frame-options"], "SAMEORIGIN")
@@ -108,7 +107,7 @@ class CabecerasDeSeguridad(unittest.TestCase):
         self.assertEqual(cabeceras(r)["x-frame-options"], "SAMEORIGIN")
 
     def test_cada_servidor_tiene_sus_cabeceras(self):
-        a, b = Servidor(router()), Servidor(router())
+        a, b = servidor_de_prueba(), servidor_de_prueba()
         self.assertIsNot(a.cabeceras, b.cabeceras)
         a.cabeceras.enmarcado = "SAMEORIGIN"
         self.assertEqual(cabeceras(self.responder("GET", "/", servidor=b))["x-frame-options"], "DENY")
@@ -130,7 +129,7 @@ class CabecerasDeSeguridad(unittest.TestCase):
                 self.assertEqual(cab.get("x-frame-options"), "DENY")
 
     def test_se_pueden_apagar(self):
-        r = self.responder("GET", "/", servidor=Servidor(router(), cabeceras=False))
+        r = self.responder("GET", "/", servidor=servidor_de_prueba(cabeceras=False))
         self.assertNotIn("x-content-type-options", cabeceras(r))
 
 
@@ -146,12 +145,13 @@ class CorsTests(unittest.TestCase):
         def contar(p):
             self.llamadas += 1
             return "ok"
-        r = router()
-        r.agregar("GET", "/api", contar)
-        self.router = r
+        self.contar = contar
+
+    def servidor(self, **ajustes):
+        return servidor_de_prueba(**ajustes).ruta("GET", "/api", self.contar)
 
     def responder(self, cors, *args, **kwargs):
-        return Servidor(self.router, cors=cors).responder(peticion(*args, **kwargs))
+        return self.servidor(cors=cors).responder(peticion(*args, **kwargs))
 
     def lista(self, **ajustes):
         return Cors(["https://app.pe"], **ajustes)
@@ -242,7 +242,7 @@ class CorsTests(unittest.TestCase):
         self.assertEqual(cabeceras(r)["access-control-allow-origin"], "*")
 
     def test_el_429_lleva_cors_para_que_el_navegador_lo_pueda_leer(self):
-        servidor = Servidor(self.router, cors=self.lista(), limitador=Limitador(1, 30))
+        servidor = self.servidor(cors=self.lista(), limitador=Limitador(1, 30))
         servidor.responder(peticion("GET", "/api", ("Origin", "https://app.pe")))
         r = servidor.responder(peticion("GET", "/api", ("Origin", "https://app.pe")))
         self.assertEqual(r.estado, 429)
@@ -262,15 +262,15 @@ class CsrfTests(unittest.TestCase):
 
     def setUp(self):
         self.hechas = []
-        r = Router()
-        r.agregar("GET", "/token", lambda p: p.token_csrf())
-        r.agregar("GET", "/api", lambda p: "ok")
-        r.agregar("POST", "/entrar", self.entrar)
+        r = Servidor(csrf=Csrf(exentas=["/api/publico"]))
+        r.ruta("GET", "/token", lambda p: p.token_csrf())
+        r.ruta("GET", "/api", lambda p: "ok")
+        r.ruta("POST", "/entrar", self.entrar)
         for verbo in ("POST", "PUT", "PATCH", "DELETE"):
-            r.agregar(verbo, "/api", self.escribir)
+            r.ruta(verbo, "/api", self.escribir)
         for camino in ("/api/publico", "/api/publico/*", "/api/publicoSECRETO"):
-            r.agregar("POST", camino, self.escribir)
-        self.servidor = Servidor(r, csrf=Csrf(exentas=["/api/publico"]))
+            r.ruta("POST", camino, self.escribir)
+        self.servidor = r
 
     def escribir(self, p):
         self.hechas.append((p.verbo, p.camino))
@@ -397,11 +397,10 @@ class LimiteDePeticiones(unittest.TestCase):
         def contar(p):
             self.atendidas += 1
             return "ok"
-        self.router = Router()
-        self.router.agregar("GET", "/", contar)
-        self.router.agregar("GET", "/otra/{x}", contar)
         self.limitador = Limitador(cupo=3, ventana=30)
-        self.servidor = Servidor(self.router, limitador=self.limitador)
+        self.servidor = Servidor(limitador=self.limitador) \
+            .ruta("GET", "/", contar) \
+            .ruta("GET", "/otra/{x}", contar)
 
     def pedir(self, camino="/", cliente="10.0.0.1"):
         return self.servidor.responder(peticion("GET", camino, cliente=cliente))

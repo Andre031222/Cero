@@ -7,7 +7,6 @@ import time
 import unittest
 
 from cero.peticion import LIMITE_CUERPO
-from cero.ruta import Router
 from cero.servidor import Servidor
 
 from pruebas.test_hostil import puerto_libre
@@ -31,10 +30,7 @@ class Contador:
 
 def arrancar(prueba, **ajustes):
     contador = Contador()
-    router = Router()
-    router.agregar("GET", "/", lambda peticion: "ok")
-    router.agregar("POST", "/eco", contador)
-    servidor = Servidor(router, **ajustes)
+    servidor = Servidor(**ajustes).get("/", lambda peticion: "ok").post("/eco", contador)
     hilo = threading.Thread(target=servidor.escuchar, args=(0,), daemon=True)
     hilo.start()
     servidor.listo.wait(5)
@@ -124,11 +120,11 @@ class AjustesInvalidos(unittest.TestCase):
             for malo in (0, -1, -0.5):
                 with self.subTest(ajuste=ajuste, valor=malo):
                     with self.assertRaises(ValueError) as fallo:
-                        Servidor(Router(), **{ajuste: malo})
+                        Servidor(**{ajuste: malo})
                     self.assertIn(ajuste, str(fallo.exception))
 
     def test_http_025_los_valores_validos_siguen_construyendo(self):
-        Servidor(Router(), maximo_conexiones=1, espera=0.01, plazo_cabecera=0.01,
+        Servidor(maximo_conexiones=1, espera=0.01, plazo_cabecera=0.01,
                  plazo_cuerpo=0.01, inactividad=0.01, limite_cuerpo=1)
 
     def test_http_025_el_servidor_del_banco_no_llega_a_escuchar(self):
@@ -167,7 +163,7 @@ class CuerpoDeMas(unittest.TestCase):
 
     def test_http_026_el_tope_por_defecto_es_10_mib(self):
         self.assertEqual(LIMITE_CUERPO, 10 * 1024 * 1024)
-        self.assertEqual(Servidor(Router()).limite_cuerpo, LIMITE_CUERPO)
+        self.assertEqual(Servidor().limite_cuerpo, LIMITE_CUERPO)
         self.assert_413_y_cierre(b"POST /eco HTTP/1.1\r\nHost: x\r\n"
                                  b"Content-Length: 10485761\r\n\r\n")
 

@@ -1,7 +1,7 @@
-import json
 from dataclasses import asdict, dataclass, field, is_dataclass
 from email.utils import formatdate
 from http import HTTPStatus
+from json import dumps
 from urllib.parse import quote
 
 
@@ -17,8 +17,8 @@ def texto(estado, contenido, cabeceras=()):
                      contenido.encode())
 
 
-def en_json(valor, estado=200):
-    cuerpo = json.dumps(valor, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+def json(valor, estado=200):
+    cuerpo = dumps(valor, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     return Respuesta(estado, [("Content-Type", "application/json")], cuerpo)
 
 
@@ -53,9 +53,9 @@ def como_respuesta(valor):
     if isinstance(valor, (bytes, bytearray)):
         return Respuesta(200, [("Content-Type", "application/octet-stream")], bytes(valor))
     if isinstance(valor, (dict, list)):
-        return en_json(valor)
+        return json(valor)
     if is_dataclass(valor) and not isinstance(valor, type):
-        return en_json(asdict(valor))
+        return json(asdict(valor))
     raise TypeError(f"una acción no puede devolver {type(valor).__name__}")
 
 

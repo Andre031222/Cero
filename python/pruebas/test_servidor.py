@@ -8,7 +8,6 @@ import unittest
 
 from cero.peticion import Peticion
 from cero.respuesta import Respuesta
-from cero.ruta import Router
 from cero.servidor import Servidor
 
 GRANDE = b"x" * (16 * 1024 * 1024)
@@ -18,20 +17,20 @@ def peticion(verbo, camino):
     return Peticion(verbo, camino, camino, "", "HTTP/1.1", [("host", "x")])
 
 
-def router_de_prueba():
-    router = Router()
-    router.agregar("GET", "/", lambda p: "ok")
-    router.agregar("GET", "/usuarios/{id}", lambda p: "usuario " + p.variables["id"])
-    router.agregar("DELETE", "/usuarios/{id}", lambda p: "borrado")
-    router.agregar("GET", "/grande", lambda p: Respuesta(200, [], GRANDE))
-    router.agregar("POST", "/eco", lambda p: p.cuerpo)
-    router.agregar("GET", "/falla", lambda p: 1 / 0)
-    router.agregar("GET", "/inyecta", lambda p: Respuesta(200, [("X-A", "a\r\nSet-Cookie: b")]))
-    return router
+def servidor_de_prueba(**ajustes):
+    servidor = Servidor(**ajustes)
+    servidor.ruta("GET", "/", lambda p: "ok")
+    servidor.ruta("GET", "/usuarios/{id}", lambda p: "usuario " + p.variable("id"))
+    servidor.ruta("DELETE", "/usuarios/{id}", lambda p: "borrado")
+    servidor.ruta("GET", "/grande", lambda p: Respuesta(200, [], GRANDE))
+    servidor.ruta("POST", "/eco", lambda p: p.cuerpo)
+    servidor.ruta("GET", "/falla", lambda p: 1 / 0)
+    servidor.ruta("GET", "/inyecta", lambda p: Respuesta(200, [("X-A", "a\r\nSet-Cookie: b")]))
+    return servidor
 
 
 def arrancar(**ajustes):
-    servidor = Servidor(router_de_prueba(), **ajustes)
+    servidor = servidor_de_prueba(**ajustes)
     hilo = threading.Thread(target=servidor.escuchar, args=(0,), daemon=True)
     hilo.start()
     servidor.listo.wait(5)
@@ -59,21 +58,21 @@ def pedir(puerto, crudo):
 class Pipeline(unittest.TestCase):
 
     def test_rut_012_ruta_inexistente_404(self):
-        respuesta = Servidor(router_de_prueba()).responder(peticion("GET", "/nada"))
+        respuesta = servidor_de_prueba().responder(peticion("GET", "/nada"))
         self.assertEqual(respuesta.estado, 404)
 
     def test_rut_013_verbo_no_admitido_405_con_allow(self):
-        respuesta = Servidor(router_de_prueba()).responder(peticion("PUT", "/usuarios/1"))
+        respuesta = servidor_de_prueba().responder(peticion("PUT", "/usuarios/1"))
         self.assertEqual(respuesta.estado, 405)
         self.assertIn(("Allow", "DELETE, GET, HEAD"), respuesta.cabeceras)
 
     def test_rut_002_la_accion_recibe_las_variables(self):
-        respuesta = Servidor(router_de_prueba()).responder(peticion("GET", "/usuarios/7"))
+        respuesta = servidor_de_prueba().responder(peticion("GET", "/usuarios/7"))
         self.assertEqual((respuesta.estado, respuesta.cuerpo), (200, b"usuario 7"))
 
     def test_un_fallo_no_filtra_el_mensaje(self):
         with contextlib.redirect_stderr(io.StringIO()) as registro:
-            respuesta = Servidor(router_de_prueba()).responder(peticion("GET", "/falla"))
+            respuesta = servidor_de_prueba().responder(peticion("GET", "/falla"))
         self.assertIn("ZeroDivisionError", registro.getvalue())
         self.assertEqual(respuesta.estado, 500)
         self.assertNotIn(b"division", respuesta.cuerpo)
@@ -169,7 +168,7 @@ class Arranque(unittest.TestCase):
             puerto = ocupante.getsockname()[1]
             antes = threading.active_count()
             with self.assertRaises(OSError) as fallo:
-                Servidor(Router()).escuchar(puerto)
+                Servidor().escuchar(puerto)
             self.assertIn("ocupado", str(fallo.exception))
             self.assertIn(str(puerto), str(fallo.exception))
             self.assertEqual(threading.active_count(), antes)
@@ -183,7 +182,7 @@ class Arranque(unittest.TestCase):
             socket.create_connection(("127.0.0.1", servidor.puerto), timeout=1).close()
 
     def test_cerrar_antes_de_arrancar_no_deja_hilos(self):
-        servidor = Servidor(Router())
+        servidor = Servidor()
         servidor.cerrar()
         hilo = threading.Thread(target=servidor.escuchar, args=(0,), daemon=True)
         hilo.start()

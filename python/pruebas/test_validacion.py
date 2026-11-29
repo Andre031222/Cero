@@ -2,7 +2,6 @@ import json
 import unittest
 
 from cero.peticion import Peticion
-from cero.ruta import Router
 from cero.servidor import Servidor
 from cero.validacion import Campo, validado
 
@@ -22,9 +21,7 @@ class Validacion(unittest.TestCase):
         def registrar(p):
             self.recibidas.append((bytes(p.cuerpo), p.datos))
             return p.datos["nombre"]
-        router = Router()
-        router.agregar("POST", "/registro", validado(ESQUEMA, registrar))
-        self.servidor = Servidor(router)
+        self.servidor = Servidor().post("/registro", validado(ESQUEMA, registrar))
 
     def enviar(self, cuerpo, tipo="application/json"):
         if not isinstance(cuerpo, bytes):

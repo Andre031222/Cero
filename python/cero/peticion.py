@@ -74,6 +74,9 @@ class Peticion:
     abierta: object = field(default=None, repr=False)
     buscada: bool = field(default=False, repr=False)
 
+    def variable(self, nombre):
+        return self.variables.get(nombre)
+
     def cabecera(self, nombre):
         valores = self.todas(nombre)
         return ", ".join(valores) if valores else None

@@ -1,5 +1,7 @@
 import errno
 import io
+import os
+import re
 import socket
 import threading
 import time
@@ -39,14 +41,14 @@ class _Plazo(io.RawIOBase):
 
 class Servidor:
 
-    def __init__(self, router=None, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
+    def __init__(self, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
                  plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO,
                  en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
                  limitador=None, registro=None, metricas=None, acceso=None):
         _positivos(maximo_conexiones=maximo_conexiones, espera=espera,
                    plazo_cabecera=plazo_cabecera, plazo_cuerpo=plazo_cuerpo,
                    inactividad=inactividad, limite_cuerpo=limite_cuerpo, en_vuelo=en_vuelo)
-        self.router = router or Router()
+        self._router = Router()
         self.sesiones = Memoria() if sesiones is None else sesiones
         self.cabeceras = Cabeceras() if cabeceras is None else cabeceras
         self.cors = cors
@@ -70,6 +72,30 @@ class Servidor:
         self.cadena = self._despachar
         self.manejadores = {}
         self.defecto = None
+
+    def ruta(self, verbo, patron, accion=None):
+        if accion is None:
+            def decorar(funcion):
+                self._router.agregar(verbo, patron, funcion)
+                return funcion
+            return decorar
+        self._router.agregar(verbo, patron, accion)
+        return self
+
+    def get(self, patron, accion=None):
+        return self.ruta("GET", patron, accion)
+
+    def post(self, patron, accion=None):
+        return self.ruta("POST", patron, accion)
+
+    def put(self, patron, accion=None):
+        return self.ruta("PUT", patron, accion)
+
+    def delete(self, patron, accion=None):
+        return self.ruta("DELETE", patron, accion)
+
+    def patch(self, patron, accion=None):
+        return self.ruta("PATCH", patron, accion)
 
     def usar(self, capa):
         self.capas.append(capa)
@@ -144,7 +170,7 @@ class Servidor:
     def _despachar(self, peticion):
         if peticion.destino == "*":
             return Respuesta(200, [("Allow", ", ".join(sorted(METODOS)))])
-        resultado = self.router.resolver(peticion.verbo, peticion.camino)
+        resultado = self._router.resolver(peticion.verbo, peticion.camino)
         if isinstance(resultado, NoPermitido):
             return texto(405, "método no permitido", [("Allow", ", ".join(resultado.verbos))])
         if isinstance(resultado, NoEncontrado):
@@ -175,7 +201,9 @@ class Servidor:
             return texto(fallo.estado, fallo.motivo)
         raise fallo
 
-    def escuchar(self, puerto, anfitrion="127.0.0.1"):
+    def escuchar(self, puerto=None, anfitrion="127.0.0.1"):
+        if puerto is None:
+            puerto = puerto_del_entorno()
         try:
             oyente = socket.create_server((anfitrion, puerto))
         except OSError as fallo:
@@ -309,6 +337,19 @@ class Servidor:
             self.metricas.anotar(peticion.patron, peticion.camino, respuesta.estado, milisegundos)
         if self.acceso is not None:
             self.acceso.anotar(peticion, respuesta.estado, enviados)
+
+
+def servidor(**ajustes):
+    return Servidor(**ajustes)
+
+
+def puerto_del_entorno():
+    valor = os.environ.get("PUERTO", "")
+    if not valor:
+        return 8080
+    if not re.fullmatch("[0-9]{1,5}", valor) or not 0 < int(valor) <= 65535:
+        raise ValueError(f"PUERTO tiene que ser un número de 1 a 65535, y es {valor!r}")
+    return int(valor)
 
 
 class _Agotado(Exception):

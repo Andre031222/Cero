@@ -13,8 +13,6 @@ from unittest import mock
 import cero
 from cero.peticion import Rechazo, encuadre, leer_cabecera, leer_cuerpo
 from cero.respuesta import Respuesta, serializar
-from cero.ruta import Router
-from cero.servidor import Servidor
 
 from pruebas.test_servidor import arrancar, leer_respuesta, pedir
 

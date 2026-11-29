@@ -12,7 +12,6 @@ from cero.http2 import (ACK, CANCELADO, CONTINUATION, CONTROL_DE_FLUJO, DATA, FI
                         RST_STREAM, SETTINGS, TAMANO, TRAMA, WINDOW_UPDATE, trama)
 from cero.observabilidad import Metricas
 from cero.respuesta import Respuesta
-from cero.ruta import Router
 from cero.servidor import Servidor
 
 VENTANA_INICIAL, MAX_FLUJOS, MAX_LISTA = 0x4, 0x3, 0x6
@@ -43,19 +42,19 @@ def anular(flujo, codigo=CANCELADO):
     return trama(RST_STREAM, 0, flujo, struct.pack(">I", codigo))
 
 
-def router():
-    r = Router()
-    r.agregar("GET", "/", lambda p: "ok")
-    r.agregar("GET", "/eco", lambda p: p.cuerpo)
-    r.agregar("POST", "/eco", lambda p: p.cuerpo)
-    r.agregar("GET", "/grande", lambda p: b"x" * (1 << 20))
-    r.agregar("GET", "/lento", lambda p: time.sleep(float(p.consulta or "0.3")))
-    r.agregar("GET", "/cabeceras", lambda p: {n: v for n, v in p.cabeceras})
-    r.agregar("GET", "/mayus", lambda p: Respuesta(200, [("X-Mayus", "1"), ("Connection", "close"),
+def servidor_de_prueba(**ajustes):
+    r = Servidor(**ajustes)
+    r.ruta("GET", "/", lambda p: "ok")
+    r.ruta("GET", "/eco", lambda p: p.cuerpo)
+    r.ruta("POST", "/eco", lambda p: p.cuerpo)
+    r.ruta("GET", "/grande", lambda p: b"x" * (1 << 20))
+    r.ruta("GET", "/lento", lambda p: time.sleep(float(p.consulta or "0.3")))
+    r.ruta("GET", "/cabeceras", lambda p: {n: v for n, v in p.cabeceras})
+    r.ruta("GET", "/mayus", lambda p: Respuesta(200, [("X-Mayus", "1"), ("Connection", "close"),
                                                          ("Keep-Alive", "5"), ("Upgrade", "h2c"),
                                                          ("Transfer-Encoding", "chunked")], b"m"))
-    r.agregar("GET", "/enorme", lambda p: Respuesta(200, [("x-enorme", "e" * 40000)], b"e"))
-    r.agregar("GET", "/sesion", sesion)
+    r.ruta("GET", "/enorme", lambda p: Respuesta(200, [("x-enorme", "e" * 40000)], b"e"))
+    r.ruta("GET", "/sesion", sesion)
     return r
 
 
@@ -68,7 +67,7 @@ def sesion(peticion):
 
 
 def arrancar(prueba, **ajustes):
-    servidor = Servidor(router(), **ajustes)
+    servidor = servidor_de_prueba(**ajustes)
     hilo = threading.Thread(target=servidor.escuchar, args=(0,), daemon=True)
     hilo.start()
     servidor.listo.wait(5)

@@ -11,7 +11,6 @@ import unittest
 from cero.observabilidad import Acceso, Metricas, Registro, Salud, interpolar
 from cero.peticion import Peticion
 from cero.respuesta import Respuesta
-from cero.ruta import Router
 from cero.servidor import Servidor
 
 CLF = re.compile(r'^(\S+) - (\S+) \[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\] '
@@ -97,9 +96,8 @@ class Salud_(unittest.TestCase):
 
     def test_obs_005_una_comprobacion_que_lanza_da_503_y_no_500(self):
         self.estado["bd"] = "lanza"
-        router = Router()
-        router.agregar("GET", "/salud/lista", self.salud.listo)
-        respuesta = Servidor(router, registro=Registro(lambda linea: None)).responder(
+        servidor = Servidor(registro=Registro(lambda linea: None)).get("/salud/lista", self.salud.listo)
+        respuesta = servidor.responder(
             peticion("GET", "/salud/lista"))
         self.assertEqual(respuesta.estado, 503)
         cuerpo = leer_json(respuesta)
@@ -217,9 +215,8 @@ class Registro_(unittest.TestCase):
     def test_obs_010_el_servidor_registra_la_excepcion_no_controlada(self):
         def falla(peticion):
             raise LookupError("SECRETO-7f3")
-        router = Router()
-        router.agregar("GET", "/falla", falla)
-        respuesta = Servidor(router, registro=self.registro("INFO")).responder(
+        servidor = Servidor(registro=self.registro("INFO")).get("/falla", falla)
+        respuesta = servidor.responder(
             peticion("GET", "/falla"))
         self.assertEqual(respuesta.estado, 500)
         self.assertNotIn(b"SECRETO", respuesta.cuerpo)
@@ -262,9 +259,8 @@ class Registro_(unittest.TestCase):
         def roto(linea):
             raise OSError(28, "No queda espacio en el dispositivo")
         Registro(roto, "INFO").escribir("ERROR", "x", "y")
-        router = Router()
-        router.agregar("GET", "/falla", lambda p: 1 / 0)
-        respuesta = Servidor(router, registro=Registro(roto)).responder(peticion("GET", "/falla"))
+        servidor = Servidor(registro=Registro(roto)).get("/falla", lambda p: 1 / 0)
+        respuesta = servidor.responder(peticion("GET", "/falla"))
         self.assertEqual(respuesta.estado, 500)
 
     def test_los_caracteres_de_control_no_llegan_a_la_terminal(self):
@@ -282,23 +278,23 @@ class Registro_(unittest.TestCase):
             registro.cerrar()
 
 
-def router_de_tienda():
-    router = Router()
-    router.agregar("GET", "/tienda", lambda p: "catálogo")
-    router.agregar("GET", "/tienda/{id}", ver)
-    router.agregar("GET", "/lento", lambda p: time.sleep(int(p.consulta.split("=")[1]) / 1000))
-    router.agregar("GET", "/roto", lambda p: 1 / 0)
-    router.agregar("GET", "/vista", lambda p: Respuesta(200, [("X-Rota", "a\nb")], b"x"))
-    router.agregar("GET", "/salud", lambda p: "ok")
-    router.agregar("GET", "/salud/vida", lambda p: "ok")
-    router.agregar("GET", "/yo", identificado)
-    return router
+def servidor_de_tienda(**ajustes):
+    servidor = Servidor(**ajustes)
+    servidor.ruta("GET", "/tienda", lambda p: "catálogo")
+    servidor.ruta("GET", "/tienda/{id}", ver)
+    servidor.ruta("GET", "/lento", lambda p: time.sleep(int(p.consulta.split("=")[1]) / 1000))
+    servidor.ruta("GET", "/roto", lambda p: 1 / 0)
+    servidor.ruta("GET", "/vista", lambda p: Respuesta(200, [("X-Rota", "a\nb")], b"x"))
+    servidor.ruta("GET", "/salud", lambda p: "ok")
+    servidor.ruta("GET", "/salud/vida", lambda p: "ok")
+    servidor.ruta("GET", "/yo", identificado)
+    return servidor
 
 
 def ver(peticion):
-    if int(peticion.variables["id"]) > 100:
+    if int(peticion.variable("id")) > 100:
         return Respuesta(404, [], b"no existe")
-    return "artículo " + peticion.variables["id"]
+    return "artículo " + peticion.variable("id")
 
 
 def identificado(peticion):
@@ -311,8 +307,8 @@ class ConServidor(unittest.TestCase):
     def arrancar(self, **ajustes):
         self.lineas = []
         ajustes.setdefault("registro", Registro(lambda linea: None))
-        self.servidor = Servidor(router_de_tienda(), **ajustes)
-        self.servidor.router.agregar("GET", "/metricas", lambda p: self.servidor.metricas.exponer(p))
+        self.servidor = servidor_de_tienda(**ajustes)
+        self.servidor.ruta("GET", "/metricas", lambda p: self.servidor.metricas.exponer(p))
         hilo = threading.Thread(target=self.servidor.escuchar, args=(0,), daemon=True)
         hilo.start()
         self.servidor.listo.wait(5)
@@ -545,7 +541,7 @@ class Acceso_(ConServidor):
     def test_un_403_de_csrf_cuenta_en_su_ruta(self):
         from cero.seguridad import Csrf
         self.servidor.csrf = Csrf()
-        self.servidor.router.agregar("POST", "/tienda", lambda p: "comprado")
+        self.servidor.ruta("POST", "/tienda", lambda p: "comprado")
         self.lineas.clear()
         estado, _, _ = self.pedir("/tienda", "POST")
         self.assertEqual(estado, 403)
