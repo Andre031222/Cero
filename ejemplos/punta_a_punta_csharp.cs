@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 
-var ejemplo = Path.GetFullPath(Path.Combine((string)AppContext.GetData("EntryPointFileDirectoryPath")!, ".."));
+var ejemplo = Path.Combine((string)AppContext.GetData("EntryPointFileDirectoryPath")!, "csharp");
 var construir = Process.Start(new ProcessStartInfo("dotnet", ["build", "-c", "Release", "-nologo", "-v", "q"]) { WorkingDirectory = ejemplo })!;
 await construir.WaitForExitAsync();
 if (construir.ExitCode != 0)
@@ -54,7 +54,18 @@ try
     });
     await Comprobar("POST /eco con algo que no es JSON da 400", async () =>
         (await http.PostAsync("/eco", new StringContent("no es json"))).StatusCode == HttpStatusCode.BadRequest);
-    Console.WriteLine($"\n4 pruebas · {4 - fallos} pasan · {fallos} fallan");
+    await Comprobar("POST /eco con null devuelve null en JSON", async () =>
+    {
+        var respuesta = await http.PostAsync("/eco", new StringContent("null"));
+        return respuesta.StatusCode == HttpStatusCode.OK && respuesta.Content.Headers.ContentType?.MediaType == "application/json"
+            && await respuesta.Content.ReadAsStringAsync() == "null";
+    });
+    var marcas = """{"t":"ñé<&>'"}""";
+    await Comprobar("POST /eco no reescapa ñ, é ni <&>'", async () =>
+        await (await http.PostAsync("/eco", new StringContent(marcas))).Content.ReadAsStringAsync() == marcas);
+    await Comprobar("POST /eco con un sustituto suelto da 400", async () =>
+        (await http.PostAsync("/eco", new StringContent("\"\\ud800\""))).StatusCode == HttpStatusCode.BadRequest);
+    Console.WriteLine($"\n7 pruebas · {7 - fallos} pasan · {fallos} fallan");
     return fallos == 0 ? 0 : 1;
 }
 finally
