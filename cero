@@ -310,7 +310,7 @@ contar_pruebas() {
   awk '
     /^  OK / { n++ }
     /^test result: / { for (i = 1; i <= NF; i++) if ($i == "passed;") n += $(i - 1) }
-    /tests passed, .* out of/ { n += $NF }
+    /tests passed.* out of [0-9]+$/ { n += $NF }
     /^Ran [0-9]+ tests? in / { n += $2 }
     END { print n + 0 }' "$1"
 }

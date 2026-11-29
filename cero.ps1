@@ -333,7 +333,7 @@ function ContarPruebas([string] $registro) {
     foreach ($l in Get-Content $registro -ErrorAction SilentlyContinue) {
         if ($l -match '^  OK ') { $n++ }
         elseif ($l -match '^test result: .* (\d+) passed;') { $n += [int]$Matches[1] }
-        elseif ($l -match 'tests passed, .* out of (\d+)') { $n += [int]$Matches[1] }
+        elseif ($l -match 'tests passed.* out of (\d+)$') { $n += [int]$Matches[1] }
         elseif ($l -match '^Ran (\d+) tests? in ') { $n += [int]$Matches[1] }
     }
     return $n
