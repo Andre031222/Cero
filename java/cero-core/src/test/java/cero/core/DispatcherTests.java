@@ -192,7 +192,7 @@ final class DispatcherTests {
                 .quiet()
                 .reporter(ErrorReporter.silent())
                 .controllers(ApiController.class, PrivadoController.class)
-                .routes(router -> router.get("/ping", ctx -> "pong"))
+                .get("/ping", ctx -> "pong")
                 .authenticator(context -> {
                     String token = context.header("Authorization");
                     if (token == null) {

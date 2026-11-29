@@ -148,9 +148,9 @@ final class ObservabilidadTests {
 
         Server servidor = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
                 .use(AccessLog.combined().to(lineas::add))
-                .routes(r -> r.get("/pagina", ctx -> {
+                .get("/pagina", ctx -> {
                     throw new IllegalStateException("el controlador revienta");
-                }))
+                })
                 .start();
         try {
             var respuesta = Cliente.get("http://127.0.0.1:" + servidor.port() + "/pagina");
@@ -220,8 +220,8 @@ final class ObservabilidadTests {
         Server servidor = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
                 .use(metricas)
                 .controllers(TiendaController.class)
-                .routes(r -> r.get("/cero/metrics", metricas.endpoint())
-                              .get("/cero/metrics/prometheus", metricas.prometheusEndpoint()))
+                .get("/cero/metrics", metricas.endpoint())
+                .get("/cero/metrics/prometheus", metricas.prometheusEndpoint())
                 .start();
         try {
             String base = "http://127.0.0.1:" + servidor.port();
@@ -314,7 +314,7 @@ final class ObservabilidadTests {
         Server servidor = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
                 .use(AccessLog.combined().to(lineas::add).ignore("/salud"))
                 .controllers(TiendaController.class)
-                .routes(r -> r.get("/salud", ctx -> "ok"))
+                .get("/salud", ctx -> "ok")
                 .start();
         try {
             String base = "http://127.0.0.1:" + servidor.port();

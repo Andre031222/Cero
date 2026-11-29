@@ -2,11 +2,13 @@ package cero.core;
 
 import cero.http.ErrorReporter;
 import cero.http.Handler;
+import cero.http.HttpMethod;
 import cero.http.Server;
 import cero.http.ServerOptions;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 public final class Cero {
@@ -18,7 +20,8 @@ public final class Cero {
     private Config config = Config.empty();
     private Authenticator authenticator;
     private ErrorReporter reporter = ErrorReporter.standardError();
-    private ServerOptions options = ServerOptions.defaults();
+    private ServerOptions options = ServerOptions.builder().host("127.0.0.1").build();
+    private boolean portSet;
     private Handler fallback;
     private boolean banner = true;
 
@@ -29,6 +32,7 @@ public final class Cero {
         return new Cero();
     }
 
+    @Deprecated(since = "0.9.0")
     public static Server run(int port, Class<?>... controllers) {
         return app().port(port).controllers(controllers).start();
     }
@@ -48,11 +52,13 @@ public final class Cero {
 
     public Cero options(ServerOptions value) {
         options = value;
+        portSet = true;
         return this;
     }
 
     public Cero port(int value) {
         options = options.toBuilder().port(value).build();
+        portSet = true;
         return this;
     }
 
@@ -68,6 +74,32 @@ public final class Cero {
         return this;
     }
 
+    public Cero get(String pattern, Endpoint endpoint) {
+        return on(HttpMethod.GET, pattern, endpoint);
+    }
+
+    public Cero post(String pattern, Endpoint endpoint) {
+        return on(HttpMethod.POST, pattern, endpoint);
+    }
+
+    public Cero put(String pattern, Endpoint endpoint) {
+        return on(HttpMethod.PUT, pattern, endpoint);
+    }
+
+    public Cero patch(String pattern, Endpoint endpoint) {
+        return on(HttpMethod.PATCH, pattern, endpoint);
+    }
+
+    public Cero delete(String pattern, Endpoint endpoint) {
+        return on(HttpMethod.DELETE, pattern, endpoint);
+    }
+
+    public Cero on(HttpMethod verb, String pattern, Endpoint endpoint) {
+        router.on(verb, pattern, endpoint);
+        return this;
+    }
+
+    @Deprecated(since = "0.9.0")
     public Cero routes(Consumer<Router> definition) {
         definition.accept(router);
         return this;
@@ -135,8 +167,21 @@ public final class Cero {
         return new Dispatcher(router, registry, middleware, authenticator, messages, fallback);
     }
 
+    public void listen() {
+        Server server = start();
+        try {
+            server.await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            server.stop();
+        }
+    }
+
     public Server start() {
         long began = System.nanoTime();
+        if (!portSet) {
+            options = options.toBuilder().port(puerto(System.getenv())).build();
+        }
         Handler handler = handler();
         config.revisarEntorno();
 
@@ -150,10 +195,23 @@ public final class Cero {
         return server;
     }
 
-    private static ServerOptions applyConfig(ServerOptions current, Config config) {
+    static int puerto(Map<String, String> entorno) {
+        String declarado = entorno.get("PUERTO");
+        if (declarado == null || declarado.isBlank()) {
+            return 8080;
+        }
+        try {
+            return Integer.parseInt(declarado.strip());
+        } catch (NumberFormatException noEsNumero) {
+            throw new IllegalArgumentException("PUERTO no es un número: " + declarado);
+        }
+    }
+
+    private ServerOptions applyConfig(ServerOptions current, Config config) {
         ServerOptions.Builder builder = current.toBuilder();
         if (config.has("server.port")) {
             builder.port(config.getInt("server.port", current.port()));
+            portSet = true;
         }
         if (config.has("server.host")) {
             builder.host(config.get("server.host"));

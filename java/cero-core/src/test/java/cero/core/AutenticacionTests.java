@@ -137,29 +137,28 @@ final class AutenticacionTests {
         String juegoDeClaves = Json.write(Map.of("keys", List.of(jwk)));
 
         Server google = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
-                .routes(r -> r
-                        .get("/certs", ctx -> Result.raw(juegoDeClaves))
-                        .post("/token", ctx -> {
-                            if (!"authorization_code".equals(ctx.form("grant_type"))) {
-                                return Result.status(400, "grant_type inesperado");
-                            }
-                            if (ctx.form("code_verifier") == null) {
-                                return Result.status(400, "falta el verificador de PKCE");
-                            }
-                            String idToken = firmar(privada, kid, Map.of(
-                                    "iss", "https://accounts.google.com",
-                                    "aud", idCliente,
-                                    "sub", "108123456789",
-                                    "email", "ana@example.org",
-                                    "email_verified", true,
-                                    "name", "Richar Andre",
-                                    "picture", "https://foto/andre.jpg",
-                                    "exp", Instant.now().plusSeconds(3600).getEpochSecond()));
-                            return Result.json(Map.of(
-                                    "access_token", "token-de-acceso",
-                                    "id_token", idToken,
-                                    "token_type", "Bearer"));
-                        }))
+                .get("/certs", ctx -> Result.raw(juegoDeClaves))
+                .post("/token", ctx -> {
+                    if (!"authorization_code".equals(ctx.form("grant_type"))) {
+                        return Result.status(400, "grant_type inesperado");
+                    }
+                    if (ctx.form("code_verifier") == null) {
+                        return Result.status(400, "falta el verificador de PKCE");
+                    }
+                    String idToken = firmar(privada, kid, Map.of(
+                            "iss", "https://accounts.google.com",
+                            "aud", idCliente,
+                            "sub", "108123456789",
+                            "email", "ana@example.org",
+                            "email_verified", true,
+                            "name", "Richar Andre",
+                            "picture", "https://foto/andre.jpg",
+                            "exp", Instant.now().plusSeconds(3600).getEpochSecond()));
+                    return Result.json(Map.of(
+                            "access_token", "token-de-acceso",
+                            "id_token", idToken,
+                            "token_type", "Bearer"));
+                })
                 .start();
 
         try {
@@ -239,15 +238,14 @@ final class AutenticacionTests {
         Check.group("OAuth · el estado ata el retorno a la sesión");
 
         Server app = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
-                .routes(r -> r
-                        .get("/entrar", ctx -> Result.raw(cliente.autorizar(ctx).estado()))
-                        .get("/volver", ctx -> {
-                            try {
-                                return Result.raw("ok:" + cliente.intercambiar(ctx).sujeto());
-                            } catch (OAuth.OAuthException rechazado) {
-                                return Result.status(400, rechazado.getMessage());
-                            }
-                        }))
+                .get("/entrar", ctx -> Result.raw(cliente.autorizar(ctx).estado()))
+                .get("/volver", ctx -> {
+                    try {
+                        return Result.raw("ok:" + cliente.intercambiar(ctx).sujeto());
+                    } catch (OAuth.OAuthException rechazado) {
+                        return Result.status(400, rechazado.getMessage());
+                    }
+                })
                 .start();
         try {
             String base = "http://127.0.0.1:" + app.port();

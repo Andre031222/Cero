@@ -1,5 +1,6 @@
 package cero.core;
 
+import cero.http.HttpException;
 import cero.http.HttpMethod;
 import cero.http.Part;
 import cero.http.Request;
@@ -60,12 +61,22 @@ public final class Context {
         return request.path();
     }
 
-    public String pathVariable(String name) {
+    public String variable(String name) {
         return pathVariables.get(name);
     }
 
-    public Map<String, String> pathVariables() {
+    public Map<String, String> variables() {
         return pathVariables;
+    }
+
+    @Deprecated(since = "0.9.0")
+    public String pathVariable(String name) {
+        return variable(name);
+    }
+
+    @Deprecated(since = "0.9.0")
+    public Map<String, String> pathVariables() {
+        return variables();
     }
 
     public String query(String name) {
@@ -134,8 +145,25 @@ public final class Context {
         return request.bodyBytes();
     }
 
+    public Object json() {
+        try {
+            return Json.read(request.bodyText());
+        } catch (IllegalArgumentException malFormado) {
+            throw new HttpException(400, "el cuerpo no es JSON: " + malFormado.getMessage());
+        }
+    }
+
     public <T> T body(Class<T> type) {
-        return Json.read(request.bodyText(), type);
+        Object arbol = json();
+        try {
+            return Json.bind(arbol, type);
+        } catch (IllegalArgumentException noEncaja) {
+            if (noEncaja.getCause() != null) {
+                throw noEncaja;
+            }
+            throw new HttpException(400, "el cuerpo no encaja en " + type.getSimpleName() + ": "
+                    + noEncaja.getMessage());
+        }
     }
 
     public Principal principal() {

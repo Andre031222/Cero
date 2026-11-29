@@ -21,8 +21,13 @@ public abstract class Controller {
         return ctx().method();
     }
 
+    protected final String variable(String nombre) {
+        return ctx().variable(nombre);
+    }
+
+    @Deprecated(since = "0.9.0")
     protected final String param(String nombre) {
-        return ctx().pathVariable(nombre);
+        return variable(nombre);
     }
 
     protected final String query(String nombre) {

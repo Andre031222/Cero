@@ -117,19 +117,19 @@ final class TrazadoTests {
 
         Server dentro = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
                 .use(Trace.middleware())
-                .routes(r -> r.get("/dentro", ctx -> {
+                .get("/dentro", ctx -> {
                     vistas.add("dentro:" + ctx.trace().traza());
                     return Result.text("bien");
-                }))
+                })
                 .start();
 
         Server fuera = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
                 .use(Trace.middleware())
-                .routes(r -> r.get("/fuera", ctx -> {
+                .get("/fuera", ctx -> {
                     vistas.add("fuera:" + ctx.trace().traza());
                     Http.to("http://127.0.0.1:" + dentro.port() + "/dentro").get();
                     return Result.text("bien");
-                }))
+                })
                 .start();
 
         try {

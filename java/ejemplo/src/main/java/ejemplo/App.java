@@ -30,7 +30,7 @@ public final class App {
                 .use(RateLimit.perMinute(300))
                 .use(Csrf.enabled().exempt("/api/"))
                 .controllers(TareaController.class, ApiController.class)
-                .routes(rutas -> rutas.get("/salud", contexto -> "ok"));
+                .get("/salud", contexto -> "ok");
     }
 
     private static int puerto(String[] args) {

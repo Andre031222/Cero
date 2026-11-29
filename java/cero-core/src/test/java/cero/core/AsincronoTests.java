@@ -42,32 +42,31 @@ final class AsincronoTests {
         var llamadas = new AtomicInteger();
 
         Server servidor = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
-                .routes(r -> r
-                        .get("/eco", ctx -> Map.of("q", ctx.query("q"), "n", ctx.query("n")))
-                        .post("/chat", ctx -> {
-                            recibido.set(ctx.bodyText());
-                            return Map.of("respuesta", "hola");
-                        })
-                        .get("/cabecera", ctx -> ctx.header("Authorization"))
-                        .post("/formulario", ctx -> ctx.form("campo"))
-                        .get("/inestable", ctx -> {
-                            if (llamadas.incrementAndGet() < 3) {
-                                throw new HttpException(503, "todavía no");
-                            }
-                            return "por fin";
-                        })
-                        .get("/roto", ctx -> {
-                            throw new HttpException(404, "no está");
-                        })
-                        .get("/flujo", ctx -> {
-                            ctx.response().header("Content-Type", "text/event-stream");
-                            try (var salida = ctx.response().stream()) {
-                                salida.write("data: uno\n\n".getBytes());
-                                salida.write("data: dos\n\n".getBytes());
-                                salida.write("data: [DONE]\n\n".getBytes());
-                            }
-                            return null;
-                        }))
+                .get("/eco", ctx -> Map.of("q", ctx.query("q"), "n", ctx.query("n")))
+                .post("/chat", ctx -> {
+                    recibido.set(ctx.bodyText());
+                    return Map.of("respuesta", "hola");
+                })
+                .get("/cabecera", ctx -> ctx.header("Authorization"))
+                .post("/formulario", ctx -> ctx.form("campo"))
+                .get("/inestable", ctx -> {
+                    if (llamadas.incrementAndGet() < 3) {
+                        throw new HttpException(503, "todavía no");
+                    }
+                    return "por fin";
+                })
+                .get("/roto", ctx -> {
+                    throw new HttpException(404, "no está");
+                })
+                .get("/flujo", ctx -> {
+                    ctx.response().header("Content-Type", "text/event-stream");
+                    try (var salida = ctx.response().stream()) {
+                        salida.write("data: uno\n\n".getBytes());
+                        salida.write("data: dos\n\n".getBytes());
+                        salida.write("data: [DONE]\n\n".getBytes());
+                    }
+                    return null;
+                })
                 .start();
         try {
             String base = "http://127.0.0.1:" + servidor.port();

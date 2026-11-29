@@ -8,6 +8,7 @@ final class TestSuite {
         RegistryTests.run();
         ConfigTests.run();
         DispatcherTests.run();
+        AplicacionMinimaTests.run();
         ValidationTests.run();
         SanitizeTests.run();
         GuardTests.run();

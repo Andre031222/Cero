@@ -59,6 +59,10 @@ public final class Router {
         return on(HttpMethod.PUT, pattern, endpoint);
     }
 
+    public Router patch(String pattern, Endpoint endpoint) {
+        return on(HttpMethod.PATCH, pattern, endpoint);
+    }
+
     public Router delete(String pattern, Endpoint endpoint) {
         return on(HttpMethod.DELETE, pattern, endpoint);
     }

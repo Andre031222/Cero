@@ -104,7 +104,7 @@ final class ControladorBaseTests {
 
         @Get("/eco/{id}")
         public Result eco() {
-            return text(param("id") + ":" + query("saludo"));
+            return text(variable("id") + ":" + query("saludo"));
         }
 
         @Get("/ruta")
@@ -133,7 +133,7 @@ final class ControladorBaseTests {
 
         @Get("/eco/{id}")
         public Result eco(Context contexto) {
-            return Result.text(contexto.pathVariable("id"));
+            return Result.text(contexto.variable("id"));
         }
     }
 }

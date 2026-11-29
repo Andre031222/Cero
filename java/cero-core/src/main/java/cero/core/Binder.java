@@ -58,7 +58,7 @@ final class Binder {
         Path path = parameter.getAnnotation(Path.class);
         if (path != null) {
             String nombre = path.value();
-            return contexto -> convert(contexto.pathVariable(nombre), type, nombre, true);
+            return contexto -> convert(contexto.variable(nombre), type, nombre, true);
         }
 
         Query query = parameter.getAnnotation(Query.class);
@@ -118,7 +118,7 @@ final class Binder {
 
         boolean primitivo = type.isPrimitive();
         return contexto -> {
-            String valor = contexto.pathVariable(nombre);
+            String valor = contexto.variable(nombre);
             if (valor == null) {
                 valor = contexto.query(nombre);
             }
