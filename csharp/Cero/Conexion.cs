@@ -1,7 +1,7 @@
 using System.Net.Sockets;
 using System.Text;
 
-namespace Cero.Http;
+namespace Cero;
 
 sealed class Conexion(Socket socket, TimeSpan espera)
 {

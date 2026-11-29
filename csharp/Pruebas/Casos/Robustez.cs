@@ -1,5 +1,5 @@
 using System.Net.Sockets;
-using Cero.Http;
+using Cero;
 
 namespace Casos;
 
@@ -32,7 +32,7 @@ public static class Robustez
     public static void Puerto_ocupado_da_un_error_claro()
     {
         using var banco = Banco.Nuevo();
-        using var otro = Servidor.Vacio();
+        using var otro = new Servidor();
         var fallo = Afirmar.Lanza<IOException>(() => otro.Arrancar(banco.Puerto));
         Afirmar.Verdad(fallo.Message.Contains("ocupado"), fallo.Message);
     }
@@ -73,5 +73,26 @@ public static class Robustez
         using var banco = Banco.Nuevo(s => s.Get("/cien", _ => Respuesta.Vacia(100)).Get("/mil", _ => throw new Rechazo(1000, "no")));
         Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/cien")).Estado, "100:");
         Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/mil")).Estado, "1000:");
+    }
+
+    public static void Escuchar_sin_puerto_toma_PUERTO_o_8080()
+    {
+        var antes = Environment.GetEnvironmentVariable("PUERTO");
+        try
+        {
+            Environment.SetEnvironmentVariable("PUERTO", null);
+            Afirmar.Igual(8080, Servidor.PuertoDelEntorno(), "sin PUERTO:");
+            Environment.SetEnvironmentVariable("PUERTO", "25999");
+            Afirmar.Igual(25999, Servidor.PuertoDelEntorno(), "con PUERTO:");
+            foreach (var malo in new[] { "abc", "0", "70000" })
+            {
+                Environment.SetEnvironmentVariable("PUERTO", malo);
+                Afirmar.Lanza<ArgumentException>(() => Servidor.PuertoDelEntorno());
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUERTO", antes);
+        }
     }
 }

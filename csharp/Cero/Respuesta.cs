@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace Cero.Http;
+namespace Cero;
 
 public sealed record Respuesta(int Estado, IReadOnlyList<(string Nombre, string Valor)> Cabeceras, byte[] Cuerpo)
 {
@@ -23,7 +23,7 @@ public sealed record Respuesta(int Estado, IReadOnlyList<(string Nombre, string 
 
     public Respuesta Con(string nombre, string valor) => this with { Cabeceras = [.. Cabeceras, (nombre, valor)] };
 
-    public static Respuesta De(object? valor) => valor switch
+    internal static Respuesta De(object? valor) => valor switch
     {
         Respuesta respuesta => respuesta,
         null => Vacia(),

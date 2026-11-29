@@ -9,19 +9,17 @@ Tres rutas, con .NET 10 y sin ningún paquete de NuGet:
 | `POST /eco` | el JSON recibido, o 400 si no es JSON |
 
 ```csharp
-using Cero.Http;
+using Cero;
 
-var puerto = int.TryParse(Environment.GetEnvironmentVariable("PUERTO"), out var elegido) ? elegido : 8080;
-Servidor.Vacio()
+new Servidor()
     .Get("/", _ => new { hola = "mundo" })
     .Get("/saludo/{nombre}", c => new { saludo = $"hola, {c.Variable("nombre")}" })
-    .Post("/eco", c => Respuesta.Json(c.Json()))
-    .Direccion("127.0.0.1")
-    .Escuchar(puerto);
+    .Post("/eco", c => c.Json())
+    .Escuchar();
 ```
 
 Escucha en `127.0.0.1`, en el puerto 8080 o en el de la variable `PUERTO`. Para atender en todas las
-interfaces —otra máquina, un contenedor—, cambiar la línea por `.Direccion("0.0.0.0")`.
+interfaces —otra máquina, un contenedor—, se añade `.Direccion("0.0.0.0")` antes de `Escuchar()`.
 
 ## Empezar en C#
 
@@ -29,13 +27,13 @@ Cero todavía no está publicado en NuGet, así que se usa desde un clon del rep
 lo referencia con una ruta relativa en [`Ejemplo.csproj`](Ejemplo.csproj):
 
 ```xml
-<ProjectReference Include="../../csharp/Cero.Http/Cero.Http.csproj" />
+<ProjectReference Include="../../csharp/Cero/Cero.csproj" />
 ```
 
 En un proyecto propio, la misma línea con la ruta a donde esté el clon, o:
 
 ```bash
-dotnet add reference ../Cero/csharp/Cero.Http/Cero.Http.csproj
+dotnet add reference ../Cero/csharp/Cero/Cero.csproj
 ```
 
 Arrancar y probar, desde esta carpeta:
@@ -65,8 +63,8 @@ cada caso:
 
 | Configuración | RSS |
 |---|---|
-| como está el ejemplo, con `InvariantGlobalization` | 43 104 a 43 248 KiB (42,2 MiB) |
-| GC de servidor (`DOTNET_gcServer=1`) | 44 192 a 44 336 KiB (43,2 MiB) |
+| como está el ejemplo, con `InvariantGlobalization` | 43 136 a 43 184 KiB (42,1 MiB) |
+| GC de servidor (`DOTNET_gcServer=1`) | 44 272 a 44 352 KiB (43,3 MiB) |
 
 ```bash
 dotnet build -c Release

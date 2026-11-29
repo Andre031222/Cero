@@ -1,7 +1,7 @@
-using Cero.Http;
+using Cero;
 
 var puerto = args.Length > 0 ? int.Parse(args[0]) : 8777;
-var servidor = Servidor.Vacio()
+var servidor = new Servidor()
     .Get("/", _ => "ok")
     .Get("/eco", p => p.Cuerpo)
     .Post("/eco", p => p.Cuerpo)

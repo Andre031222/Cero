@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text;
-using Cero.Http;
+using Cero;
 
 namespace Casos;
 
@@ -68,17 +68,17 @@ public static class Plazos
         var malos = new[] { TimeSpan.Zero, TimeSpan.FromMilliseconds(-1) };
         foreach (var malo in malos)
         {
-            Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().Espera(malo));
-            Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().Inactividad(malo));
-            Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().PlazoCabecera(malo));
-            Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().PlazoCuerpo(malo));
+            Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().Espera(malo));
+            Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().Inactividad(malo));
+            Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().PlazoCabecera(malo));
+            Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().PlazoCuerpo(malo));
         }
-        Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().Espera(TimeSpan.FromDays(30)));
-        Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().Inactividad(TimeSpan.MaxValue));
+        Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().Espera(TimeSpan.FromDays(30)));
+        Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().Inactividad(TimeSpan.MaxValue));
         foreach (var malo in new[] { 0, -1 })
         {
-            Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().LimiteCuerpo(malo));
-            Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().MaximoConexiones(malo));
+            Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().LimiteCuerpo(malo));
+            Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().MaximoConexiones(malo));
         }
     }
 

@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Cero.Http;
+namespace Cero;
 
 static class Http1
 {

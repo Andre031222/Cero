@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Cero.Http;
+namespace Cero;
 
 public sealed class Peticion
 {
@@ -27,7 +27,7 @@ public sealed class Peticion
     public string Version { get; }
     public IReadOnlyList<(string Nombre, string Valor)> Cabeceras { get; }
     public byte[] Cuerpo { get; internal set; }
-    public IReadOnlyDictionary<string, string> Variables { get; internal set; } = new Dictionary<string, string>();
+    internal IReadOnlyDictionary<string, string> Variables { get; set; } = new Dictionary<string, string>();
     internal string Ruta { get; set; } = "";
 
     public IEnumerable<string> Todas(string nombre)
@@ -58,12 +58,6 @@ public sealed class Peticion
             throw new Rechazo(400, "el cuerpo no es JSON válido");
         }
     }
-
-    public JsonObject JsonObjeto() =>
-        Json() as JsonObject ?? throw new Rechazo(400, "el cuerpo no es un objeto JSON");
-
-    public JsonArray JsonLista() =>
-        Json() as JsonArray ?? throw new Rechazo(400, "el cuerpo no es una lista JSON");
 
     public T Json<T>()
     {

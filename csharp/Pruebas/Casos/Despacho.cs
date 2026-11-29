@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
-using Cero.Http;
+using Cero;
 
 namespace Casos;
 
@@ -10,7 +10,7 @@ public static class Despacho
 
     public sealed record Medida(double Valor);
 
-    static readonly Servidor servidor = Servidor.Vacio()
+    static readonly Servidor servidor = new Servidor()
         .Get("/texto", _ => "hola")
         .Get("/objeto", _ => new { hola = "mundo", n = 3 })
         .Get("/nada", _ => null)
@@ -21,7 +21,7 @@ public static class Despacho
         .Get("/prohibido", _ => throw new Rechazo(403, "no puedes"))
         .Delete("/texto", _ => "borrado")
         .Post("/medida", p => p.Json<Medida>().Valor.ToString())
-        .Post("/campo", p => p.JsonObjeto()["a"]?.ToString());
+        .Post("/campo", p => p.Json<JsonObject>()["a"]?.ToString());
 
     static Respuesta Pedir(string verbo, string destino, string? cuerpo = null) =>
         servidor.Responder(new Peticion(verbo, destino, [], cuerpo is null ? null : Encoding.UTF8.GetBytes(cuerpo)));

@@ -5,7 +5,7 @@ escribe contra los requisitos numerados y no traduciendo el código de otro leng
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **7 de 7 en los
-ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **48 requisitos citados** por 82
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **48 requisitos citados** por 83
 pruebas.
 
 | Hito | Qué cubre | Estado |
@@ -56,24 +56,25 @@ Cero todavía no está en NuGet. Se usa desde un clon del repositorio, con una r
 ```bash
 git clone https://github.com/Andre031222/Cero
 dotnet new console -o mi-api && cd mi-api
-dotnet add reference ../Cero/csharp/Cero.Http/Cero.Http.csproj
+dotnet add reference ../Cero/csharp/Cero/Cero.csproj
 ```
 
 Y una ruta es una línea:
 
 ```csharp
-using Cero.Http;
+using Cero;
 
-Servidor.Vacio()
+new Servidor()
     .Get("/", _ => new { hola = "mundo" })
     .Get("/saludo/{nombre}", c => new { saludo = $"hola, {c.Variable("nombre")}" })
-    .Post("/eco", c => Respuesta.Json(c.Json()))
-    .Escuchar(8080);
+    .Post("/eco", c => c.Json())
+    .Escuchar();
 ```
 
-Escucha en `127.0.0.1` si no se le dice otra cosa; para todas las interfaces,
-`.Direccion("0.0.0.0")`. El ejemplo completo, que lee el puerto de `PUERTO`, con su prueba de punta
-a punta y su memoria medida, está en [`ejemplos/csharp/`](../ejemplos/csharp/).
+Una sola línea trae Cero. `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080, y atiende en
+`127.0.0.1`; `Escuchar(9000)` fija otro puerto y `.Direccion("0.0.0.0")` abre todas las interfaces.
+El ejemplo, con su prueba de punta a punta y su memoria medida, está en
+[`ejemplos/csharp/`](../ejemplos/csharp/).
 
 Lo que devuelve una acción decide la respuesta:
 
@@ -88,8 +89,9 @@ Lo que devuelve una acción decide la respuesta:
 `Respuesta.Texto`, `Respuesta.Json`, `Respuesta.Bytes`, `Respuesta.Vacia` y `Respuesta.Redirigir`
 fijan el estado a mano, y `.Con(nombre, valor)` añade una cabecera. Una acción que lanza
 `new Rechazo(403, "motivo")` responde ese estado con ese texto. `c.Json()` da un `JsonNode` y
-`c.Json<T>()` un tipo propio; los dos responden 400 si el cuerpo no es JSON válido o le falta un
-campo obligatorio.
+`c.Json<T>()` un tipo propio, también `JsonObject` o `JsonArray` si se quiere esa forma; los dos
+responden 400 si el cuerpo no es JSON válido, no tiene esa forma o le falta un campo obligatorio, sin
+`try` en la aplicación.
 
 El pipeline se puede llamar sin socket: `servidor.Responder(new Peticion("GET", "/saludo/ana"))`
 devuelve la `Respuesta`, y así se prueban las rutas de una aplicación sin abrir un puerto.

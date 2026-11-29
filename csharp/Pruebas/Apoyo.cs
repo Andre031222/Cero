@@ -1,6 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
-using Cero.Http;
+using Cero;
 
 sealed class Fallo(string mensaje) : Exception(mensaje);
 
@@ -130,7 +130,7 @@ static class Banco
 {
     public static Servidor Nuevo(Func<Servidor, Servidor>? ajustar = null)
     {
-        var servidor = Servidor.Vacio()
+        var servidor = new Servidor()
             .Get("/", _ => "ok")
             .Get("/eco", p => p.Cuerpo)
             .Post("/eco", p => p.Cuerpo)

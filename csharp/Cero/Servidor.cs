@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace Cero.Http;
+namespace Cero;
 
 public sealed class Servidor : IDisposable
 {
@@ -20,11 +20,9 @@ public sealed class Servidor : IDisposable
     SemaphoreSlim? cupo;
     Task bucle = Task.CompletedTask;
 
-    public static Servidor Vacio() => new();
-
     public int Puerto { get; private set; }
 
-    public Servidor Ruta(string verbo, string patron, Func<Peticion, object?> accion)
+    Servidor Ruta(string verbo, string patron, Func<Peticion, object?> accion)
     {
         router.Agregar(verbo, patron, accion);
         return this;
@@ -128,10 +126,20 @@ public sealed class Servidor : IDisposable
         return Puerto;
     }
 
-    public void Escuchar(int puerto)
+    public void Escuchar(int? puerto = null)
     {
-        Arrancar(puerto);
+        Arrancar(puerto ?? PuertoDelEntorno());
         bucle.GetAwaiter().GetResult();
+    }
+
+    internal static int PuertoDelEntorno()
+    {
+        var valor = Environment.GetEnvironmentVariable("PUERTO");
+        if (string.IsNullOrEmpty(valor))
+            return 8080;
+        return int.TryParse(valor, out var puerto) && puerto is > 0 and <= IPEndPoint.MaxPort
+            ? puerto
+            : throw new ArgumentException($"PUERTO no es un puerto válido: {valor}");
     }
 
     public void Dispose()

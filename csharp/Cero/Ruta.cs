@@ -1,6 +1,6 @@
-namespace Cero.Http;
+namespace Cero;
 
-public sealed class Patron
+internal sealed class Patron
 {
     readonly string[] segmentos;
 
@@ -72,15 +72,15 @@ public sealed class Patron
     }
 }
 
-public abstract record Resultado;
+internal abstract record Resultado;
 
-public sealed record Resuelto(Func<Peticion, object?> Accion, IReadOnlyDictionary<string, string> Variables, string Patron) : Resultado;
+internal sealed record Resuelto(Func<Peticion, object?> Accion, IReadOnlyDictionary<string, string> Variables, string Patron) : Resultado;
 
-public sealed record NoEncontrado : Resultado;
+internal sealed record NoEncontrado : Resultado;
 
-public sealed record NoPermitido(IReadOnlyList<string> Verbos) : Resultado;
+internal sealed record NoPermitido(IReadOnlyList<string> Verbos) : Resultado;
 
-public sealed class Router
+internal sealed class Router
 {
     readonly List<(string Verbo, Patron Patron, Func<Peticion, object?> Accion)> rutas = [];
 

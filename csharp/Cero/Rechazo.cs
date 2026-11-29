@@ -1,4 +1,4 @@
-namespace Cero.Http;
+namespace Cero;
 
 public sealed class Rechazo(int estado, string motivo) : Exception(motivo)
 {

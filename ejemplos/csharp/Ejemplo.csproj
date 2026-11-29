@@ -10,6 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="pruebas/**" />
-    <ProjectReference Include="../../csharp/Cero.Http/Cero.Http.csproj" />
+    <ProjectReference Include="../../csharp/Cero/Cero.csproj" />
   </ItemGroup>
 </Project>

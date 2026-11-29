@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Cero.Http;
+namespace Cero;
 
 static class Formato
 {
