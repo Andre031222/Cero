@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 183 requisitos numerados. Rust los pasa todos y Java
-los 182 primeros; el último, `HTTP-027`, lo pasan también C++, Python, PHP y Go, y Java todavía no. En las áreas que
+**Estado: 0.2. Manda en lo que cubre.** 183 requisitos numerados. Rust y Java los pasan todos;
+el último, `HTTP-027`, lo pasan también C++, Python, PHP y Go. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -76,7 +76,7 @@ java/                 primera implementación · referencia en lo que el contrat
 rust/                 segunda implementación · 183 de 183
 c++/                  tercera implementación · 176 de 176 aplicables
 python/               cuarta implementación · en marcha, sin HTTP/2
-php/                  quinta implementación · 177 de 178 aplicables, falta citar HTTP-027
+php/                  quinta implementación · 178 de 178 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 benchmarks/           mide, no especifica
 ```
@@ -84,18 +84,18 @@ benchmarks/           mide, no especifica
 ## El banco ya no es una idea
 
 [`spec/banco/`](banco/) corre los 23 vectores de HTTP/1.1 contra cualquier servidor que escuche,
-en el lenguaje que sea, y los quince ataques de plazos, topes, memoria y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
+en el lenguaje que sea, y los dieciséis ataques de plazos, topes, memoria y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
 dé, que arranca él mismo con plazos cortos. Y h2spec, que lo escribió otra gente, juzga HTTP/2
 igual de ciego.
 
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
-| `java/` | 23 de 23 | 14 de 15 | 145 de 146 | 182 de 183, falta `HTTP-027` |
-| `rust/` | 23 de 23 | 15 de 15 | 145 de 146 | 183 de 183 |
-| `c++/` | 23 de 23 | 15 de 15 | 145 de 146 | los 176 aplicables |
-| `python/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
-| `php/` | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
-| `go/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
+| `java/` | 23 de 23 | 16 de 16 | 145 de 146 | los 183 |
+| `rust/` | 23 de 23 | RUST | 145 de 146 | 183 de 183 |
+| `c++/` | 23 de 23 | CPP | 145 de 146 | los 176 aplicables |
+| `python/` | 23 de 23 | PY, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
+| `php/` | 23 de 23 | 16 de 16 | 145 de 146 | los 178 aplicables |
+| `go/` | 23 de 23 | GO, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
 
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
@@ -105,10 +105,13 @@ Los 176 de C++ son los 183 menos siete que se retiran por no poderse observar de
 `SES-011` y `SES-013`. `RUT-035`, el ciclo de dependencias, se queda. Java y Rust los cumplen
 también, y por eso su columna cuenta sobre 183.
 
-`HTTP-027` llegó de una revisión y Java lo falla hoy. Reserva el `Content-Length` anunciado (64
-conexiones de 10 MiB sin cuerpo: +365 MiB) y crece de 30 a 145 MiB con 2 MiB en trozos de un
-octeto, según lo caliente que esté la JVM. Rust reservaba el tamaño del trozo anunciado (+620 MiB);
-ahora el cuerpo crece con lo que llega y pasa los 15 ataques.
+`HTTP-027` llegó de una revisión. Java reservaba el `Content-Length` anunciado (64 conexiones de
+10 MiB sin cuerpo: +362 MiB, ahora +1 MiB) y crecía entre 26 y 151 MiB, según la corrida, con 2 MiB
+en trozos de un octeto, por la basura de leer cada línea de trozo como cadena (ahora +3 MiB). Rust
+reservaba el tamaño del trozo anunciado (+620 MiB); ahora el cuerpo crece con lo que llega. PHP no
+reservaba memoria, pero cargaba lo anunciado a su presupuesto: 12 conexiones que anuncian y no
+mandan dejaban sin sitio a una subida de 64 KiB, que recibía 503. Las cifras de Java y PHP son de
+`ataques.py` en el Apple M1 Pro.
 
 Rust pasó 22 de los 23 vectores a la primera. El que falló —`Content-Length` y `Transfer-Encoding`
 juntos, RFC 9112 §6.3— es una precondición de contrabando de peticiones, y lo encontró el contrato

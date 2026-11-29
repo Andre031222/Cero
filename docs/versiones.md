@@ -75,9 +75,23 @@ Lo de arriba no es lo único que rompe. Quien actualice desde la 0.8.0 tiene que
 Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un
 `Content-Length` o un tamaño de trozo dentro del tope no puede reservar memoria antes de que lleguen
 los octetos, y un cuerpo en trozos de un octeto no puede ocupar más por cada trozo. `ataques.py`
-suma cuatro vectores que miden la memoria residente del servidor. Hoy los falla Java, que reserva
-el `Content-Length` anunciado y crece de más con trozos de un octeto. Rust reservaba el tamaño del
-trozo y ya no: pasa los 15 ataques, y lo cuenta más abajo.
+suma cuatro vectores que miden la memoria residente del servidor y un quinto que pide con cuerpos
+anunciados colgados. Rust reservaba el tamaño del trozo y ya no, y lo cuenta más abajo.
+
+Java ya lo cumple. `bodyBytes()` reservaba el `Content-Length` anunciado, porque el `available()`
+del cuerpo lo devolvía; ahora lee por tandas, y `available()` ya no promete lo que no ha llegado.
+Cada línea de trozo se leía como una cadena, y HTTP/2 guardaba un arreglo por trama DATA; ahora la
+línea se lee sobre el búfer y las DATA van a un solo búfer que crece. Con `ataques.py` en el Apple
+M1 Pro: 64 conexiones con 10 MiB anunciados, +362 MiB antes y +1 MiB ahora; 2 MiB en trozos de un
+octeto, entre +26 y +151 MiB antes según la corrida y +3 MiB ahora.
+
+PHP no reservaba memoria, pero cargaba lo anunciado a su presupuesto: 12 conexiones que anunciaban
+10 MiB y mandaban un octeto hacían que una subida de 64 KiB de otro cliente recibiera 503 mientras
+duraba `plazoCuerpo`. Ahora el presupuesto cuenta lo que llega, y el 503 sale cuando lo que llega no
+cabe. De la misma revisión, en PHP: un nombre de cabecera terminado en salto de línea pasaba el
+filtro de nombres, en la respuesta y en una petición h2 (la expresión no llevaba `D`); y una
+petición HTTP/1.0 con `Transfer-Encoding` deja ahora la conexión cerrada tras responder (RFC 9112
+§6.1).
 
 ### La orden y los dos instaladores hablan inglés
 

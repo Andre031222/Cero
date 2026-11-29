@@ -8,14 +8,14 @@ responde.
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
-**23 de 23 vectores del banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 455 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
-son 27 archivos y 6 280 líneas en `cero/`; las pruebas, 23 archivos y 6 954 líneas en
+**23 de 23 vectores del banco**, 16 de 16 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
+TLS, 456 pruebas propias y 178 requisitos citados en ellas, todos los aplicables. El framework
+son 27 archivos y 6 269 líneas en `cero/`; las pruebas, 23 archivos y 6 973 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 3 de 3 ataques · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 8 de 8 ataques · `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Vinculación por tipo, descargas, middleware, manejadores de error, manejador por defecto y dependencias | `RUT-014`–`RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`, `RUT-035` |
 | 3 | Sesiones en memoria o en SQLite, rotación, caducidad y escrituras que no se pierden | `SES-001`–`SES-013` |
 | 4 | Cabeceras de seguridad, CORS, CSRF, límite de peticiones, saneado y validación | `SEG-001`–`SEG-028` |
@@ -212,6 +212,10 @@ La línea de petición y cada cabecera tienen un tope de 8 KiB, hay como mucho 1
 cabeza entera no pasa de 64 KiB; pasarse es 431 (`HTTP-023`). Una línea de petición que no termina
 recibe el 431 en cuanto pasa de 8 KiB, sin esperar al resto.
 
+El cuerpo ocupa lo que llega, no lo que se anuncia (`HTTP-027`): el `Content-Length` y el tamaño de
+cada trozo solo se comparan con `limiteCuerpo`, ni se reservan ni cuentan en el presupuesto, y los
+datos de los trozos se suman a una sola cadena, sin nada aparte por trozo.
+
 La memoria de **una conexión** está acotada por esos topes: mientras hay una respuesta pendiente, la
 conexión no lee la siguiente petición, así que un cliente que canaliza sin leer no acumula
 respuestas, y el socket le hace esperar. Un cuerpo por trozos se va decodificando según llega, sin
@@ -219,12 +223,13 @@ guardar los octetos crudos, y la memoria crece con lo que llega, no con lo que s
 
 La memoria del **proceso** necesita su propio tope, porque todas las conexiones viven en uno solo y
 PHP lo mata sin remedio al pasar `memory_limit` (128 MiB por defecto en la línea de órdenes). Cada
-conexión lleva la cuenta de lo que ocupa —lo que lleva leído, el cuerpo que anunció y la respuesta
-entera hasta que termina de salir— y un cuerpo o una respuesta que no caben en el presupuesto
+conexión lleva la cuenta de lo que ocupa —lo que lleva leído y la respuesta entera hasta que
+termina de salir— y un cuerpo o una respuesta que no caben en el presupuesto
 reciben 503 en vez de tumbar a todos; la respuesta, además, con cierre. El presupuesto mira también
-el montón real, que tiene que quedar por debajo de ¾ de `memory_limit`: ver [HTTP/2](#http2). El
-cuerpo anunciado cuenta desde que se anuncia, aunque no haya llegado: así el presupuesto no se puede
-desbordar, a cambio de que un cliente que anuncia y no manda ocupe su parte hasta `plazoCuerpo`.
+el montón real, que tiene que quedar por debajo de ¾ de `memory_limit`: ver [HTTP/2](#http2). Lo
+anunciado no cuenta hasta que llega (`HTTP-027`). Antes contaba desde que se anunciaba, y 12
+conexiones que anunciaban 10 MiB y mandaban un octeto dejaban sin sitio a cualquier otra subida
+hasta `plazoCuerpo`; ahora el 503 sale cuando lo que de verdad llega no cabe.
 Medido con 16 subidas de 10 MiB a la vez y `memory_limit` de 128 MiB: 6 se atienden, 10 reciben
 503, el proceso queda en 91 MB y sigue respondiendo; sin este tope moría a la décima. Esa cifra es
 de antes de contar también las respuestas y el montón real.
@@ -251,7 +256,7 @@ y el manejador por defecto se comportan igual en los dos protocolos.
 | Juez | Resultado |
 |---|---|
 | h2spec 2.6 | **146 tests, 145 passed, 0 skipped, 1 failed**, el mismo que Java, Rust y C++ |
-| `ataques.py` sin `--solo-http1` | **11 de 11**, los ocho de HTTP/2 y los tres de HTTP/1.1 |
+| `ataques.py` sin `--solo-http1` | **16 de 16**, los ocho de HTTP/2 y los ocho de HTTP/1.1 |
 | banco | 23 de 23, sin cambios |
 | requisitos | `H2-001`–`H2-055`, los 55, citados en `prueba_http2.php` y `prueba_hpack.php` |
 
@@ -1693,7 +1698,7 @@ h2spec -h 127.0.0.1 -p 8777 --timeout 5
 retrasan a la siguiente, un cliente que no lee, el tope de conexiones, el puerto ocupado y los
 descriptores agotados. Las demás llaman a `Conexion` y a `$servidor->responder` sin socket.
 
-`ataques.py` corre los tres vectores de HTTP/1.1 (`HTTP-024` a `HTTP-026`) y los ocho de HTTP/2;
+`ataques.py` corre los ocho vectores de HTTP/1.1 (`HTTP-024` a `HTTP-027`) y los ocho de HTTP/2;
 lo que dan, y h2spec, está en [HTTP/2](#http2). `./cero verificar` desde la raíz corre todo eso y
 cuenta los requisitos.
 
