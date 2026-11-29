@@ -348,25 +348,25 @@ class Servidor:
             return False
         seguir = peticion.persistente()
         modo = "close" if not seguir else "keep-alive" if peticion.version == "HTTP/1.0" else None
-        sin_cuerpo = peticion.verbo == "HEAD"
-        _, datos, sana = self._contestar(peticion, inicio, lambda respuesta, sana: serializar(
-            respuesta, sin_cuerpo and sana, modo if sana else "close"))
+        respuesta, datos = self._contestar(peticion, inicio, lambda respuesta, sin_cuerpo: serializar(
+            respuesta, sin_cuerpo, modo))
+        if datos is None:
+            datos, seguir = serializar(respuesta, conexion="close"), False
         conexion.settimeout(self.espera)
         conexion.sendall(datos)
-        return seguir and sana
+        return seguir
 
     def _contestar(self, peticion, inicio, preparar):
         sin_cuerpo = peticion.verbo == "HEAD"
         try:
             respuesta = self.responder(peticion)
-            datos, sana = preparar(respuesta, True), True
+            datos = preparar(respuesta, sin_cuerpo)
         except ValueError as fallo:
             self.registro.escribir("ERROR", "cero", "{} {}: respuesta imposible de enviar",
                                    peticion.verbo, peticion.camino, excepcion=fallo)
-            respuesta = self._blindar(texto(500, "error interno"))
-            datos, sana = preparar(respuesta, False), False
-        self._observar(peticion, inicio, respuesta, sin_cuerpo and sana)
-        return respuesta, datos, sana
+            respuesta, datos = self._blindar(texto(500, "error interno")), None
+        self._observar(peticion, inicio, respuesta, sin_cuerpo and datos is not None)
+        return respuesta, datos
 
     def _h2(self, conexion, reloj, entrada, cliente, primera=None, ajustes=b""):
         reloj.drenado = True

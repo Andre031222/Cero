@@ -197,14 +197,18 @@ def leer_cabecera(entrada):
     return peticion
 
 
+def contar(valores):
+    elementos = {v.strip(" \t") for v in ",".join(valores).split(",")}
+    if len(elementos) != 1 or not DIGITOS.fullmatch(next(iter(elementos))):
+        raise Rechazo(400, "Content-Length inválido")
+    return int(elementos.pop())
+
+
 def _longitud(peticion, limite):
     valores = peticion.todas("content-length")
     if not valores:
         return 0
-    elementos = {v.strip(" \t") for v in ",".join(valores).split(",")}
-    if len(elementos) != 1 or not DIGITOS.fullmatch(next(iter(elementos))):
-        raise Rechazo(400, "Content-Length inválido")
-    longitud = int(elementos.pop())
+    longitud = contar(valores)
     if longitud > limite:
         raise Rechazo(413, "cuerpo demasiado grande")
     return longitud

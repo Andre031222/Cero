@@ -11,7 +11,7 @@ from email.utils import formatdate
 from math import inf
 
 from cero.hpack import CALMA, Decodificador, FalloH2, codificar
-from cero.peticion import CONTROL, DIGITOS, METODOS, TOKEN, Peticion, Rechazo, partir_destino
+from cero.peticion import CONTROL, METODOS, TOKEN, Peticion, Rechazo, contar, partir_destino
 from cero.respuesta import Respuesta, visibles
 
 PREAMBULO = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -36,7 +36,7 @@ LLENO = 128 * 1024
 TOPE = 512 * 1024
 DE_CONEXION = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"}
 PSEUDO = {":method", ":scheme", ":path", ":authority"}
-NOMBRE = re.compile(r"[!#$%&'*+\-.^_`|~0-9a-z]+")
+NOMBRE = re.compile(TOKEN.pattern.replace("A-Z", ""))
 BASE64URL = re.compile(r"[A-Za-z0-9_-]*")
 SELECTOR = getattr(selectors, "PollSelector", selectors.SelectSelector)
 AJUSTES = struct.pack(">HIHIHIHIHI", 2, 0, 3, FLUJOS, 4, VENTANA, 5, TRAMA, 6, LISTA)
@@ -97,6 +97,7 @@ class Conexion:
         self.inicial = VENTANA
         self.retenido = 0
         self.guardado = 0
+        self.huerfanos = 0
         self.anulados = self.control = self.cortes = self.vacias = 0
         self.ociosa = self.ahora
         self.escritura = inf
@@ -116,6 +117,8 @@ class Conexion:
             flujo = self.flujos[1] = Flujo(self.inicial, self.ahora)
             flujo.remoto = flujo.cabeceras = True
             flujo.peticion = ascendida(primera)
+            flujo.cuerpo = flujo.peticion.cuerpo
+            self.guardado += len(flujo.cuerpo)
             self.ultimo = 1
             self._atender(1, flujo)
 
@@ -229,9 +232,12 @@ class Conexion:
             pass
         while True:
             try:
-                id, bloque, cuerpo = self.hechas.get_nowait()
+                id, tamano, bloque, cuerpo = self.hechas.get_nowait()
             except queue.Empty:
                 break
+            self.guardado -= tamano
+            if id not in self.flujos:
+                self.huerfanos -= 1
             self._seguir(self._contestado, id, bloque, cuerpo)
         self._repartir()
 
@@ -377,10 +383,9 @@ class Conexion:
         incremento = int.from_bytes(carga) & MAXIMA
         if not id and not incremento:
             raise FalloH2(PROTOCOLO, "incremento cero sobre la conexión")
-        if id > self.ultimo:
+        if id > self.ultimo or id and not id % 2:
             raise FalloH2(PROTOCOLO, "WINDOW_UPDATE sobre un flujo que no ha existido")
-        if not self.flujos:
-            self._sin_trabajo()
+        self._sin_trabajo()
         if not id:
             if self.ventana + incremento > MAXIMA:
                 raise FalloH2(CONTROL_DE_FLUJO, "la ventana de la conexión pasa de 2^31-1")
@@ -411,7 +416,7 @@ class Conexion:
             raise FalloH2(PROTOCOLO, "RST_STREAM sobre la conexión")
         if len(carga) != 4:
             raise FalloH2(TAMANO, "RST_STREAM que no mide cuatro")
-        if id > self.ultimo:
+        if id > self.ultimo or not id % 2:
             raise FalloH2(PROTOCOLO, "RST_STREAM de un flujo que no ha existido")
         if id in self.flujos:
             self._olvidar(id, False)
@@ -452,7 +457,7 @@ class Conexion:
         if id <= self.ultimo:
             raise FalloH2(PROTOCOLO, "identificador de flujo que no avanza")
         flujo = Flujo(self.inicial, self.ahora)
-        if len(self.flujos) >= FLUJOS:
+        if len(self.flujos) + self.huerfanos >= FLUJOS:
             flujo.malformado, flujo.por = True, RECHAZADO
         else:
             self.control = 0
@@ -481,6 +486,8 @@ class Conexion:
     def _terminar(self, bloque):
         campos = self.hpack.decodificar(bytes(bloque.fragmento))
         id, flujo = bloque.id, bloque.flujo
+        if self.flujos.get(id) is not flujo:
+            return
         if flujo.malformado:
             if flujo.por is not None:
                 self._cortar(id, flujo.por)
@@ -584,7 +591,7 @@ class Conexion:
             self.servidor.obreros.release()
         if not self.viva:
             return
-        self.hechas.put((id, *resultado))
+        self.hechas.put((id, len(peticion.cuerpo), *resultado))
         try:
             self.campana.send(b"\0")
         except OSError:
@@ -595,6 +602,7 @@ class Conexion:
         if flujo is None:
             return
         flujo.atendiendo = False
+        flujo.cuerpo = bytearray()
         if bloque is None:
             self._cancelar(id, INTERNO)
             return
@@ -640,8 +648,11 @@ class Conexion:
         flujo = self.flujos.pop(id, None)
         if flujo is not None:
             if flujo.respuesta is not None:
-                self.retenido -= len(flujo.respuesta)
-            self.guardado -= len(flujo.cuerpo)
+                self.retenido -= len(flujo.respuesta) - flujo.desde
+            if flujo.atendiendo:
+                self.huerfanos += 1
+            else:
+                self.guardado -= len(flujo.cuerpo)
         self.cerrados[id] = nuestro
         if len(self.cerrados) > RECUERDO:
             del self.cerrados[next(iter(self.cerrados))]
@@ -660,6 +671,8 @@ class Conexion:
                 flujo.desde += n
                 flujo.ventana -= n
                 self.ventana -= n
+                self.retenido -= n
+                self.control = 0
                 movido = True
                 if fin:
                     self._olvidar(id, False)
@@ -675,11 +688,13 @@ class Conexion:
 
 
 def contestar(servidor, peticion, inicio):
-    respuesta, bloque, _ = servidor._contestar(peticion, inicio,
-                                               lambda respuesta, _: codificar(campos_h2(respuesta)))
-    if peticion.verbo == "HEAD" or respuesta.estado in (204, 304):
-        return bloque, b""
-    return bloque, respuesta.cuerpo
+    respuesta, preparada = servidor._contestar(peticion, inicio, preparar)
+    return preparada or preparar(respuesta, False)
+
+
+def preparar(respuesta, sin_cuerpo):
+    sin_cuerpo = sin_cuerpo or respuesta.estado in (204, 304)
+    return codificar(campos_h2(respuesta)), b"" if sin_cuerpo else respuesta.cuerpo
 
 
 def campos_h2(respuesta):
@@ -721,9 +736,9 @@ def recortar(tipo, banderas, carga):
 
 
 def validar(campos):
-    pseudo, normal, largos = {}, False, []
+    pseudo, normal, largos, hosts = {}, False, [], 0
     for nombre, valor in campos:
-        if CONTROL.search(valor):
+        if CONTROL.search(valor) or valor != valor.strip(" \t"):
             return False
         if nombre.startswith(":"):
             if normal or nombre in pseudo or nombre not in PSEUDO:
@@ -736,14 +751,15 @@ def validar(campos):
             return False
         if nombre == "content-length":
             largos.append(valor)
-    if not {":method", ":scheme", ":path"} <= pseudo.keys() or not pseudo[":path"]:
+        hosts += nombre == "host"
+    if not {":method", ":scheme", ":path"} <= pseudo.keys() or not pseudo[":path"] or hosts > 1:
         return False
     if not largos:
         return None
-    elementos = {v.strip(" \t") for v in ",".join(largos).split(",")}
-    if len(elementos) != 1 or not DIGITOS.fullmatch(next(iter(elementos))):
+    try:
+        return contar(largos)
+    except Rechazo:
         return False
-    return int(elementos.pop())
 
 
 def peticion_de(campos, cliente):
