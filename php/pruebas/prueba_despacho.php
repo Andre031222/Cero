@@ -111,6 +111,14 @@ function prueba_cabecera_de_respuesta_con_salto_de_linea_es_500(): void
     cierto($c->cerrando, 'y la conexión se cierra');
 }
 
+function prueba_nombre_de_cabecera_de_respuesta_con_salto_al_final_es_500(): void
+{
+    $servidor = callado()->get('/x', fn() => new Respuesta(200, [["X-A\n", 'v']]));
+    [$salida] = conversar("GET /x HTTP/1.1\r\nHost: x\r\n\r\n", $servidor);
+    igual([500], estados($salida));
+    cierto(!str_contains($salida, "X-A\n"), 'el nombre no sale');
+}
+
 function prueba_rut_025_el_500_del_serializador_tambien_nombra_la_ruta(): void
 {
     $servidor = callado()->get('/x', fn() => new Respuesta(200, [['X-A', "a\x01b"]]));

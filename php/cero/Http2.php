@@ -90,7 +90,7 @@ const LLENO = 131072;
 const TOPE = 524288;
 const DE_CONEXION = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'];
 const PSEUDO = [':method', ':scheme', ':path', ':authority'];
-const NOMBRE = '/^[!#$%&\'*+\-.^_`|~0-9a-z]+$/';
+const NOMBRE = '/^[!#$%&\'*+\-.^_`|~0-9a-z]+$/D';
 
 final class Http2 extends Enlace
 {

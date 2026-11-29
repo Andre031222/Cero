@@ -126,6 +126,11 @@ function prueba_h2_019_un_nombre_con_mayusculas_es_malformado(): void
     corta(cab(1, bloque(extra: [['X-Grande', '1']])), 1, PROTOCOLO, 'X-Grande');
 }
 
+function prueba_h2_019_un_nombre_con_salto_al_final_es_malformado(): void
+{
+    corta(cab(1, bloque(extra: [["x-a\n", 'v']])), 1, PROTOCOLO, 'x-a con LF');
+}
+
 function prueba_h2_020_faltan_pseudo_campos(): void
 {
     foreach ([':method', ':scheme', ':path'] as $falta) {

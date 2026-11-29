@@ -7,7 +7,7 @@ const LINEA = 8192;
 const CABECERAS = 100;
 const CABEZA = 65536;
 const CUERPO = 10 * 1024 * 1024;
-const TOKEN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/';
+const TOKEN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/D';
 const CONTROL = '/[\x00-\x08\x0a-\x1f\x7f]/';
 
 function cabeza(string $entrada): ?array
