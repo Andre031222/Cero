@@ -15,6 +15,7 @@ from cero.respuesta import Respuesta
 from cero.servidor import Servidor
 
 VENTANA_INICIAL, MAX_FLUJOS, MAX_LISTA = 0x4, 0x3, 0x6
+CONTADAS = []
 
 
 def ajuste(id, valor):
@@ -49,6 +50,8 @@ def servidor_de_prueba(**ajustes):
     r.ruta("POST", "/eco", lambda p: p.cuerpo)
     r.ruta("GET", "/grande", lambda p: b"x" * (1 << 20))
     r.ruta("GET", "/lento", lambda p: time.sleep(float(p.consulta or "0.3")))
+    r.ruta("POST", "/lento", lambda p: time.sleep(float(p.consulta or "0.3")))
+    r.ruta("POST", "/contar", lambda p: CONTADAS.append(p.cuerpo))
     r.ruta("GET", "/cabeceras", lambda p: {n: v for n, v in p.cabeceras})
     r.ruta("GET", "/mayus", lambda p: Respuesta(200, [("X-Mayus", "1"), ("Connection", "close"),
                                                          ("Keep-Alive", "5"), ("Upgrade", "h2c"),
@@ -99,6 +102,7 @@ class Cliente:
         self.tramas = []
         self.pendiente = None
         self.credito = False
+        self.envio = {}
         self.s.sendall(PREAMBULO + trama(SETTINGS, 0, 0, ajustes) if inicio is None else inicio)
         if leer_settings:
             primera = self.leer(5)
@@ -144,6 +148,8 @@ class Cliente:
         if tipo == GOAWAY:
             self.adios = struct.unpack(">I", carga[4:8])[0]
             return
+        if tipo == WINDOW_UPDATE:
+            self.envio[id] = self.envio.get(id, 65535) + struct.unpack(">I", carga)[0]
         if not id:
             return
         flujo = self.flujo(id)
@@ -163,6 +169,23 @@ class Cliente:
             flujo.fin = bool(banderas & FIN_FLUJO)
             if self.credito and carga:
                 self.mandar(ventana(0, len(carga)), ventana(id, len(carga)))
+
+    def subir(self, id, cuerpo, segundos=10):
+        flujo, mandados = self.flujo(id), 0
+        hasta = time.monotonic() + segundos
+        while mandados < len(cuerpo) and flujo.estado is None and flujo.corte is None and self.adios is None:
+            n = min(TRAMA, len(cuerpo) - mandados, self.envio.get(0, 65535), self.envio.get(id, 65535))
+            if not n:
+                if time.monotonic() >= hasta or self.cerrada:
+                    return mandados
+                self.leer(0.2)
+                continue
+            fin = FIN_FLUJO if mandados + n == len(cuerpo) else 0
+            self.mandar(datos(id, cuerpo[mandados:mandados + n], fin))
+            mandados += n
+            self.envio[0] = self.envio.get(0, 65535) - n
+            self.envio[id] = self.envio.get(id, 65535) - n
+        return mandados
 
     def esperar(self, condicion, segundos=3):
         hasta = time.monotonic() + segundos
@@ -503,20 +526,7 @@ class Comportamiento(Base):
         c = self.cliente()
         cuerpo = bytes(range(256)) * 1024
         c.mandar(cab(1, bloque("/eco", "POST"), FIN_CABECERAS))
-        mandados = 0
-        credito = {0: 65535, 1: 65535}
-        while mandados < len(cuerpo):
-            n = min(TRAMA, len(cuerpo) - mandados, credito[0], credito[1])
-            if n:
-                c.mandar(datos(1, cuerpo[mandados:mandados + n], FIN_FLUJO if mandados + n == len(cuerpo) else 0))
-                mandados += n
-                credito[0] -= n
-                credito[1] -= n
-                continue
-            t = c.leer()
-            self.assertIsNotNone(t)
-            if t[0] == WINDOW_UPDATE:
-                credito[t[2]] += struct.unpack(">I", t[3])[0]
+        self.assertEqual(c.subir(1, cuerpo), len(cuerpo))
         c.credito = True
         self.assertEqual(bytes(c.respuesta(1).cuerpo), cuerpo)
 
@@ -538,13 +548,21 @@ class Inundaciones(Base):
         self.rompe(trama(SETTINGS, 0, 0, b"") * 1100, CALMA)
         self.rompe(trama(0xEE, 0, 0, b"") * 1100, CALMA)
 
-    def test_h2_038_el_credito_con_un_flujo_vivo_no_es_control(self):
+    def test_h2_038_el_credito_que_no_mueve_datos_es_control_aunque_haya_un_flujo_vivo(self):
         c = self.cliente(ajuste(VENTANA_INICIAL, 0))
         c.mandar(cab(1, bloque("/grande")))
         self.assertTrue(c.esperar(lambda: c.flujo(1).estado == 200))
         c.mandar(ventana(0, 1) * 1500)
-        c.leer(0.5)
+        self.assertEqual(c.goaway(), CALMA)
+
+    def test_h2_038_el_credito_de_una_descarga_no_es_control(self):
+        c = self.cliente(ajuste(VENTANA_INICIAL, 1))
+        c.mandar(cab(1, bloque("/grande")))
+        while c.adios is None and not c.flujo(1).fin and len(c.flujo(1).cuerpo) < 1500:
+            c.mandar(ventana(0, 1), ventana(1, 1))
+            c.leer(1)
         self.assertIsNone(c.adios)
+        self.assertGreaterEqual(len(c.flujo(1).cuerpo), 1500)
 
     def test_h2_038_los_flujos_rechazados_no_reinician_el_control(self):
         c = self.cliente()
@@ -649,6 +667,78 @@ class Plazos(Base):
         c = self.cliente()
         c.mandar(cab(1, bloque(), FIN_FLUJO))
         self.assertEqual(c.goaway(), CALMA)
+
+
+class Presupuestos(Base):
+
+    ajustes = {"en_vuelo": 1536 * 1024, "limite_cuerpo": 400_000}
+
+    def test_h2_054_lo_ya_mandado_no_cuenta_en_el_presupuesto(self):
+        c = self.cliente(ajuste(VENTANA_INICIAL, 0))
+        c.mandar(cab(1, bloque("/grande")))
+        self.assertTrue(c.esperar(lambda: c.flujo(1).estado == 200))
+        c.mandar(ventana(0, 800_000), ventana(1, 800_000))
+        self.assertTrue(c.esperar(lambda: len(c.flujo(1).cuerpo) >= 800_000, 5))
+        c.mandar(cab(3, bloque("/grande")))
+        self.assertTrue(c.esperar(lambda: c.flujo(3).estado == 200 or c.adios is not None))
+        self.assertIsNone(c.adios)
+
+    def test_el_cuerpo_que_retiene_un_hilo_sigue_contando_tras_anular_su_flujo(self):
+        c = self.cliente()
+        cuerpo = b"x" * 390_000
+        for id in (1, 3, 5, 7):
+            c.mandar(cab(id, bloque("/lento?1", "POST"), FIN_CABECERAS))
+            self.assertEqual(c.subir(id, cuerpo), len(cuerpo))
+            c.mandar(anular(id))
+        c.mandar(cab(9, bloque("/eco", "POST"), FIN_CABECERAS))
+        c.subir(9, cuerpo)
+        self.assertEqual(c.respuesta(9).estado, 503)
+        time.sleep(1.2)
+        c.mandar(cab(11, bloque("/eco", "POST"), FIN_CABECERAS))
+        c.subir(11, cuerpo)
+        c.credito = True
+        self.assertEqual(len(c.respuesta(11).cuerpo), len(cuerpo))
+
+    def test_h2_046_los_hilos_de_flujos_anulados_cuentan_en_el_tope(self):
+        c = self.cliente()
+        c.mandar(*(cab(id, bloque("/lento?1")) + anular(id) for id in range(1, 2 * FLUJOS, 2)))
+        c.mandar(cab(2 * FLUJOS + 1, bloque()))
+        self.assertEqual(c.corte(2 * FLUJOS + 1), RECHAZADO)
+        time.sleep(1.2)
+        c.mandar(cab(2 * FLUJOS + 3, bloque()))
+        self.assertEqual(c.respuesta(2 * FLUJOS + 3).estado, 200)
+
+
+class TrailersTardios(Base):
+
+    ajustes = {"plazo_cuerpo": 0.3, "plazo_cabecera": 3}
+
+    def test_unos_trailers_que_terminan_tras_el_408_no_corren_la_accion(self):
+        CONTADAS.clear()
+        c = self.cliente()
+        trailers = codificar([("x-t", "v")])
+        c.mandar(cab(1, bloque("/contar", "POST"), FIN_CABECERAS), datos(1, b"a", 0),
+                 cab(1, trailers[:1], FIN_FLUJO))
+        self.assertEqual(c.respuesta(1).estado, 408)
+        c.mandar(trama(CONTINUATION, FIN_CABECERAS, 1, trailers[1:]))
+        c.mandar(cab(3, bloque()))
+        self.assertEqual(c.respuesta(3).estado, 200)
+        self.assertIsNone(c.adios)
+        self.assertEqual(CONTADAS, [])
+
+
+class Validacion(Base):
+
+    def test_h2_019_un_valor_con_espacio_alrededor_es_malformado(self):
+        self.corta(cab(1, bloque(extra=[("x-a", " 1")])), 1, PROTOCOLO)
+        self.corta(cab(1, bloque(extra=[("x-a", "1\t")])), 1, PROTOCOLO)
+
+    def test_h2_022_dos_host_son_malformados(self):
+        self.corta(cab(1, bloque(extra=[("host", "a"), ("host", "b")])), 1, PROTOCOLO)
+
+    def test_h2_045_un_flujo_par_no_ha_existido(self):
+        self.rompe(cab(3, bloque("/lento")) + anular(2), PROTOCOLO)
+        self.rompe(cab(3, bloque("/lento")) + ventana(2, 1), PROTOCOLO)
 
 
 class Ascenso(Base):
