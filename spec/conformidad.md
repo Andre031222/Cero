@@ -67,6 +67,11 @@ Aquí es donde vive el *request smuggling*, y por eso los cinco son rechazos y n
 | `HTTP-020` | `chunked` DEBE ser la última codificación de la lista; en cualquier otra posición NO DEBE admitirse. | 9112 §7.1 |
 | `HTTP-021` | Un tamaño de trozo que no es hexadecimal NO DEBE admitirse. | 9112 §7.1 |
 | `HTTP-022` | Una petición `chunked` bien formada DEBE atenderse. | 9112 §7.1 |
+| `HTTP-029` | Una petición HTTP/1.0 con `Transfer-Encoding` DEBE tratarse como de encuadre dudoso: tras responderla, la conexión DEBE cerrarse aunque pida `keep-alive`. | 9112 §6.1 |
+
+`HTTP-029` cierra la puerta que deja un intermediario que habla HTTP/1.0: no entiende
+`Transfer-Encoding`, lee el cuerpo de otra manera y lo que sobra puede llegar como la petición
+siguiente. Sin conexión no hay petición siguiente.
 
 ## Plazos y topes
 

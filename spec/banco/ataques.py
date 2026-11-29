@@ -562,6 +562,25 @@ def http_027_menudos(puerto: int):
                 f"{linea or 'sin respuesta'}, la memoria crece {mib(crece)} (tope {mib(HOLGURA)})")
 
 
+def http_029(puerto: int):
+    with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+        s.sendall(b"POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n"
+                  b"5\r\nhola!\r\n0\r\n\r\n")
+        cabeza, _ = leer_respuesta(s)
+        if not cabeza.startswith(b"HTTP/1."):
+            return False, f"no responde a la petición: {cabeza[:60]!r}"
+        linea = cabeza.split(b"\r\n")[0].decode(errors="replace")
+        s.settimeout(INACTIVIDAD / 2)
+        try:
+            s.sendall(b"GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+            otra = s.recv(12)
+        except socket.timeout:
+            return False, f"{linea}, y la conexión sigue abierta"
+        except OSError:
+            otra = b""
+    return otra == b"", f"{linea}, y {'atiende otra petición' if otra else 'cierra la conexión'}"
+
+
 def subida_legitima(puerto: int):
     total = 4 << 20
     with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
@@ -623,6 +642,7 @@ VECTORES = [
     ("HTTP-027", "2 MiB en trozos de un octeto no multiplican la memoria", http_027_menudos),
     ("HTTP-027", "cuerpos anunciados y sin mandar no dejan sin sitio a otro cliente", otros_siguen),
     ("HTTP-027", "legítimo: 4 MiB con Content-Length y en trozos de 64 KiB vuelven enteros", subida_legitima),
+    ("HTTP-029", "HTTP/1.0 con Transfer-Encoding: la conexión se cierra tras responder", http_029),
 ]
 
 
