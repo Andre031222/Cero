@@ -80,7 +80,7 @@ public final class Nuevo {
         System.out.println("  " + Idioma.t("nuevo-xmx-3"));
     }
 
-    private static int descomprimir(byte[] zip, Path destino) throws IOException {
+    static int descomprimir(byte[] zip, Path destino) throws IOException {
         int archivos = 0;
         try (var entrada = new ZipInputStream(new ByteArrayInputStream(zip))) {
             for (ZipEntry entrada2; (entrada2 = entrada.getNextEntry()) != null; ) {

@@ -82,8 +82,6 @@ public final class GeneradorProyecto {
                                 </configuration>
                             </plugin>
 
-                            <!-- Las dos cosas que hacen que `java -jar` funcione: las dependencias
-                                 al lado del jar, y un manifiesto que las nombre. -->
                             <plugin>
                                 <groupId>org.apache.maven.plugins</groupId>
                                 <artifactId>maven-dependency-plugin</artifactId>
@@ -157,8 +155,7 @@ public final class GeneradorProyecto {
     }
 
     private static String propiedades(Peticion p) {
-        String base = "server.port = 8080\n";
-        return base + switch (p.motor()) {
+        return switch (p.motor()) {
             case "postgresql" -> "db.url = jdbc:postgresql://localhost:5432/" + p.artefacto() + "\n"
                     + "db.user = postgres\ndb.password =\n";
             case "mysql" -> "db.url = jdbc:mysql://localhost:3306/" + p.artefacto() + "\n"
@@ -176,12 +173,10 @@ public final class GeneradorProyecto {
                 
                 public final class App {
 
-                    void main(String[] args) throws Exception {
+                    void main() {
                         Cero.app()
-                           .port(args.length > 0 ? Integer.parseInt(args[0]) : 8080)
                            .controllers(InicioController.class)
-                           .start()
-                           .await();
+                           .listen();
                     }
                 }
                 """.formatted(p.paquete());
@@ -221,11 +216,12 @@ public final class GeneradorProyecto {
 
                 ```bash
                 mvn package
-                java -jar target/%s.jar        # y en otro puerto:  java -jar target/%s.jar 9090
+                java -jar target/%s.jar        # y en otro puerto:  PUERTO=9090 java -jar target/%s.jar
                 ```
 
-                Arranca en el puerto 8080. Sin contenedor de servlets y sin dependencias
-                externas más allá del driver JDBC si usas base de datos.
+                Arranca en el puerto 8080, o en el de `PUERTO`, y atiende en `127.0.0.1`. Sin
+                contenedor de servlets y sin dependencias externas más allá del driver JDBC si
+                usas base de datos.
 
                 Necesita Cero en tu repositorio local de Maven:
 

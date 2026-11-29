@@ -62,19 +62,12 @@ final class Frontend {
 
                 public final class App {
 
-                    void main(String[] args) throws Exception {
+                    void main() {
                         Cero.app()
-                           .port(args.length > 0 ? Integer.parseInt(args[0]) : 8080)
-                           // En desarrollo el frontend corre en su propio puerto, así que es otro
-                           // origen. En producción van en el mismo jar y esto no interviene.
                            .use(Cors.allowing("http://localhost:5173", "http://localhost:3000"))
                            .controllers(InicioController.class)
-                           // spa() devuelve index.html en las rutas que no son archivos, para que
-                           // un router de navegador funcione al entrar directo. Con una
-                           // exportación estática que ya trae un archivo por ruta, se puede quitar.
                            .fallback(StaticFiles.fromClasspath("front").spa())
-                           .start()
-                           .await();
+                           .listen();
                     }
                 }
                 """.formatted(p.paquete());

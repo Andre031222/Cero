@@ -10,11 +10,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import javax.tools.ToolProvider;
 
 final class TestSuite {
 
@@ -51,6 +53,7 @@ final class TestSuite {
 
         arrancaSolo(salida);
         generaProyectoSinVistas();
+        laPlantillaEsLaFormaCorta();
 
         comprobar("sin clase principal no se empaqueta", lanza(() -> Packager.conMain("  ")));
         comprobar("sin entradas tampoco", lanza(() -> {
@@ -90,6 +93,46 @@ final class TestSuite {
         comprobar("generaProyectoSinVistas: el pom solo depende de cero-core",
                 pom.contains("<artifactId>cero-core</artifactId>")
                         && pom.split("<dependency>", -1).length == 2);
+    }
+
+    private static void laPlantillaEsLaFormaCorta() throws Exception {
+        var peticion = GeneradorProyecto.Peticion.de("com.ejemplo", "mi-app", "Mi app", "ninguno");
+        Path raiz = Path.of("target", "plantilla");
+        borrar(raiz);
+        Path sola = raiz.resolve("sola");
+        Nuevo.descomprimir(GeneradorProyecto.construir(peticion), sola);
+        Path conFront = raiz.resolve("con-front");
+        Nuevo.descomprimir(GeneradorProyecto.construir(peticion), conFront);
+        Frontend.cablearBackend(conFront, peticion);
+
+        for (Path proyecto : List.of(sola, conFront)) {
+            Path fuentes = proyecto.resolve("src/main/java/com/ejemplo/miapp");
+            String app = Files.readString(fuentes.resolve("App.java"));
+            String que = proyecto.getFileName() + ": ";
+            comprobar(que + "App arranca con listen()", app.contains(".listen();"));
+            comprobar(que + "sin start().await() ni el puerto a mano",
+                    !app.contains(".start()") && !app.contains(".await()") && !app.contains(".port("));
+            comprobar(que + "sin comentarios", app.lines().map(String::strip)
+                    .noneMatch(linea -> linea.startsWith("//") || linea.startsWith("/*")));
+            int salida = ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                    "-d", proyecto.resolve("clases").toString(),
+                    "-cp", System.getProperty("java.class.path"),
+                    fuentes.resolve("App.java").toString(), fuentes.resolve("InicioController.java").toString());
+            comprobar(que + "y compila contra este cero-core", salida == 0);
+        }
+        comprobar("el pom generado no lleva comentarios",
+                !Files.readString(sola.resolve("pom.xml")).contains("<!--"));
+    }
+
+    private static void borrar(Path raiz) throws IOException {
+        if (!Files.exists(raiz)) {
+            return;
+        }
+        try (var todos = Files.walk(raiz)) {
+            for (Path p : todos.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
+        }
     }
 
     private static void arrancaSolo(Path jar) throws Exception {
