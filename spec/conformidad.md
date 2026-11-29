@@ -131,12 +131,19 @@ cierre para saber dónde acaba la respuesta se queda esperando hasta el plazo de
 | # | Requisito | RFC |
 |---|---|---|
 | `HTTP-031` | `escuchar()` sin puerto DEBE tomarlo de la variable de entorno `PUERTO`, que DEBE ser solo dígitos ASCII con un valor de 1 a 65535, sin signo ni espacios. Cualquier otro valor, también el vacío, DEBE rechazarse al arrancar con un mensaje que nombre `PUERTO`, y el servidor no llega a escuchar. Sin `PUERTO`, DEBE escuchar en `127.0.0.1:8080`. | 6335 §6 |
+| `HTTP-032` | Al recibir `SIGTERM`, el servidor DEBE dejar de aceptar conexiones, DEBE terminar las peticiones que ya estaba leyendo o atendiendo dentro del margen de apagado configurado, 10 s por defecto, y DEBE salir con código 0 en cuanto acaben o se agote el margen. Una petición que ya empezó a llegar NO DEBE perderse por la parada. | 9112 §9.6 |
 
 `HTTP-031` es la regla 2 de la ley de la simplicidad hecha comprobable, y falla por el mismo lado
 que `HTTP-025`: `+8080`, ` 8080` o `٨٠٨٠` pasan por número en más de una biblioteca estándar, y
 `0` pide un puerto cualquiera. El banco arranca el servidor de conformidad sin argumentos, con nueve
 valores malos y con uno bueno. Lo que pasa sin `PUERTO` no lo comprueba, para no ocupar el 8080
 de la máquina.
+
+`HTTP-032` es lo que hace `docker stop`, systemd o Kubernetes al desplegar una versión nueva:
+mandan `SIGTERM` y, pasado un tiempo, `SIGKILL`. Un servidor que muere con la primera señal corta
+las peticiones a medias en cada despliegue. El banco manda la mitad de un cuerpo a `/eco`, la
+señal, y la otra mitad un tercio de plazo después: la conexión nueva tiene que rechazarse, el eco
+tiene que volver entero y el proceso tiene que salir con 0.
 
 ## Lo que falta en este bloque
 

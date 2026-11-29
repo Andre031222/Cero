@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -685,6 +686,43 @@ def http_031(orden: list[str]):
                  f"con PUERTO={puerto} {'escucha' if oye else 'no escucha'} en 127.0.0.1")
 
 
+def http_032(orden: list[str]):
+    puerto = libre()
+    proceso = subprocess.Popen(orden + [str(puerto), str(int(PLAZO * 1000))],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cabeza = cuerpo = b""
+    cerrado, codigo = False, None
+    try:
+        hasta = time.monotonic() + 60
+        while not escucha(puerto):
+            if proceso.poll() is not None or time.monotonic() > hasta:
+                return False, "el servidor no llegó a escuchar"
+            time.sleep(0.2)
+        with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+            s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhola,")
+            time.sleep(PLAZO / 8)
+            proceso.send_signal(signal.SIGTERM)
+            time.sleep(PLAZO / 3)
+            cerrado = not escucha(puerto)
+            try:
+                s.sendall(b"adios")
+                cabeza, cuerpo = leer_respuesta(s)
+            except OSError:
+                pass
+        try:
+            codigo = proceso.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        proceso.kill()
+        proceso.wait()
+    termina = cabeza.startswith(b"HTTP/1.1 200") and cuerpo == b"hola,adios"
+    ok = cerrado and termina and codigo == 0
+    return ok, (f"SIGTERM con una petición a medias: {'deja' if cerrado else 'no deja'} de aceptar, "
+                f"{'la termina' if termina else 'no la termina'} y "
+                f"{'sigue corriendo' if codigo is None else f'sale con {codigo}'}")
+
+
 VECTORES = [
     ("H2-050", "más de 256 campos, con cookies partidas", h2_050),
     ("H2-051", "el tope de lista anunciado es el que se aplica", h2_051),
@@ -760,7 +798,12 @@ def main() -> int:
     print(f"        {detalle}")
     fallos += not ok
 
-    total = len(VECTORES) + 2 - omitidos - sin_medir
+    ok, detalle = http_032(orden)
+    print(f'  {"ok  " if ok else "FALLA"} {"HTTP-032":<9} SIGTERM: deja de aceptar, termina lo que tiene y sale con 0')
+    print(f"        {detalle}")
+    fallos += not ok
+
+    total = len(VECTORES) + 3 - omitidos - sin_medir
     print(f"\n{total} vectores · {total - fallos} pasan · {fallos} fallan")
     if omitidos:
         print(f"{omitidos} de HTTP/2 no aplican: la implementación todavía no habla h2")
