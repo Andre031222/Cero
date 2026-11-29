@@ -52,7 +52,7 @@ final class ValidationTests {
     }
 
     private static void valido() {
-        var completo = new Registro("Ana", "ana@unap.edu.pe", "unaclave123", 30, "admin", "12345678");
+        var completo = new Registro("Ana", "ana@example.org", "unaclave123", 30, "admin", "12345678");
         Check.that("un registro correcto pasa", Validation.valid(completo));
         Check.equal("y no reporta problemas", Validation.problems(completo).size(), 0);
         Check.that("check no lanza", noLanza(() -> Validation.check(completo)));

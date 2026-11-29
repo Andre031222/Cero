@@ -32,8 +32,8 @@ final class MailTests {
             Mail.smtp("127.0.0.1", servidor.puerto())
                     .startTls(false)
                     .credentials("andre", "secreta")
-                    .from("Portal <no-responder@unap.edu.pe>")
-                    .send(Mail.Mensaje.texto("alguien@unap.edu.pe", "Recibido", "Gracias."));
+                    .from("Portal <no-responder@example.org>")
+                    .send(Mail.Mensaje.texto("alguien@example.org", "Recibido", "Gracias."));
 
             List<String> dicho = servidor.recibido();
             Check.that("saluda con EHLO", dicho.stream().anyMatch(l -> l.startsWith("EHLO")));
@@ -41,13 +41,13 @@ final class MailTests {
             Check.that("manda el usuario en base64", dicho.contains("YW5kcmU="));
             Check.that("y la clave", dicho.contains("c2VjcmV0YQ=="));
             Check.that("usa la dirección, no el nombre visible",
-                    dicho.contains("MAIL FROM:<no-responder@unap.edu.pe>"));
-            Check.that("y el destinatario", dicho.contains("RCPT TO:<alguien@unap.edu.pe>"));
+                    dicho.contains("MAIL FROM:<no-responder@example.org>"));
+            Check.that("y el destinatario", dicho.contains("RCPT TO:<alguien@example.org>"));
             Check.that("se despide", dicho.contains("QUIT"));
 
             String cuerpo = servidor.mensaje();
             Check.that("el From lleva el nombre visible",
-                    cuerpo.contains("From: Portal <no-responder@unap.edu.pe>"));
+                    cuerpo.contains("From: Portal <no-responder@example.org>"));
             Check.that("declara UTF-8", cuerpo.contains("charset=UTF-8"));
             Check.that("y va el texto", cuerpo.contains("Gracias."));
         }

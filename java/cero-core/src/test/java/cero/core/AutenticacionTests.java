@@ -150,7 +150,7 @@ final class AutenticacionTests {
                                     "iss", "https://accounts.google.com",
                                     "aud", idCliente,
                                     "sub", "108123456789",
-                                    "email", "andre@unap.edu.pe",
+                                    "email", "ana@example.org",
                                     "email_verified", true,
                                     "name", "Richar Andre",
                                     "picture", "https://foto/andre.jpg",
@@ -175,7 +175,7 @@ final class AutenticacionTests {
             OAuth.Identidad quien = cliente.intercambiar("codigo-de-google", salida.verificador());
 
             Check.equal("el canje devuelve el sujeto", quien.sujeto(), "108123456789");
-            Check.equal("y el correo", quien.correo(), "andre@unap.edu.pe");
+            Check.equal("y el correo", quien.correo(), "ana@example.org");
             Check.that("marcado como verificado", quien.correoVerificado());
             Check.equal("y el nombre", quien.nombre(), "Richar Andre");
             Check.equal("y la foto", quien.foto(), "https://foto/andre.jpg");
@@ -183,7 +183,7 @@ final class AutenticacionTests {
             Check.that("y el id_token", quien.idToken() != null);
 
             Check.equal("se convierte en Principal",
-                    quien.comoPrincipal("alumno").id(), "andre@unap.edu.pe");
+                    quien.comoPrincipal("alumno").id(), "ana@example.org");
             Check.that("con sus roles",
                     quien.comoPrincipal("alumno").hasRole("alumno"));
 

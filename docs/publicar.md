@@ -254,7 +254,6 @@ exige. Es lo que se corrió al preparar la 0.6.0.
 
 ```
 rsa4096/5A1974A4F17D56AC
-Richar Andre Vilca-Solorzano <andrevilcasolorzano@gmail.com>
 ```
 
 Ese identificador es **público** y no es ninguna contraseña: es lo que se manda a los servidores
