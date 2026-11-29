@@ -264,7 +264,10 @@ punto que emite la cookie la vea. `token_csrf()` lo pide la aplicación porque e
 obligaría a abrir sesión a todo el que pase, y abre sesión porque un token sin sesión no protege.
 Un `Fallo` con estado declarado conserva su mensaje (`RUT-026`); un 5xx no (`RUT-024`). `EnRespuesta`
 tiene dos implementaciones y no tres: una para `Result<Respuesta, Respuesta>` haría ambiguo el
-error de cualquier acción con `?`.
+error de cualquier acción con `?`. Un `panic!` en una acción o en un middleware se atrapa con
+`catch_unwind` alrededor de la cadena y sale por el mismo camino que un `Fallo::interno`: 500 con
+la ruta y sin el mensaje, que va al registro; si hay `al_fallar`, decide él. En HTTP/1.1 la
+conexión sigue; en HTTP/2 el flujo recibe su 500 (`tests/panico.rs`).
 
 **`peticion.rs`.** Cada rechazo cita el requisito que lo exige. Se lee de un lector que **se
 conserva entre peticiones**: uno nuevo por petición tira la siguiente de un cliente que las
@@ -287,7 +290,11 @@ navegador. El limitador usa solo el cliente como clave (`SEG-022`).
 
 **`observabilidad.rs`.** `vivo` no admite comprobaciones (`OBS-001`). Un error se registra con su tipo
 (`OBS-010`), que en Rust es el tipo estático. Las métricas van por patrón de ruta y no por URL
-(`OBS-014`): con la URL, `/usuarios/{id}` daría una serie por identificador.
+(`OBS-014`): con la URL, `/usuarios/{id}` daría una serie por identificador. Lo que no casa con
+ninguna ruta —un 404, un 405, lo que corta un filtro antes del router— va a una sola serie,
+`(sin ruta)`, como en Java, PHP y Python: el número de series lo fija la aplicación al declarar sus
+rutas y no quien manda caminos. Los percentiles salen de las últimas 1024 latencias de cada serie,
+como en PHP, así que la memoria de una serie no crece con las peticiones.
 
 **`sesion.rs`.** El identificador sale de la fuente del sistema operativo, que es lo que hace
 `SecureRandom` por debajo (`SES-002`). Una sesión rescatada de un almacén no nace sucia ni con

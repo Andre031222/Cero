@@ -253,6 +253,18 @@ En `spec/banco/ataques.py`, que arranca el binario él mismo y mide la RSS, Rust
 
     cd rust && cargo build --release --bin conforme && python3 ../spec/banco/ataques.py ./target/release/conforme
 
+Dos cambios de comportamiento en Rust, de la misma revisión:
+
+- **Un `panic!` en una acción o en un middleware es un 500.** Antes no se atrapaba: en HTTP/1.1
+  moría el hilo de la conexión y el cliente veía un cierre sin respuesta, y en HTTP/2 el flujo se
+  quedaba sin contestar. Ahora sale como cualquier `Fallo::interno`, con la ruta en el cuerpo, sin
+  el mensaje (`RUT-024`, `RUT-025`) y pasando por `al_fallar`; la conexión sigue.
+- **Las peticiones que no casan con ninguna ruta van a una sola serie de `Metricas`,
+  `(sin ruta)`**, como en Java. Antes cada 404 abría una serie con su camino, y quien mandara
+  caminos al azar hacía crecer las series sin tope (`OBS-014`). Y cada serie guardaba todas sus
+  latencias; ahora guarda las últimas 1024, de donde salen los percentiles (`OBS-015`). Quien
+  leía `m.peticiones("/lo/que/sea")` de un 404 tiene que leer `m.peticiones(SIN_RUTA)`.
+
 Lo que sigue sin tope en Rust, igual que en C++: no hay plazo para la petición entera. Cada
 lectura tiene `inactividad`, 120 s por omisión, así que un cliente que manda un octeto cada 119 s
 retiene su conexión y su hilo sin fin, y tampoco hay tope de conexiones por cliente. Arreglarlo
