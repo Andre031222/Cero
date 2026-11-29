@@ -1,6 +1,6 @@
 # Cero en C#
 
-Sexta implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10. Como las otras, se
+Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10. Como las otras, se
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
