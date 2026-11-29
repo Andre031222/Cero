@@ -1,7 +1,7 @@
-import { Servidor } from "cero"
+import { servidor } from "cero"
 
-await Servidor.vacio()
+await servidor()
   .get("/", () => ({ hola: "mundo" }))
   .get("/saludo/{nombre}", (p) => ({ saludo: `hola, ${p.variable("nombre")}` }))
   .post("/eco", (p) => p.json())
-  .escuchar(Number(process.env.PUERTO ?? 8080))
+  .escuchar()

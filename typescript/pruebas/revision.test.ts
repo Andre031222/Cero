@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import type { Socket } from "node:net"
 import { PassThrough } from "node:stream"
 import { test } from "node:test"
-import { Respuesta, Servidor } from "../cero/indice.ts"
+import { Respuesta, servidor } from "../cero/indice.ts"
 import { serializar } from "../cero/respuesta.ts"
 import { Acumulado, Lector } from "../cero/lector.ts"
 import { leerCuerpo } from "../cero/peticion.ts"
@@ -104,7 +104,7 @@ test("una acción que no termina pierde la conexión al pasar su plazo y libera 
     assert.ok(performance.now() - empezo >= 0.75 * 200)
     assert.equal((await pedir(p, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")).estado, 200)
   }, { plazoAccion: 200, maximoConexiones: 1 })
-  assert.throws(() => Servidor.vacio({ plazoAccion: 0 }), RangeError)
+  assert.throws(() => servidor({ plazoAccion: 0 }), RangeError)
 })
 
 test("una promesa rechazada que nadie espera no tumba el proceso", async () => {

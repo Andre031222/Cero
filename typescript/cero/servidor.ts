@@ -82,27 +82,33 @@ function despedir(socket: Socket, espera = 1000) {
   socket.end()
 }
 
+function puertoDelEntorno(): number {
+  const texto = process.env.PUERTO ?? "8080"
+  const puerto = Number(texto)
+  if (!/^[0-9]+$/.test(texto) || puerto > 65535) throw new RangeError(`PUERTO tiene que ser un número de 0 a 65535, y es ${texto}`)
+  return puerto
+}
+
+export function servidor(ajustes: Partial<Ajustes> = {}): Servidor {
+  return new Servidor(ajustes)
+}
+
 export class Servidor {
-  router: Router
+  router = new Router()
   ajustes: Ajustes
   anfitrion = "127.0.0.1"
   oyente: Server | undefined
   abiertas = new Set<Socket>()
   avisar = (mensaje: string, fallo?: unknown) => console.error(mensaje, ...(fallo === undefined ? [] : [fallo]))
 
-  constructor(router = new Router(), ajustes: Partial<Ajustes> = {}) {
-    this.router = router
+  constructor(ajustes: Partial<Ajustes> = {}) {
     this.ajustes = { ...DEFECTO, ...ajustes }
     for (const [nombre, valor] of Object.entries(this.ajustes)) {
       if (!(Number.isFinite(valor) && valor > 0)) throw new RangeError(`${nombre} tiene que ser mayor que 0, y es ${valor}`)
     }
   }
 
-  static vacio(ajustes: Partial<Ajustes> = {}): Servidor {
-    return new Servidor(new Router(), ajustes)
-  }
-
-  ruta(verbo: string, patron: string, accion: Accion): this {
+  private ruta(verbo: string, patron: string, accion: Accion): this {
     this.router.agregar(verbo, patron, accion)
     return this
   }
@@ -135,7 +141,7 @@ export class Servidor {
     }
   }
 
-  escuchar(puerto: number): Promise<number> {
+  escuchar(puerto = puertoDelEntorno()): Promise<number> {
     vigilarPromesasSueltas((mensaje) => this.avisar(mensaje))
     const oyente = createServer({ noDelay: true, allowHalfOpen: true },(socket) => this.conectar(socket))
     this.oyente = oyente

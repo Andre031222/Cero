@@ -15,27 +15,30 @@ HTTP/2.
 ## Cómo se usa
 
 ```ts
-import { Servidor } from "cero"
+import { servidor } from "cero"
 
-await Servidor.vacio()
+await servidor()
   .get("/", () => ({ hola: "mundo" }))
   .get("/saludo/{nombre}", (p) => ({ saludo: `hola, ${p.variable("nombre")}` }))
   .post("/eco", (p) => p.json())
-  .escuchar(Number(process.env.PUERTO ?? 8080))
+  .escuchar()
 ```
 
 Lo que devuelve una acción decide la respuesta: una `Respuesta` sale tal cual, una cadena como
 `text/plain`, unos octetos (`Buffer` o `Uint8Array`) como `application/octet-stream`, `undefined`
-como 204 y cualquier otro valor como JSON. Una acción puede ser `async`. `p.json()` lanza un
-`Rechazo(400)` si el cuerpo no es JSON, y un `Rechazo` con otro estado conserva ese estado y su
-mensaje. Cualquier otra excepción da 500 con `error interno en <verbo> <camino>` y el mensaje
+o `null` como 204 y cualquier otro valor, objeto o lista, como JSON. Una acción puede ser `async`.
+`p.json()` responde 400 por su cuenta si el cuerpo no es JSON, sin `try` en la aplicación, y un
+`Rechazo` con otro estado conserva ese estado y su mensaje. Cualquier otra excepción da 500 con `error interno en <verbo> <camino>` y el mensaje
 no sale del proceso: va a `servidor.avisar`, que por omisión escribe en stderr el verbo y el
 patrón, no el camino, que puede llevar datos personales.
 
-`escuchar` escucha en `127.0.0.1` y devuelve el puerto; con `.direccion("0.0.0.0")` atiende en
-todas las interfaces. `servidor.responder(peticion)` contesta sin socket, que es como se prueba el
+`escuchar()` atiende en `127.0.0.1`, en el puerto de la variable `PUERTO` o en el 8080, y devuelve
+el puerto; un `PUERTO` que no es un número de 0 a 65535 lanza `RangeError`. `escuchar(puerto)` usa
+otro, y con `.direccion("0.0.0.0")` atiende en todas las interfaces. `servidor` es lo único que
+hace falta traer: las rutas se encadenan sobre él con `get`, `post`, `put`, `delete` y `patch`, sin
+un enrutador aparte. `responder(peticion)` contesta sin socket, que es como se prueba el
 ruteo. Un patrón mal escrito, como `/saludo/{nombre` sin cerrar, falla en `get()`, antes de
-escuchar. Los plazos y topes se pasan en milisegundos a `Servidor.vacio({ ... })`:
+escuchar. Los plazos y topes se pasan en milisegundos a `servidor({ ... })`:
 
 | Ajuste | Por omisión | Qué limita |
 |---|---|---|
@@ -173,8 +176,8 @@ de cada una, en macOS 27.2.1 sobre arm64 con Node 26.13.1:
 
 | Aplicación | Cero | RSS en reposo |
 |---|---|---|
-| `app.js` | `dist/*.js` | **unos 44 MiB** (45 024, 45 232 y 44 944 KB) |
-| `app.ts` | `dist/*.js` | unos 69 MiB (70 448, 70 672 y 70 224 KB) |
+| `app.js` | `dist/*.js` | **unos 44 MiB** (44 992, 44 960 y 45 104 KB) |
+| `app.ts` | `dist/*.js` | unos 69 MiB (70 384, 70 576 y 70 240 KB) |
 | `app.ts` | `cero/*.ts` | unos 77 MiB (77 808, 79 136 y 79 072 KB) |
 
 ```bash

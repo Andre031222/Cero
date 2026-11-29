@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Patron, Router } from "../cero/indice.ts"
+import { Patron, Router } from "../cero/ruta.ts"
 
 const nada = () => undefined
 

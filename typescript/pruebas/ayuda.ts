@@ -1,5 +1,5 @@
 import { connect, type Socket } from "node:net"
-import { Servidor, type Ajustes } from "../cero/indice.ts"
+import { servidor, type Ajustes, type Servidor } from "../cero/indice.ts"
 
 export type Recibida = { estado: number; cabeza: string; cuerpo: Buffer }
 
@@ -74,11 +74,11 @@ export async function conServidor(
   prueba: (puerto: number) => Promise<void>,
   ajustes: Partial<Ajustes> = {},
 ) {
-  const servidor = preparar(Servidor.vacio(ajustes))
-  const puerto = await arrancar(servidor)
+  const preparado = preparar(servidor(ajustes))
+  const puerto = await arrancar(preparado)
   try {
     await prueba(puerto)
   } finally {
-    await servidor.cerrar()
+    await preparado.cerrar()
   }
 }

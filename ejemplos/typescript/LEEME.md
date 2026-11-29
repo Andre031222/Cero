@@ -36,13 +36,13 @@ El porqué está en [`typescript/LEEME.md`](../../typescript/LEEME.md#instalar).
 Y `app.ts`:
 
 ```ts
-import { Servidor } from "cero"
+import { servidor } from "cero"
 
-await Servidor.vacio()
+await servidor()
   .get("/", () => ({ hola: "mundo" }))
   .get("/saludo/{nombre}", (p) => ({ saludo: `hola, ${p.variable("nombre")}` }))
   .post("/eco", (p) => p.json())
-  .escuchar(Number(process.env.PUERTO ?? 8080))
+  .escuchar()
 ```
 
 Arrancarlo y probarlo:
@@ -73,8 +73,8 @@ Recién arrancado y sin peticiones, con Node 26.13.1 en macOS 27.2.1 sobre arm64
 
 | Arranque | RSS |
 |---|---|
-| `node app.js` | **unos 44 MiB** (45 024, 45 232 y 44 944 KB) |
-| `node app.ts` | unos 69 MiB (70 448, 70 672 y 70 224 KB) |
+| `node app.js` | **unos 44 MiB** (44 992, 44 960 y 45 104 KB) |
+| `node app.ts` | unos 69 MiB (70 384, 70 576 y 70 240 KB) |
 
 ```bash
 cp app.ts app.js

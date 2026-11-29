@@ -46,7 +46,7 @@ export class Respuesta {
 
 export function comoRespuesta(valor: unknown): Respuesta {
   if (valor instanceof Respuesta) return valor
-  if (valor === undefined) return new Respuesta(204)
+  if (valor === undefined || valor === null) return new Respuesta(204)
   if (typeof valor === "string") return Respuesta.texto(valor)
   if (valor instanceof Uint8Array) {
     const octetos = Buffer.from(valor.buffer, valor.byteOffset, valor.byteLength)

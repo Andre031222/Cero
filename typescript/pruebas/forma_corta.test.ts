@@ -1,17 +1,20 @@
 import assert from "node:assert/strict"
+import type { AddressInfo } from "node:net"
 import { test } from "node:test"
-import { Peticion, Rechazo, Respuesta, Servidor } from "../cero/indice.ts"
+import { Peticion, Rechazo, Respuesta, servidor } from "../cero/indice.ts"
 import { conServidor, pedir } from "./ayuda.ts"
 
 const BINARIO = Buffer.from(Array.from({ length: 256 }, (_, i) => i))
 
-function servidor() {
-  const s = Servidor.vacio()
+function deEjemplo() {
+  const s = servidor()
     .get("/", () => ({ hola: "mundo" }))
     .get("/saludo/{nombre}", (p) => ({ saludo: `hola, ${p.variable("nombre")}` }))
     .post("/eco", (p) => p.json())
     .get("/texto", () => "hola")
     .get("/nada", () => undefined)
+    .get("/nulo", () => null)
+    .get("/lista", () => [1, "dos"])
     .get("/lejos", () => Respuesta.redirigir("/aqui"))
     .get("/binario", () => BINARIO)
     .get("/tarde", async (p) => {
@@ -31,7 +34,7 @@ function servidor() {
 }
 
 const responder = (verbo: string, destino: string, cuerpo?: string) =>
-  servidor().responder(new Peticion(verbo, destino, [["Host", "x"]], Buffer.from(cuerpo ?? "")))
+  deEjemplo().responder(new Peticion(verbo, destino, [["Host", "x"]], Buffer.from(cuerpo ?? "")))
 
 const cabecera = (r: Respuesta, nombre: string) => r.cabeceras.find(([n]) => n.toLowerCase() === nombre)?.[1]
 
@@ -48,7 +51,7 @@ test("un cuerpo que no es JSON da 400", async () => {
 })
 
 test("un patrón mal escrito falla al registrarlo, antes de escuchar", () => {
-  assert.throws(() => Servidor.vacio().get("/saludo/{nombre", () => "x"), /variable mal formada/)
+  assert.throws(() => servidor().get("/saludo/{nombre", () => "x"), /variable mal formada/)
 })
 
 test("RUT-012 una ruta inexistente responde 404", async () => {
@@ -78,8 +81,9 @@ test("RUT-019 una cadena sale como texto y un objeto como JSON", async () => {
   assert.equal(cabecera(await responder("GET", "/"), "content-type"), "application/json")
 })
 
-test("RUT-020 no devolver nada responde 204, sin Content-Length", async () => {
+test("RUT-020 no devolver nada, o null, responde 204, sin Content-Length", async () => {
   assert.equal((await responder("GET", "/nada")).estado, 204)
+  assert.equal((await responder("GET", "/nulo")).estado, 204)
   await conServidor((s) => s.get("/", () => undefined), async (p) => {
     const r = await pedir(p, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
     assert.equal(r.estado, 204)
@@ -128,4 +132,32 @@ test("una cabecera de respuesta con salto de línea da 500 y no se envía", asyn
     assert.equal(r.estado, 500)
     assert.doesNotMatch(r.cabeza, /Set-Cookie/)
   })
+})
+
+test("RUT-019 devolver una lista también es JSON", async () => {
+  const r = await responder("GET", "/lista")
+  assert.equal(cabecera(r, "content-type"), "application/json")
+  assert.equal(r.cuerpo.toString(), '[1,"dos"]')
+})
+
+test("escuchar() sin puerto toma PUERTO y atiende en 127.0.0.1", async () => {
+  const antes = process.env.PUERTO
+  try {
+    process.env.PUERTO = "0"
+    const s = servidor().get("/", () => "ok")
+    const puerto = await s.escuchar()
+    try {
+      assert.equal((s.oyente!.address() as AddressInfo).address, "127.0.0.1")
+      assert.equal((await pedir(puerto, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")).estado, 200)
+    } finally {
+      await s.cerrar()
+    }
+    for (const malo of ["abc", "-1", "70000", ""]) {
+      process.env.PUERTO = malo
+      assert.throws(() => servidor().escuchar(), RangeError, malo)
+    }
+  } finally {
+    if (antes === undefined) delete process.env.PUERTO
+    else process.env.PUERTO = antes
+  }
 })

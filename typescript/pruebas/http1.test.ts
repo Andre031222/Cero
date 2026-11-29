@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
-import { Servidor } from "../cero/indice.ts"
+import { servidor } from "../cero/indice.ts"
 import { arrancar, cerrada, conServidor, conectar, leerRespuesta, pedir } from "./ayuda.ts"
 
-const servidor = Servidor.vacio()
+const comun = servidor()
   .get("/eco", (p) => p.cuerpo)
   .post("/eco", (p) => p.cuerpo)
   .get("/host", (p) => p.cabecera("host") ?? "")
@@ -12,9 +12,9 @@ const servidor = Servidor.vacio()
 let puerto = 0
 
 before(async () => {
-  puerto = await arrancar(servidor)
+  puerto = await arrancar(comun)
 })
-after(() => servidor.cerrar())
+after(() => comun.cerrar())
 
 const estado = async (crudo: string) => (await pedir(puerto, crudo)).estado
 
@@ -109,7 +109,7 @@ test("HTTP-024 una cabecera que no termina recibe 408", async () => {
 test("HTTP-025 un plazo, un tope o un cupo de 0 o negativo no deja construir el servidor", () => {
   for (const nombre of ["espera", "plazoCabecera", "plazoCuerpo", "inactividad", "limiteCuerpo", "maximoConexiones"]) {
     for (const malo of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      assert.throws(() => Servidor.vacio({ [nombre]: malo }), RangeError, `${nombre} = ${malo}`)
+      assert.throws(() => servidor({ [nombre]: malo }), RangeError, `${nombre} = ${malo}`)
     }
   }
 })
@@ -181,7 +181,7 @@ test("pasado el cupo de conexiones se responde 503", async () => {
 })
 
 test("un puerto ocupado da un error que lo dice", async () => {
-  const otro = Servidor.vacio()
+  const otro = servidor()
   await assert.rejects(otro.escuchar(puerto), /el puerto está ocupado/)
   await otro.cerrar()
 })
