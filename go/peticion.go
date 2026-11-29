@@ -122,21 +122,26 @@ func (l *lectura) peticion() (*Peticion, error) {
 }
 
 func (l *lectura) linea() (string, error) {
+	linea, err := l.cruda()
+	return string(linea), err
+}
+
+func (l *lectura) cruda() ([]byte, error) {
 	crudo, err := l.r.ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) || len(crudo) > maxLinea+2 {
-		return "", &rechazo{431, "línea demasiado larga"}
+		return nil, &rechazo{431, "línea demasiado larga"}
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(crudo) < 2 || crudo[len(crudo)-2] != '\r' {
-		return "", mal("la línea no termina en CRLF")
+		return nil, mal("la línea no termina en CRLF")
 	}
 	linea := crudo[:len(crudo)-2]
 	if bytes.IndexByte(linea, '\r') >= 0 {
-		return "", mal("CR suelto dentro de la línea")
+		return nil, mal("CR suelto dentro de la línea")
 	}
-	return string(linea), nil
+	return linea, nil
 }
 
 func partirInicial(linea string) (*Peticion, error) {
@@ -272,11 +277,19 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 }
 
 func (l *lectura) copiar(cuerpo *bytes.Buffer, octetos uint64) error {
-	if n, err := io.CopyN(cuerpo, l.r, int64(octetos)); uint64(n) < octetos {
-		if err == nil || err == io.EOF {
-			return io.ErrUnexpectedEOF
+	for octetos > 0 {
+		if l.r.Buffered() == 0 {
+			if _, err := l.r.Peek(1); err != nil {
+				if err == io.EOF {
+					return io.ErrUnexpectedEOF
+				}
+				return err
+			}
 		}
-		return err
+		trozo, _ := l.r.Peek(int(min(octetos, uint64(l.r.Buffered()))))
+		cuerpo.Write(trozo)
+		l.r.Discard(len(trozo))
+		octetos -= uint64(len(trozo))
 	}
 	return nil
 }
@@ -291,18 +304,16 @@ func (l *lectura) seguir(p *Peticion) error {
 func (l *lectura) porTrozos() ([]byte, error) {
 	var cuerpo bytes.Buffer
 	for {
-		linea, err := l.linea()
+		linea, err := l.cruda()
 		if err != nil {
 			return nil, err
 		}
-		tamano, _, _ := strings.Cut(linea, ";")
-		tamano = strings.TrimRight(tamano, " \t")
-		if tamano == "" || len(tamano) > 16 {
-			return nil, mal("tamaño de trozo inválido")
+		if i := bytes.IndexByte(linea, ';'); i >= 0 {
+			linea = linea[:i]
 		}
-		n, err := strconv.ParseUint(tamano, 16, 64)
-		if err != nil {
-			return nil, mal("tamaño de trozo no hexadecimal")
+		n, ok := hexadecimal(bytes.TrimRight(linea, " \t"))
+		if !ok {
+			return nil, mal("tamaño de trozo inválido")
 		}
 		if n > uint64(l.maxCuerpo-cuerpo.Len()) {
 			return nil, &rechazo{413, "el cuerpo pasa del tope"}
@@ -313,7 +324,7 @@ func (l *lectura) porTrozos() ([]byte, error) {
 		if err := l.copiar(&cuerpo, n); err != nil {
 			return nil, err
 		}
-		if fin, err := l.linea(); err != nil || fin != "" {
+		if fin, err := l.cruda(); err != nil || len(fin) > 0 {
 			return nil, mal("falta el CRLF tras el trozo")
 		}
 	}
@@ -347,6 +358,26 @@ func decimal(texto string) (uint64, error) {
 		}
 	}
 	return strconv.ParseUint(texto, 10, 64)
+}
+
+func hexadecimal(texto []byte) (uint64, bool) {
+	if len(texto) == 0 || len(texto) > 16 {
+		return 0, false
+	}
+	var n uint64
+	for _, c := range texto {
+		switch {
+		case esDigito(c):
+			n = n<<4 | uint64(c-'0')
+		case c >= 'a' && c <= 'f':
+			n = n<<4 | uint64(c-'a'+10)
+		case c >= 'A' && c <= 'F':
+			n = n<<4 | uint64(c-'A'+10)
+		default:
+			return 0, false
+		}
+	}
+	return n, true
 }
 
 func esDigito(c byte) bool {

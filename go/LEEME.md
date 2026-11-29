@@ -1,15 +1,15 @@
 # Cero en Go
 
-Quinta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++ y Python, se escribe
+Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++, Python y PHP, se escribe
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 3 de 3 ataques de
-HTTP/1.1 y 66 pruebas propias, que citan 42 requisitos.
+**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 7 de 7 ataques de
+HTTP/1.1 y 67 pruebas propias, que citan 43 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 3 de 3 ataques · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 7 de 7 ataques · `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
 | 2 | Sesiones | por empezar |
 | 3 | Seguridad transversal | por empezar |
 | 4 | Observabilidad | por empezar |
@@ -100,10 +100,12 @@ cuerpo entero tiene que llegar antes de «cuerpo».
 
 **Los topes.** Como mucho 256 conexiones a la vez, como Python; la siguiente recibe 503 y se
 cierra. El cuerpo se guarda a medida que llega, no según lo que declara `Content-Length` o el tamaño
-de un trozo, así que la memoria es proporcional a lo recibido. Medido con el binario de
-[`ejemplos/go`](../ejemplos/go), 100 conexiones que declaran 10 MiB y mandan un octeto llevan la
-memoria residente de 4960 KB a 7728 KB; 257 la llevan de 4800 KB a 12 624 KB, y la última recibe 503
-(macOS 26.6.2, arm64, Go 1.26.4; el guion es «Cien cuerpos de un octeto», más abajo).
+de un trozo, así que la memoria es proporcional a lo recibido (`HTTP-027`). Un trozo solo guarda
+sus datos: la línea del tamaño se lee sin copiarla, y un cuerpo en trozos de un octeto ocupa lo
+mismo que en uno solo. Medido con el binario de [`ejemplos/go`](../ejemplos/go), 100 conexiones que
+declaran 10 MiB y mandan un octeto llevan la memoria residente de 5200 KB a 7760 KB; 257 la llevan
+de 5296 KB a 12 208 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
+más abajo).
 
 La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
 como pide el último vector del banco. El cuerpo, 10 MiB por defecto: un `Content-Length` mayor
@@ -125,8 +127,8 @@ cd go
 go vet ./...
 go test -count=1 -race ./...
 go build -o /tmp/conforme ./cmd/conforme
-/tmp/conforme 8777 &
-python3 ../spec/banco/correr.py 127.0.0.1 8777
+/tmp/conforme 23777 &
+python3 ../spec/banco/correr.py 127.0.0.1 23777
 python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 ```
 
@@ -134,8 +136,9 @@ python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 `/grande` y `/descarga` como pide [`spec/banco/LEEME.md`](../spec/banco/LEEME.md). Con un plazo de
 0 o negativo sale con 2 sin escuchar.
 
-Resultado en macOS 26.6.2 sobre arm64, con Go 1.26.4: 23 de 23 vectores, 3 de 3 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 66 pruebas que pasan también con `-race`.
+Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 7 de 7 ataques de HTTP/1.1
+(los ocho de HTTP/2 salen «n/a») y 67 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto
 
@@ -159,7 +162,7 @@ servidor.kill()
 
 ```bash
 (cd ../ejemplos/go && go build -o /tmp/ejemplo .)
-python3 goteo.py /tmp/ejemplo 18793 100
+python3 goteo.py /tmp/ejemplo 23793 100
 ```
 
 ## Cómo se cuentan los requisitos
@@ -172,7 +175,7 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 42: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-026`.
+Hoy son 43: `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-026`.
 
 ## Lo que falta
 

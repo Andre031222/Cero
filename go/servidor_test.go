@@ -317,7 +317,7 @@ func asignado() uint64 {
 	return m.TotalAlloc
 }
 
-func TestHTTP_026_LaMemoriaCreceConLoQueLlegaNoConLoQueSeDeclara(t *testing.T) {
+func TestHTTP_027_LaMemoriaCreceConLoQueLlegaNoConLoQueSeDeclara(t *testing.T) {
 	direccion := arrancar(t, demo())
 	for _, cabeza := range []string{
 		"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10485760\r\n\r\n{",
@@ -332,6 +332,20 @@ func TestHTTP_026_LaMemoriaCreceConLoQueLlegaNoConLoQueSeDeclara(t *testing.T) {
 		if crecio := asignado() - antes; crecio > 2<<20 {
 			t.Fatalf("%q: cuatro conexiones con un octeto de cuerpo asignaron %d KiB", cabeza[:30], crecio>>10)
 		}
+	}
+}
+
+func TestHTTP_027_LosTrozosDeUnOctetoNoOcupanMasQueSusDatos(t *testing.T) {
+	const octetos = 256 << 10
+	cuerpo := strings.Repeat("1\r\na\r\n", octetos) + "0\r\n\r\n"
+	antes := asignado()
+	l := &lectura{r: bufio.NewReaderSize(strings.NewReader(cuerpo), 2*maxLinea), maxCuerpo: octetos}
+	leido, err := l.porTrozos()
+	if err != nil || len(leido) != octetos {
+		t.Fatalf("visto %d octetos, %v", len(leido), err)
+	}
+	if crecio := asignado() - antes; crecio > 8*octetos {
+		t.Fatalf("%d KiB en trozos de un octeto asignaron %d KiB", octetos>>10, crecio>>10)
 	}
 }
 
