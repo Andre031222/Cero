@@ -1,0 +1,134 @@
+# Cero en C#
+
+Quinta implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10. Como las otras, se
+escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
+mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
+
+**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **3 de 3 en los
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **47 requisitos citados** por 65
+pruebas.
+
+| Hito | Qué cubre | Estado |
+|---|---|---|
+| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 3 de 3 · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 2 | Sesiones | por hacer |
+| 3 | Seguridad transversal | por hacer |
+| 4 | Observabilidad | por hacer |
+| 5 | Middleware, manejo de fallos y el resto del ruteo | por hacer |
+| 6 | HTTP/2 | por hacer |
+
+## Su propio servidor
+
+Cero no usa Kestrel, ASP.NET Core, `HttpListener` ni las piezas de servidor de `System.Net.Http`.
+Escucha con `System.Net.Sockets.Socket`, atiende cada conexión en una tarea asíncrona y lee las
+peticiones con un parser propio de RFC 9112. Lo único que toma de la biblioteca de clases además de
+los sockets es `System.Text.Json`. No hay ningún paquete de NuGet, tampoco en las pruebas, así que
+`dotnet build` no necesita más red que la que ya usó el SDK al instalarse.
+
+Ante una ambigüedad, el parser rechaza en vez de adivinar: 400, 431, 501 o 505, y cierra la
+conexión. Todo lo que llega de la red tiene tope de tamaño, de cantidad y de tiempo:
+
+| Qué | Por defecto | Cómo se cambia |
+|---|---|---|
+| Línea de petición y cada cabecera | 8 192 octetos, 431 si pasa | fijo |
+| Número de cabeceras y de trailers | 100, 431 si pasa | fijo |
+| Cuerpo | 10 MiB, 413 antes de leerlo | `.LimiteCuerpo(octetos)` |
+| Espera por cada lectura o escritura | 30 s | `.Espera(plazo)` |
+| Cabeceras enteras | 10 s, 408 si no llegan | `.PlazoCabecera(plazo)` |
+| Cuerpo entero | 60 s, 408 si no llega | `.PlazoCuerpo(plazo)` |
+| Conexión ociosa entre peticiones | 10 s, y se cierra | `.Inactividad(plazo)` |
+| Conexiones a la vez | 256, 503 a la que sobra | `.MaximoConexiones(n)` |
+
+Un plazo o un tope a 0 o negativo lanza `ArgumentOutOfRangeException` al configurarlo, así que el
+servidor no llega a escuchar (`HTTP-025`). Un fallo en una acción responde 500 sin el mensaje interno
+y no cierra la conexión; un cliente que corta a media respuesta no tumba nada.
+
+## Empezar en C#
+
+Cero todavía no está en NuGet. Se usa desde un clon del repositorio, con una referencia al proyecto:
+
+```bash
+git clone https://github.com/Andre031222/Cero
+dotnet new console -o mi-api && cd mi-api
+dotnet add reference ../Cero/csharp/Cero.Http/Cero.Http.csproj
+```
+
+Y una ruta es una línea:
+
+```csharp
+using Cero.Http;
+
+Servidor.Vacio()
+    .Get("/", _ => new { hola = "mundo" })
+    .Get("/saludo/{nombre}", c => new { saludo = $"hola, {c.Variable("nombre")}" })
+    .Post("/eco", c => Respuesta.Json(c.Json()))
+    .Escuchar(8080);
+```
+
+Escucha en `127.0.0.1` si no se le dice otra cosa; para todas las interfaces,
+`.Direccion("0.0.0.0")`. El ejemplo completo, que lee el puerto de `PUERTO`, con su prueba de punta
+a punta y su memoria medida, está en [`ejemplos/csharp/`](../ejemplos/csharp/).
+
+Lo que devuelve una acción decide la respuesta:
+
+| La acción devuelve | La respuesta |
+|---|---|
+| una `Respuesta` | esa, tal cual |
+| `null` | 204 sin cuerpo |
+| un `string` | 200, `text/plain; charset=utf-8` |
+| un `byte[]` | 200, `application/octet-stream`, sin tocar un octeto |
+| cualquier otro objeto | 200, `application/json`, con los nombres en camelCase |
+
+`Respuesta.Texto`, `Respuesta.Json`, `Respuesta.Bytes`, `Respuesta.Vacia` y `Respuesta.Redirigir`
+fijan el estado a mano, y `.Con(nombre, valor)` añade una cabecera. Una acción que lanza
+`new Rechazo(403, "motivo")` responde ese estado con ese texto. `c.Json()` da un `JsonNode` y
+`c.Json<T>()` un tipo propio; los dos responden 400 si el cuerpo no es JSON válido o le falta un
+campo obligatorio.
+
+El pipeline se puede llamar sin socket: `servidor.Responder(new Peticion("GET", "/saludo/ana"))`
+devuelve la `Respuesta`, y así se prueban las rutas de una aplicación sin abrir un puerto.
+
+## Pruebas, banco y ataques
+
+Las pruebas son un programa de consola con un ejecutor propio de unas 30 líneas: cada método público y
+estático del espacio de nombres `Casos` es una prueba, y su nombre empieza por el requisito que
+comprueba, como `Http_016_content_length_y_transfer_encoding`. Todas escuchan en `127.0.0.1`.
+
+```bash
+cd csharp
+dotnet build -c Release
+dotnet Pruebas/bin/Release/net10.0/Pruebas.dll           # todas
+dotnet Pruebas/bin/Release/net10.0/Pruebas.dll Http_02  # las que contienen ese texto
+```
+
+El banco y los ataques, con el servidor de conformidad:
+
+```bash
+dotnet Conforme/bin/Release/net10.0/Conforme.dll 8777 &
+python3 ../spec/banco/correr.py 127.0.0.1 8777
+python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll
+```
+
+Los ataques tardan unos 3,6 s en un Mac con M1 Pro, arranque de .NET incluido.
+
+## Cómo se cuentan los requisitos
+
+La misma cuenta que hace `./cero verificar`: los identificadores distintos que aparecen en las
+pruebas, con el guion bajo leído como guion.
+
+```bash
+grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
+```
+
+Da 47: los 26 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
+`RUT-026`, que la forma corta de la API necesitaba para devolver JSON, 204, 302 y 500.
+
+## Lo que falta
+
+- HTTP/2, y con él los ocho ataques de HTTP/2 Bomb y h2spec.
+- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`).
+- Del ruteo: conversión de variables a tipos (`RUT-014` a `RUT-016`), cabeceras vinculadas
+  (`RUT-018`), descargas con nombre (`RUT-022`), manejadores de error, middleware y manejador por
+  defecto (`RUT-027` a `RUT-031`) y el contenedor de dependencias.
+- Acciones asíncronas: hoy una acción es `Func<Peticion, object?>` y corre en el hilo de la conexión.
+- TLS, y un paquete en NuGet.

@@ -1,0 +1,137 @@
+using System.Net.Sockets;
+using System.Text;
+
+namespace Cero.Http;
+
+sealed class Conexion(Socket socket, TimeSpan espera)
+{
+    const int Porcion = 64 * 1024;
+
+    readonly byte[] buffer = new byte[16 * 1024];
+    int inicio, fin;
+    long limite = long.MaxValue;
+
+    public void Plazo(TimeSpan duracion) => limite = Environment.TickCount64 + (long)duracion.TotalMilliseconds;
+
+    async ValueTask<int> Recibir(Memory<byte> destino, TimeSpan tope)
+    {
+        var resta = Math.Min((long)tope.TotalMilliseconds, limite - Environment.TickCount64);
+        if (resta <= 0)
+            throw new TimeoutException();
+        using var reloj = new CancellationTokenSource(TimeSpan.FromMilliseconds(resta));
+        try
+        {
+            return await socket.ReceiveAsync(destino, SocketFlags.None, reloj.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new TimeoutException();
+        }
+    }
+
+    async ValueTask<int> Rellenar(TimeSpan tope)
+    {
+        if (fin == buffer.Length)
+        {
+            Buffer.BlockCopy(buffer, inicio, buffer, 0, fin - inicio);
+            fin -= inicio;
+            inicio = 0;
+        }
+        var n = await Recibir(buffer.AsMemory(fin), tope);
+        fin += n;
+        return n;
+    }
+
+    public async ValueTask<string?> Linea(int maximo, int estadoSiLarga)
+    {
+        var vistos = 0;
+        while (true)
+        {
+            var i = Array.IndexOf(buffer, (byte)'\n', inicio + vistos, fin - inicio - vistos);
+            if (i >= 0)
+            {
+                var largo = i + 1 - inicio;
+                if (largo > maximo)
+                    throw new Rechazo(estadoSiLarga, "línea demasiado larga");
+                if (largo < 2 || buffer[i - 1] != '\r')
+                    throw new Rechazo(400, "la línea no termina en CRLF");
+                var linea = Encoding.Latin1.GetString(buffer, inicio, largo - 2);
+                inicio = i + 1;
+                return linea;
+            }
+            vistos = fin - inicio;
+            if (vistos >= maximo)
+                throw new Rechazo(estadoSiLarga, "línea demasiado larga");
+            if (await Rellenar(espera) > 0)
+                continue;
+            if (vistos > 0)
+                throw new Rechazo(400, "la conexión se cerró a media línea");
+            return null;
+        }
+    }
+
+    public async ValueTask Leer(Memory<byte> destino)
+    {
+        var copiados = Math.Min(destino.Length, fin - inicio);
+        buffer.AsMemory(inicio, copiados).CopyTo(destino);
+        inicio += copiados;
+        while (copiados < destino.Length)
+        {
+            var n = await Recibir(destino[copiados..], espera);
+            if (n == 0)
+                throw new Rechazo(400, "el cuerpo es más corto de lo anunciado");
+            copiados += n;
+        }
+    }
+
+    public async ValueTask<bool> Asomar(TimeSpan inactividad)
+    {
+        if (fin > inicio)
+            return true;
+        inicio = fin = 0;
+        Plazo(inactividad);
+        try
+        {
+            return await Rellenar(inactividad) > 0;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    public async ValueTask Enviar(ReadOnlyMemory<byte> datos)
+    {
+        for (var desde = 0; desde < datos.Length;)
+        {
+            using var reloj = new CancellationTokenSource(espera);
+            try
+            {
+                desde += await socket.SendAsync(datos.Slice(desde, Math.Min(Porcion, datos.Length - desde)),
+                                                SocketFlags.None, reloj.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new TimeoutException();
+            }
+        }
+    }
+
+    public async Task Rechazar(Respuesta respuesta, TimeSpan drenaje)
+    {
+        try
+        {
+            await Enviar(respuesta.Cabeza("close"));
+            if (respuesta.LlevaCuerpo)
+                await Enviar(respuesta.Cuerpo);
+            socket.Shutdown(SocketShutdown.Send);
+            Plazo(drenaje);
+            inicio = fin = 0;
+            while (await Rellenar(drenaje) > 0)
+                inicio = fin = 0;
+        }
+        catch (Exception fallo) when (fallo is SocketException or TimeoutException or ObjectDisposedException)
+        {
+        }
+    }
+}

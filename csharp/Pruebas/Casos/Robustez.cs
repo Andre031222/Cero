@@ -1,0 +1,60 @@
+using System.Net.Sockets;
+using Cero.Http;
+
+namespace Casos;
+
+public static class Robustez
+{
+    public static async Task Cliente_que_corta_a_media_respuesta_no_tumba_el_servidor()
+    {
+        using var banco = Banco.Nuevo();
+        for (var i = 0; i < 3; i++)
+        {
+            using var cliente = await Cliente.Abrir(banco.Puerto);
+            await cliente.Mandar("GET /grande HTTP/1.1\r\nHost: x\r\n\r\n");
+            await cliente.Socket.ReceiveAsync(new byte[1024], SocketFlags.None);
+            cliente.Socket.LingerState = new LingerOption(true, 0);
+        }
+        var visto = await Cliente.Get(banco.Puerto, "/grande");
+        Afirmar.Igual(8 << 20, visto.Cuerpo.Length, "la descarga siguiente llega entera:");
+    }
+
+    public static async Task Un_fallo_de_la_accion_no_cierra_la_conexion()
+    {
+        using var banco = Banco.Nuevo();
+        using var cliente = await Cliente.Abrir(banco.Puerto);
+        await cliente.Mandar("GET /falla HTTP/1.1\r\nHost: x\r\n\r\n");
+        Afirmar.Igual(500, (await cliente.Respuesta()).Estado);
+        await cliente.Mandar("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        Afirmar.Igual("ok", (await cliente.Respuesta()).Texto);
+    }
+
+    public static void Puerto_ocupado_da_un_error_claro()
+    {
+        using var banco = Banco.Nuevo();
+        using var otro = Servidor.Vacio();
+        var fallo = Afirmar.Lanza<IOException>(() => otro.Arrancar(banco.Puerto));
+        Afirmar.Verdad(fallo.Message.Contains("ocupado"), fallo.Message);
+    }
+
+    public static async Task Conexiones_de_mas_reciben_503()
+    {
+        using var banco = Banco.Nuevo(s => s.MaximoConexiones(1));
+        using var primera = await Cliente.Abrir(banco.Puerto);
+        await primera.Mandar("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        await primera.Respuesta();
+        Afirmar.Igual(503, (await Cliente.Get(banco.Puerto, "/")).Estado);
+        primera.Dispose();
+        await Task.Delay(200);
+        Afirmar.Igual(200, (await Cliente.Get(banco.Puerto, "/")).Estado, "al soltarse, el cupo vuelve:");
+    }
+
+    public static async Task Cien_clientes_a_la_vez()
+    {
+        using var banco = Banco.Nuevo();
+        var vistos = await Task.WhenAll(Enumerable.Range(0, 100).Select(i =>
+            Cliente.Pedir(banco.Puerto, $"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {i.ToString().Length}\r\n\r\n{i}")));
+        for (var i = 0; i < vistos.Length; i++)
+            Afirmar.Igual(i.ToString(), vistos[i].Texto);
+    }
+}
