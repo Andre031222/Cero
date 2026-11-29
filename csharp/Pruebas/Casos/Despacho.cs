@@ -8,6 +8,8 @@ public static class Despacho
 {
     public sealed record Alta(string Nombre, int Edad);
 
+    public sealed record Medida(double Valor);
+
     static readonly Servidor servidor = Servidor.Vacio()
         .Get("/texto", _ => "hola")
         .Get("/objeto", _ => new { hola = "mundo", n = 3 })
@@ -17,7 +19,9 @@ public static class Despacho
         .Post("/eco", p => Respuesta.Json(p.Json()))
         .Get("/falla", _ => throw new InvalidOperationException("SECRETO-7f3"))
         .Get("/prohibido", _ => throw new Rechazo(403, "no puedes"))
-        .Delete("/texto", _ => "borrado");
+        .Delete("/texto", _ => "borrado")
+        .Post("/medida", p => p.Json<Medida>().Valor.ToString())
+        .Post("/campo", p => p.JsonObjeto()["a"]?.ToString());
 
     static Respuesta Pedir(string verbo, string destino, string? cuerpo = null) =>
         servidor.Responder(new Peticion(verbo, destino, [], cuerpo is null ? null : Encoding.UTF8.GetBytes(cuerpo)));
@@ -111,5 +115,25 @@ public static class Despacho
         var visto = await Cliente.Get(banco.Puerto, "/inyeccion");
         Afirmar.Igual(500, visto.Estado);
         Afirmar.Verdad(visto.Cabecera("set-cookie") is null, "no se inyecta la cabecera");
+    }
+
+    public static void Json_con_claves_repetidas_da_400()
+    {
+        Afirmar.Igual(400, Pedir("POST", "/eco", """{"a":1,"a":2}""").Estado, "JsonNode:");
+        Afirmar.Igual(400, Pedir("POST", "/alta", """{"nombre":"Ana","edad":1,"edad":2}""").Estado, "un tipo:");
+    }
+
+    public static void Json_con_un_numero_infinito_da_400()
+    {
+        Afirmar.Igual("2.5", Encoding.UTF8.GetString(Pedir("POST", "/medida", """{"valor":2.5}""").Cuerpo));
+        Afirmar.Igual(400, Pedir("POST", "/medida", """{"valor":1e400}""").Estado, "un tipo:");
+        Afirmar.Igual(400, Pedir("POST", "/eco", """{"n":-1e400}""").Estado, "JsonNode:");
+    }
+
+    public static void Json_con_otra_forma_da_400()
+    {
+        Afirmar.Igual("1", Encoding.UTF8.GetString(Pedir("POST", "/campo", """{"a":1}""").Cuerpo));
+        Afirmar.Igual(400, Pedir("POST", "/campo", "[1]").Estado, "una lista:");
+        Afirmar.Igual(400, Pedir("POST", "/campo", "null").Estado, "null:");
     }
 }

@@ -6,11 +6,12 @@ static class Http1
 {
     public const int LimiteLinea = 8192;
     public const int LimiteCabeceras = 100;
+    public const int PresupuestoCabeceras = 32 * 1024;
     public const long Trozos = -1;
 
     public static readonly string[] Metodos = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"];
 
-    static bool EsToken(string texto) =>
+    public static bool EsToken(string texto) =>
         texto.Length > 0 && texto.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c));
 
     static bool EsControl(char c) => c is < ' ' and not '\t' or '\x7f';
@@ -18,25 +19,58 @@ static class Http1
     static bool EsVersion(string texto) =>
         texto.Length == 8 && texto.StartsWith("HTTP/") && char.IsAsciiDigit(texto[5]) && texto[6] == '.' && char.IsAsciiDigit(texto[7]);
 
-    static string Destino(string verbo, string destino)
+    static (string Destino, string? Autoridad) Destino(string verbo, string destino)
     {
         if (destino == "*")
-            return verbo == "OPTIONS" ? destino : throw new Rechazo(400, "el destino * solo vale para OPTIONS");
-        if (destino.Any(c => c is < '!' or > '~'))
+            return verbo == "OPTIONS" ? (destino, null) : throw new Rechazo(400, "el destino * solo vale para OPTIONS");
+        if (destino.Any(c => c is < '!' or > '~' or '#'))
             throw new Rechazo(400, "destino con caracteres no admitidos");
+        string? autoridad = null;
         if (destino.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             destino.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             var resto = destino[(destino.IndexOf("://", StringComparison.Ordinal) + 3)..];
-            var barra = resto.IndexOf('/');
-            destino = barra < 0 ? "/" : resto[barra..];
+            var barra = resto.IndexOfAny(['/', '?']);
+            autoridad = barra < 0 ? resto : resto[..barra];
+            if (autoridad.Length == 0)
+                throw new Rechazo(400, "absolute-form sin autoridad");
+            destino = barra < 0 ? "/" : resto[barra] == '?' ? "/" + resto[barra..] : resto[barra..];
         }
-        return destino.StartsWith('/') ? destino : throw new Rechazo(400, "destino mal formado");
+        return destino.StartsWith('/') ? (destino, autoridad) : throw new Rechazo(400, "destino mal formado");
+    }
+
+    static async ValueTask<List<(string, string)>> Campos(Conexion conexion)
+    {
+        var campos = new List<(string, string)>();
+        var presupuesto = PresupuestoCabeceras;
+        string? linea;
+        while ((linea = await conexion.Linea(LimiteLinea, 431)) != "")
+        {
+            if (linea is null)
+                throw new Rechazo(400, "la conexión se cerró en las cabeceras");
+            presupuesto -= linea.Length + 2;
+            if (presupuesto <= 0)
+                throw new Rechazo(431, "cabeceras demasiado grandes");
+            if (campos.Count == LimiteCabeceras)
+                throw new Rechazo(431, "demasiadas cabeceras");
+            if (linea[0] is ' ' or '\t')
+                throw new Rechazo(400, "cabecera plegada");
+            var dosPuntos = linea.IndexOf(':');
+            if (dosPuntos < 0 || !EsToken(linea[..dosPuntos]))
+                throw new Rechazo(400, "nombre de cabecera mal formado");
+            var valor = linea[(dosPuntos + 1)..].Trim(' ', '\t');
+            if (valor.Any(EsControl))
+                throw new Rechazo(400, "valor de cabecera con caracteres de control");
+            campos.Add((linea[..dosPuntos].ToLowerInvariant(), valor));
+        }
+        return campos;
     }
 
     public static async ValueTask<Peticion?> Cabecera(Conexion conexion)
     {
         var linea = await conexion.Linea(LimiteLinea, 431);
+        if (linea == "")
+            linea = await conexion.Linea(LimiteLinea, 431);
         if (linea is null)
             return null;
         var partes = linea.Split(' ');
@@ -51,27 +85,15 @@ static class Http1
             throw new Rechazo(505, "versión no admitida");
         if (!Metodos.Contains(verbo))
             throw new Rechazo(501, "método no implementado");
-        destino = Destino(verbo, destino);
-
-        var cabeceras = new List<(string, string)>();
-        while ((linea = await conexion.Linea(LimiteLinea, 431)) != "")
+        var (origen, autoridad) = Destino(verbo, destino);
+        var cabeceras = await Campos(conexion);
+        if (autoridad is not null)
         {
-            if (linea is null)
-                throw new Rechazo(400, "la conexión se cerró en las cabeceras");
-            if (cabeceras.Count == LimiteCabeceras)
-                throw new Rechazo(431, "demasiadas cabeceras");
-            if (linea[0] is ' ' or '\t')
-                throw new Rechazo(400, "cabecera plegada");
-            var dosPuntos = linea.IndexOf(':');
-            if (dosPuntos < 0 || !EsToken(linea[..dosPuntos]))
-                throw new Rechazo(400, "nombre de cabecera mal formado");
-            var valor = linea[(dosPuntos + 1)..].Trim(' ', '\t');
-            if (valor.Any(EsControl))
-                throw new Rechazo(400, "valor de cabecera con caracteres de control");
-            cabeceras.Add((linea[..dosPuntos].ToLowerInvariant(), valor));
+            cabeceras.RemoveAll(c => c.Item1 == "host");
+            cabeceras.Add(("host", autoridad));
         }
 
-        var peticion = new Peticion(verbo, destino, cabeceras, null, version);
+        var peticion = new Peticion(verbo, origen, cabeceras, null, version);
         var hosts = peticion.Todas("host").Count();
         if (hosts > 1 || (version == "HTTP/1.1" && hosts == 0))
             throw new Rechazo(400, "Host ausente o duplicado");
@@ -85,8 +107,8 @@ static class Http1
             return Longitud(peticion, limite);
         if (peticion.Cabecera("content-length") is not null)
             throw new Rechazo(400, "Content-Length y Transfer-Encoding juntos");
-        var lista = codificacion.Split(',').Select(c => c.Trim(' ', '\t').ToLowerInvariant()).ToList();
-        if (lista[^1] != "chunked" || lista.Count(c => c == "chunked") != 1)
+        var lista = codificacion.Split(',').Select(c => c.Trim(' ', '\t').ToLowerInvariant()).Where(c => c.Length > 0).ToList();
+        if (lista.Count == 0 || lista[^1] != "chunked" || lista.Count(c => c == "chunked") != 1)
             throw new Rechazo(400, "chunked debe ser la última codificación");
         if (lista.Count != 1)
             throw new Rechazo(501, "codificación de transferencia no implementada");
@@ -118,9 +140,12 @@ static class Http1
             var linea = await conexion.Linea(LimiteLinea, 400) ?? throw new Rechazo(400, "la conexión se cerró en un trozo");
             var puntoYComa = linea.IndexOf(';');
             var cifra = (puntoYComa < 0 ? linea : linea[..puntoYComa]).TrimEnd(' ', '\t');
-            if (cifra.Length is 0 or > 8 || !cifra.All(char.IsAsciiHexDigit) || linea.Any(EsControl))
+            if (cifra.Length == 0 || !cifra.All(char.IsAsciiHexDigit) || linea.Any(EsControl))
                 throw new Rechazo(400, "línea de trozo mal formada");
-            var tamano = long.Parse(cifra, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+            var significativa = cifra.TrimStart('0');
+            if (significativa.Length > 15)
+                throw new Rechazo(413, "cuerpo demasiado grande");
+            var tamano = significativa.Length == 0 ? 0 : long.Parse(significativa, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
             if (acumulado.Length + tamano > limite)
                 throw new Rechazo(413, "cuerpo demasiado grande");
             if (tamano == 0)
@@ -131,13 +156,8 @@ static class Http1
             if (cierre is not [(byte)'\r', (byte)'\n'])
                 throw new Rechazo(400, "trozo sin CRLF al final");
         }
-        for (var i = 0; i <= LimiteCabeceras; i++)
-        {
-            var linea = await conexion.Linea(LimiteLinea, 400) ?? throw new Rechazo(400, "la conexión se cerró en los trailers");
-            if (linea == "")
-                return acumulado.ToArray();
-        }
-        throw new Rechazo(431, "demasiados trailers");
+        await Campos(conexion);
+        return acumulado.ToArray();
     }
 
     static async ValueTask Copiar(Conexion conexion, MemoryStream destino, long octetos)

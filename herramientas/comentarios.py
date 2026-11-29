@@ -86,6 +86,65 @@ def es_lifetime_rust(s, i):
     return True
 
 
+def fin_de_hueco_cs(s, j):
+    n = len(s)
+    profundidad = 1
+    while j < n:
+        c = s[j]
+        if c == "{":
+            profundidad += 1
+        elif c == "}":
+            profundidad -= 1
+            if profundidad == 0:
+                return j + 1
+        elif c in '$@"':
+            fin = fin_de_cadena_cs(s, j)
+            if fin is not None:
+                j = fin
+                continue
+        elif c == "'":
+            j = fin_de_cadena(s, j, "'", False) or j + 1
+            continue
+        j += 1
+    return n
+
+
+def fin_de_cadena_cs(s, i):
+    n = len(s)
+    j = i
+    while j < n and j - i < 3 and s[j] in "$@":
+        j += 1
+    prefijo = s[i:j]
+    comillas = len(s[j:]) - len(s[j:].lstrip('"'))
+    if comillas == 0 or prefijo.count("@") > 1:
+        return None
+    if comillas >= 3:
+        pos = s.find('"' * comillas, j + comillas)
+        return n if pos == -1 else pos + comillas
+    if comillas == 2:
+        return j + 2
+    literal = "@" in prefijo
+    interpolada = "$" in prefijo
+    j += 1
+    while j < n:
+        c = s[j]
+        if literal and s.startswith('""', j):
+            j += 2
+        elif c == '"':
+            return j + 1
+        elif not literal and c == "\\":
+            j += 2
+        elif not literal and c == "\n":
+            return j
+        elif interpolada and s.startswith("{{", j):
+            j += 2
+        elif interpolada and c == "{":
+            j = fin_de_hueco_cs(s, j + 1)
+        else:
+            j += 1
+    return n
+
+
 def quitar_familia_c(s, lenguaje):
     salida = []
     encontrados = []
@@ -127,16 +186,14 @@ def quitar_familia_c(s, lenguaje):
             ultimo = (palabra, j)
             i = j
             continue
-        if lenguaje == "csharp" and (s.startswith('@"', i) or s.startswith('@$"', i)):
-            j = s.find('"', i) + 1
-            while j < n and not (s[j] == '"' and not s.startswith('""', j)):
-                j += 2 if s.startswith('""', j) else 1
-            fin = min(n, j + 1)
-            trozo = s[i:fin]
-            salida.append(trozo)
-            linea += trozo.count("\n")
-            i = fin
-            continue
+        if lenguaje == "csharp" and c in '$@"':
+            fin = fin_de_cadena_cs(s, i)
+            if fin is not None:
+                trozo = s[i:fin]
+                salida.append(trozo)
+                linea += trozo.count("\n")
+                i = fin
+                continue
         if lenguaje == "php" and c == "<" and (m := HEREDOC_PHP.match(s, i)):
             cierre = re.compile(r"^[ \t]*" + m.group(2) + r"\b", re.M).search(s, m.end())
             fin = n if cierre is None else cierre.end()
@@ -171,11 +228,7 @@ def quitar_familia_c(s, lenguaje):
             i = fin
             continue
         if c == '"':
-            if lenguaje == "csharp" and s.startswith('"""', i):
-                comillas = len(s[i:]) - len(s[i:].lstrip('"'))
-                pos = s.find('"' * comillas, i + comillas)
-                fin = n if pos == -1 else pos + comillas
-            elif lenguaje == "java" and s.startswith('"""', i):
+            if lenguaje == "java" and s.startswith('"""', i):
                 j = i + 3
                 while j < n and not s.startswith('"""', j):
                     j += 2 if s[j] == "\\" else 1

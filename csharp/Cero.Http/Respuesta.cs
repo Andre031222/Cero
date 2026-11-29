@@ -40,8 +40,10 @@ public sealed record Respuesta(int Estado, IReadOnlyList<(string Nombre, string 
         texto.Append($"Date: {DateTime.UtcNow:r}\r\n");
         foreach (var (nombre, valor) in Cabeceras)
         {
-            if ($"{nombre}{valor}".IndexOfAny(['\r', '\n', '\0']) >= 0)
-                throw new InvalidOperationException($"cabecera de respuesta con un salto de línea: {nombre}");
+            if (!Http1.EsToken(nombre))
+                throw new InvalidOperationException("nombre de cabecera de respuesta que no es un token");
+            if (valor.Any(c => c is < ' ' and not '\t' or '\x7f' or > '\xff'))
+                throw new InvalidOperationException($"cabecera de respuesta con un carácter de control o fuera de Latin-1: {nombre}");
             if (!Encuadre.Contains(nombre.ToLowerInvariant()))
                 texto.Append($"{nombre}: {valor}\r\n");
         }

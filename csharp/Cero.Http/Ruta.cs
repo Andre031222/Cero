@@ -41,7 +41,9 @@ public sealed class Patron
 
     static string[] Trozos(string camino)
     {
-        var limpio = camino.Trim('/');
+        var limpio = camino.StartsWith('/') ? camino[1..] : camino;
+        if (limpio.EndsWith('/'))
+            limpio = limpio[..^1];
         return limpio.Length == 0 ? [] : limpio.Split('/');
     }
 

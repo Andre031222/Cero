@@ -26,6 +26,11 @@ venv/
 *.pyz
 *.phar
 
+csharp/**/bin/
+csharp/**/obj/
+ejemplos/csharp/bin/
+ejemplos/csharp/obj/
+
 benchmarks/docker/apps/*/lib/
 
 papers/**/*.aux

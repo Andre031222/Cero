@@ -10,7 +10,10 @@ static class Formato
         PropertyNameCaseInsensitive = true,
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
+        AllowDuplicateProperties = false,
     };
+
+    public static readonly JsonDocumentOptions Documento = new() { AllowDuplicateProperties = false, MaxDepth = 64 };
 
     public static readonly Dictionary<int, string> Frases = new()
     {

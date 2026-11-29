@@ -115,6 +115,10 @@ public sealed class Servidor : IDisposable
             socket.Dispose();
             throw;
         }
+        ThreadPool.GetMinThreads(out var hilos, out var puertos);
+        var necesarios = maximoConexiones + Environment.ProcessorCount;
+        if (hilos < necesarios)
+            ThreadPool.SetMinThreads(necesarios, puertos);
         oyente = socket;
         Puerto = ((IPEndPoint)socket.LocalEndPoint!).Port;
         cupo = new SemaphoreSlim(maximoConexiones);

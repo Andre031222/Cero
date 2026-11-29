@@ -73,6 +73,13 @@ class PruebasComentarios(unittest.TestCase):
         esperado = 'var s = $@"{x}// no"; var t = $"{y}/*no*/";\n'
         self.assertEqual(quitar(entrada, ".cs"), esperado)
 
+    def test_hueco_de_interpolada_csharp(self):
+        entrada = 'var s = $"{(b ? "\\"" : "y")} // no"; // c\n'
+        esperado = 'var s = $"{(b ? "\\"" : "y")} // no";\n'
+        self.assertEqual(quitar(entrada, ".cs"), esperado)
+        entrada = 'var t = $@"{f("a", @"b""")} /* no */ {{"; var u = $"{{x}} // no {d["k"]}";\n'
+        self.assertEqual(quitar(entrada, ".cs"), entrada)
+
     def test_linea_entera_desaparece(self):
         entrada = "a\n\n// c\n\nb\n// d\nc\n"
         self.assertEqual(quitar(entrada, ".java"), "a\n\nb\nc\n")

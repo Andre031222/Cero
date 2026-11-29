@@ -36,6 +36,24 @@ public static class Plazos
         Afirmar.Igual(408, (await cliente.Respuesta()).Estado);
     }
 
+    public static async Task Acciones_que_bloquean_no_retrasan_los_plazos()
+    {
+        using var banco = Banco.Nuevo(s => s.PlazoCabecera(Corto).Get("/bloquea", _ =>
+        {
+            Thread.Sleep(3000);
+            return "tarde";
+        }));
+        var bloqueadas = Enumerable.Range(0, 64).Select(_ => Cliente.Get(banco.Puerto, "/bloquea")).ToList();
+        await Task.Delay(300);
+        using var lento = await Cliente.Abrir(banco.Puerto);
+        await lento.Mandar("GET / HTTP/1.1\r\n");
+        var reloj = Stopwatch.StartNew();
+        Afirmar.Igual(408, (await lento.Respuesta()).Estado);
+        var tardo = reloj.Elapsed;
+        await Task.WhenAll(bloqueadas);
+        Afirmar.Verdad(tardo < Corto * 2.5, $"el 408 llega a tiempo con 64 acciones bloqueadas: {tardo.TotalMilliseconds:0} ms");
+    }
+
     public static async Task Cuerpo_lento_recibe_408()
     {
         using var banco = Banco.Nuevo(s => s.PlazoCuerpo(Corto));

@@ -165,4 +165,54 @@ public static class Protocolo
         cliente.Socket.Shutdown(SocketShutdown.Send);
         Afirmar.Igual(400, (await cliente.Respuesta()).Estado);
     }
+
+    public static async Task Cabeceras_de_mas_de_32_KiB_en_total_reciben_431()
+    {
+        var cuatro = string.Concat(Enumerable.Range(0, 4).Select(i => $"X-{i}: {new string('a', 7000)}\r\n"));
+        await Estado(200, $"GET / HTTP/1.1\r\nHost: x\r\n{cuatro}\r\n");
+        var cinco = string.Concat(Enumerable.Range(0, 5).Select(i => $"X-{i}: {new string('a', 7000)}\r\n"));
+        await Estado(431, $"GET / HTTP/1.1\r\nHost: x\r\n{cinco}\r\n");
+        var trailers = string.Concat(Enumerable.Range(0, 5).Select(i => $"X-{i}: {new string('a', 7000)}\r\n"));
+        await Estado(431, $"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n{trailers}\r\n");
+    }
+
+    public static Task Una_linea_vacia_antes_de_la_peticion_se_ignora() => Estado(200, "\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    public static async Task Transfer_encoding_con_elementos_vacios()
+    {
+        var visto = await Estado(200, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: ,chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n");
+        Afirmar.Igual("ok", visto.Texto);
+        await Estado(400, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: ,\r\n\r\n");
+    }
+
+    public static async Task Tamano_de_trozo_con_ceros_a_la_izquierda()
+    {
+        var visto = await Estado(200, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0000000002\r\nok\r\n0\r\n\r\n");
+        Afirmar.Igual("ok", visto.Texto);
+        await Estado(413, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1000000000\r\n");
+        await Estado(413, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffffffffff\r\n");
+    }
+
+    public static async Task Absolute_form_usa_la_autoridad_como_host()
+    {
+        var visto = await Estado(200, "GET http://otro:8080/cabecera/host HTTP/1.1\r\nHost: x\r\n\r\n");
+        Afirmar.Igual("[otro:8080]", visto.Texto);
+        await Estado(400, "GET http:///eco HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+
+    public static Task Fragmento_en_el_destino_da_400() => Estado(400, "GET /eco#f HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    public static Task Doble_barra_no_es_la_misma_ruta() => Estado(404, "GET //eco HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    public static async Task Cabeceras_de_respuesta_invalidas_dan_500()
+    {
+        using var otro = Banco.Nuevo(s => s
+            .Get("/nombre", _ => Respuesta.Texto("x").Con("X A", "b"))
+            .Get("/control", _ => Respuesta.Texto("x").Con("X-A", "a\u0001b"))
+            .Get("/ancho", _ => Respuesta.Texto("x").Con("X-A", "a€b"))
+            .Get("/bien", _ => Respuesta.Texto("x").Con("X-A", "a\tb ñ")));
+        foreach (var camino in new[] { "/nombre", "/control", "/ancho" })
+            Afirmar.Igual(500, (await Cliente.Get(otro.Puerto, camino)).Estado, camino);
+        Afirmar.Igual(200, (await Cliente.Get(otro.Puerto, "/bien")).Estado, "/bien");
+    }
 }

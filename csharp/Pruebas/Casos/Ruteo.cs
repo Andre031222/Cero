@@ -42,6 +42,8 @@ public static class Ruteo
     {
         Afirmar.Igual("7", new Patron("/a/{n}").Casar("/a/7/")!["n"]);
         Afirmar.Igual("7", new Patron("/a/{n}/").Casar("/a/7")!["n"]);
+        Afirmar.Verdad(new Patron("/eco").Casar("//eco") is null, "una barra de más al principio no es la misma ruta");
+        Afirmar.Verdad(new Patron("/a/{n}").Casar("/a/7//") is null, "dos barras finales no son una");
     }
 
     public static void Rut_005_comodin_final()

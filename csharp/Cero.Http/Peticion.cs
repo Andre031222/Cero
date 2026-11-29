@@ -47,9 +47,10 @@ public sealed class Peticion
 
     public JsonNode? Json()
     {
+        Finito();
         try
         {
-            return JsonNode.Parse(Cuerpo);
+            return JsonNode.Parse(Cuerpo, null, Formato.Documento);
         }
         catch (JsonException)
         {
@@ -57,8 +58,15 @@ public sealed class Peticion
         }
     }
 
+    public JsonObject JsonObjeto() =>
+        Json() as JsonObject ?? throw new Rechazo(400, "el cuerpo no es un objeto JSON");
+
+    public JsonArray JsonLista() =>
+        Json() as JsonArray ?? throw new Rechazo(400, "el cuerpo no es una lista JSON");
+
     public T Json<T>()
     {
+        Finito();
         try
         {
             return JsonSerializer.Deserialize<T>(Cuerpo, Formato.Json) ?? throw new Rechazo(400, "el cuerpo es null");
@@ -66,6 +74,21 @@ public sealed class Peticion
         catch (JsonException)
         {
             throw new Rechazo(400, $"el cuerpo no es un {typeof(T).Name} válido");
+        }
+    }
+
+    void Finito()
+    {
+        var lector = new Utf8JsonReader(Cuerpo, new JsonReaderOptions { MaxDepth = Formato.Documento.MaxDepth });
+        try
+        {
+            while (lector.Read())
+                if (lector.TokenType == JsonTokenType.Number && (!lector.TryGetDouble(out var numero) || !double.IsFinite(numero)))
+                    throw new Rechazo(400, "el cuerpo tiene un número fuera de rango");
+        }
+        catch (JsonException)
+        {
+            throw new Rechazo(400, "el cuerpo no es JSON válido");
         }
     }
 }
