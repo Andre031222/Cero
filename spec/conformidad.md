@@ -84,6 +84,7 @@ con abrir conexiones y no hablar.
 | `HTTP-025` | Un plazo, el presupuesto de respuestas en vuelo o el tope del cuerpo configurados a 0 o negativos DEBEN rechazarse al arrancar: el servidor no llega a escuchar. | — |
 | `HTTP-026` | Una petición que declara un `Content-Length` mayor que el tope configurado, 10 MiB por defecto, DEBE recibir 413 antes de que corra la acción. Un cuerpo por trozos que pasa del tope DEBE dejar de leerse, y DEBE recibir 413 si la respuesta no ha empezado o cerrar la conexión si ya empezó. | 9110 §15.5.14 |
 | `HTTP-027` | La memoria que ocupa el cuerpo de una petición DEBE crecer con los octetos de datos que de verdad llegan, nunca con la longitud anunciada: un `Content-Length` o un tamaño de trozo dentro del tope NO DEBE hacer que se reserve ese tamaño antes de que lleguen los octetos. Un cuerpo en trozos diminutos NO DEBE ocupar por cada trozo más que sus datos, o DEBE recibir 413 al pasar un tope de octetos en el cable. | — |
+| `HTTP-030` | Una respuesta DEBE avanzar al menos 1 MiB, o lo que le falte, en cada plazo de escritura configurado, contado desde que empieza a escribirse: con un plazo de 60 s, unos 17 KiB/s. Si en un plazo no avanza eso, la conexión DEBE cerrarse. Un cliente que lee unos pocos octetos cada poco NO DEBE sostener una respuesta por debajo de ese ritmo. | 9112 §9.5 |
 
 `HTTP-025` existe porque los dos errores son silenciosos. En un socket, un plazo de 0 suele querer
 decir «sin plazo», y en una cuenta atrás quiere decir «ya pasó». Cualquiera de las dos lecturas
@@ -106,6 +107,13 @@ que anunciaban 10 MiB y mandaban un octeto dejaban sin sitio a cualquier otra su
 503, mientras durara su plazo del cuerpo. El banco mide la memoria desde fuera, con la memoria
 residente del proceso que arranca; una reserva que el sistema todavía no respalda con páginas no se
 ve ahí, y no por eso deja de estar mal. El presupuesto lo mide pidiendo con esas conexiones colgadas.
+
+`HTTP-030` es el lector lento, el reverso de `HTTP-024`. Un plazo por cada escritura no basta:
+quien lee lo justo para que cada escritura termine a tiempo sostiene la respuesta, y la conexión,
+durante horas. Se pide un ritmo y no un plazo total proporcional al tamaño porque una respuesta
+que se genera mientras sale no sabe todavía cuánto ocupa. El banco lo comprueba con `/descarga`,
+32 MiB leídos a unos 256 KiB/s durante 4 s: con el plazo de un segundo del banco, el ritmo mínimo
+es de 1 MiB/s, y la respuesta tiene que cortarse.
 
 ## Persistencia
 

@@ -581,6 +581,36 @@ def http_029(puerto: int):
     return otra == b"", f"{linea}, y {'atiende otra petición' if otra else 'cierra la conexión'}"
 
 
+def http_030(puerto: int):
+    total = 32 << 20
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        s.settimeout(5)
+        s.connect(("127.0.0.1", puerto))
+        s.sendall(b"GET /descarga HTTP/1.1\r\nHost: x\r\n\r\n")
+        cabeza = s.recv(4096)
+        if not cabeza.startswith(b"HTTP/1.1 200"):
+            return False, f"/descarga no empieza: {cabeza[:60]!r}"
+        recibidos = len(cabeza)
+        hasta = time.monotonic() + 4 * PLAZO
+        while time.monotonic() < hasta:
+            trozo = s.recv(16384)
+            if not trozo:
+                break
+            recibidos += len(trozo)
+            time.sleep(PLAZO / 16)
+        goteados = recibidos
+        s.settimeout(PLAZO)
+        try:
+            while trozo := s.recv(1 << 16):
+                recibidos += len(trozo)
+        except OSError:
+            pass
+    ok = recibidos < total
+    return ok, (f"lee unos 256 KiB/s durante {4 * PLAZO:.0f} s ({goteados >> 10} KiB) y después deprisa: "
+                f"{'se corta' if ok else 'sale entera'} con {recibidos >> 10} KiB de {total >> 10}")
+
+
 def subida_legitima(puerto: int):
     total = 4 << 20
     with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
@@ -643,6 +673,7 @@ VECTORES = [
     ("HTTP-027", "cuerpos anunciados y sin mandar no dejan sin sitio a otro cliente", otros_siguen),
     ("HTTP-027", "legítimo: 4 MiB con Content-Length y en trozos de 64 KiB vuelven enteros", subida_legitima),
     ("HTTP-029", "HTTP/1.0 con Transfer-Encoding: la conexión se cierra tras responder", http_029),
+    ("HTTP-030", "quien lee despacio no alarga la respuesta más allá de su plazo", http_030),
 ]
 
 
