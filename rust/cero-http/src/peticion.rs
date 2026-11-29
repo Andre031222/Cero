@@ -214,8 +214,12 @@ fn leer_por_trozos<R: BufRead>(lector: &mut R, max_cuerpo: usize) -> Result<Vec<
             return Err(Rechazo::CuerpoGrande);
         }
         if tamano == 0 {
-            while !linea(lector)?.is_empty() {}
-            return Ok(cuerpo);
+            for _ in 0..=MAX_CABECERAS {
+                if linea(lector)?.is_empty() {
+                    return Ok(cuerpo);
+                }
+            }
+            return Err(Rechazo::Demasiado);
         }
         if !anadir(lector, &mut cuerpo, tamano) {
             return Err(Rechazo::MalFormada("trozo incompleto"));

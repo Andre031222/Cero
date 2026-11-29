@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read};
+use std::mem::take;
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::mem::take;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -191,7 +191,6 @@ struct EnCurso {
     cabeceras: Vec<(String, String)>,
     cuerpo: Vec<u8>,
 }
-
 
 fn hay_datos(socket: &mut TcpStream, cuanto: Duration) -> bool {
     if socket.set_read_timeout(Some(cuanto.max(Duration::from_millis(1)))).is_err() {

@@ -259,7 +259,7 @@ impl Read for Goteo<'_> {
 }
 
 #[test]
-fn http_026_el_cuerpo_crece_con_lo_que_llega_y_no_con_lo_que_se_anuncia() {
+fn http_027_el_cuerpo_crece_con_lo_que_llega_y_no_con_lo_que_se_anuncia() {
     for cabecera in ["Content-Length: 10485760", "Transfer-Encoding: chunked"] {
         let primero = if cabecera.starts_with("Content") { "x" } else { "a00000\r\nx" };
         let crudo = format!("POST / HTTP/1.1\r\nHost: x\r\n{cabecera}\r\n\r\n{primero}");
@@ -267,8 +267,27 @@ fn http_026_el_cuerpo_crece_con_lo_que_llega_y_no_con_lo_que_se_anuncia() {
         let goteo = Goteo { datos: Cursor::new(crudo.into_bytes()), mayor_hueco: &mayor_hueco };
         let leida = peticion::leer(&mut BufReader::new(goteo), 10 << 20);
         assert!(matches!(leida, Err(Rechazo::MalFormada(_))), "{cabecera}: el cuerpo se quedó corto");
-        assert!(mayor_hueco.get() <= 64 << 10, "HTTP-026: {cabecera}, se pidió un hueco de {} octetos", mayor_hueco.get());
+        assert!(mayor_hueco.get() <= 64 << 10, "HTTP-027: {cabecera}, se pidió un hueco de {} octetos", mayor_hueco.get());
     }
+}
+
+#[test]
+fn http_027_los_trozos_de_un_octeto_no_ocupan_mas_que_sus_datos() {
+    let datos = 2 << 20;
+    let crudo = format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n{}0\r\n\r\n", "1\r\na\r\n".repeat(datos));
+    let p = peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 10 << 20).unwrap();
+    assert_eq!(p.cuerpo.len(), datos);
+    assert!(p.cuerpo.capacity() <= 2 * datos, "HTTP-027: {} octetos reservados para {datos}", p.cuerpo.capacity());
+}
+
+#[test]
+fn los_campos_de_cola_tienen_el_mismo_tope_que_las_cabeceras() {
+    let leer = |n: usize| {
+        let crudo = format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n{}\r\n", "X-Cola: a\r\n".repeat(n));
+        peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 1024)
+    };
+    assert_eq!(leer(100).unwrap().cuerpo, b"hi");
+    assert_eq!(leer(101).unwrap_err(), Rechazo::Demasiado, "una cola sin fin no se lee sin fin");
 }
 
 #[test]
