@@ -466,6 +466,40 @@ def http_027_trozo(puerto: int):
     return colgar_cuerpos(puerto, cabeza, "un trozo")
 
 
+def otros_siguen(puerto: int):
+    abiertas, largo = [], CUERPO_TOPE
+    try:
+        while len(abiertas) < CONEXIONES and largo >= 1 << 10:
+            s = socket.create_connection(("127.0.0.1", puerto), timeout=0.1)
+            s.sendall(f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {largo}\r\n\r\nx".encode())
+            try:
+                s.recv(1)
+            except socket.timeout:
+                abiertas.append(s)
+                continue
+            except OSError:
+                pass
+            s.close()
+            largo >>= 1
+        vistos = []
+        for nombre, peticion in (("GET /", b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"),
+                                 ("POST de 5 octetos", b"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhola!"),
+                                 ("POST de 64 KiB", b"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 65536\r\n\r\n" + b"a" * 65536)):
+            with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+                s.sendall(peticion)
+                try:
+                    cabeza, _ = leer_respuesta(s)
+                except socket.timeout:
+                    cabeza = b""
+            vistos.append((nombre, cabeza.split(b"\r\n")[0].decode(errors="replace") or "sin respuesta"))
+    finally:
+        for s in abiertas:
+            s.close()
+    ok = all(linea.startswith("HTTP/1.1 200") for _, linea in vistos)
+    return ok, (f"con {len(abiertas)} conexiones que anuncian hasta {mib(CUERPO_TOPE)} y no los mandan: "
+                + ", ".join(f"{nombre} {linea}" for nombre, linea in vistos))
+
+
 def subir_por_trozos(puerto: int, total: int, trozo: int) -> tuple[bytes, bool, int]:
     pieza = f"{trozo:x}\r\n".encode() + b"a" * trozo + b"\r\n"
     tanda = pieza * max(1, (64 << 10) // len(pieza))
@@ -557,6 +591,7 @@ VECTORES = [
     ("HTTP-027", "64 Content-Length de 10 MiB sin cuerpo no reservan memoria", http_027_declarado),
     ("HTTP-027", "64 trozos de 10 MiB sin datos no reservan memoria", http_027_trozo),
     ("HTTP-027", "2 MiB en trozos de un octeto no multiplican la memoria", http_027_menudos),
+    ("HTTP-027", "cuerpos anunciados y sin mandar no dejan sin sitio a otro cliente", otros_siguen),
     ("HTTP-027", "legítimo: 4 MiB con Content-Length y en trozos de 64 KiB vuelven enteros", subida_legitima),
 ]
 

@@ -94,8 +94,11 @@ reservar lo anunciado seguía saliendo barato para el atacante: 100 conexiones q
 954 MiB con unos 6 KB de tráfico. La variante por trozos es la misma con otro disfraz: un trozo de
 `a00000` sin datos detrás. Y la tercera va al revés: trozos de un octeto (`1\r\na\r\n`, millones de
 veces) llevaron una conexión de 80 MB a 1,6 GB sin pasar del tope de datos, porque cada trozo era un
-búfer propio. El banco lo mide desde fuera, con la memoria residente del proceso que arranca; una
-reserva que el sistema todavía no respalda con páginas no se ve ahí, y no por eso deja de estar mal.
+búfer propio. Un presupuesto de memoria tampoco puede contar lo anunciado: en PHP, 12 conexiones
+que anunciaban 10 MiB y mandaban un octeto dejaban sin sitio a cualquier otra subida, que recibía
+503, mientras durara su plazo del cuerpo. El banco mide la memoria desde fuera, con la memoria
+residente del proceso que arranca; una reserva que el sistema todavía no respalda con páginas no se
+ve ahí, y no por eso deja de estar mal. El presupuesto lo mide pidiendo con esas conexiones colgadas.
 
 ## Lo que falta en este bloque
 
