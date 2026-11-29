@@ -201,8 +201,8 @@ jobs:
           N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 175 ]; then
-            echo "::error::Las pruebas de C++ citan $N requisitos; son 175, todos los aplicables."
+          if [ "$N" -lt 180 ]; then
+            echo "::error::Las pruebas de C++ citan $N requisitos; son 180, todos los aplicables salvo HTTP-027."
             exit 1
           fi
 
@@ -340,8 +340,8 @@ jobs:
           N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 177 ]; then
-            echo "::error::Las pruebas de PHP citan $N requisitos; son 177, todos los aplicables."
+          if [ "$N" -lt 183 ]; then
+            echo "::error::Las pruebas de PHP citan $N requisitos; son 183, todos los aplicables salvo HTTP-027."
             exit 1
           fi
 

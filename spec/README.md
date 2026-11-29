@@ -73,8 +73,8 @@ que sí:
 spec/                 el contrato — manda en lo que cubre
 spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
-rust/                 segunda implementación · 183 de 183
-c++/                  tercera implementación · 176 de 176 aplicables
+rust/                 segunda implementación · 183 de 183 aplicables
+c++/                  tercera implementación · 181 de 181 aplicables
 python/               cuarta implementación · en marcha, sin HTTP/2
 php/                  quinta implementación · 178 de 178 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
@@ -104,10 +104,14 @@ igual de ciego.
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
 
-Los 176 de C++ son los 183 menos siete que se retiran por no poderse observar desde fuera:
+Los 181 de C++ son los 189 menos siete que se retiran por no poderse observar desde fuera:
 `RUT-032` a `RUT-034`, `RUT-036` y `RUT-037` (la forma del API del contenedor de dependencias),
 `SES-011` y `SES-013`. `RUT-035`, el ciclo de dependencias, se queda. Java y Rust los cumplen
-también, y por eso su columna cuenta sobre 183.
+también. Tampoco le aplica `H2-059`, el cambio a h2c sobre TLS, porque C++ no termina TLS él mismo.
+Los 184 de PHP son los 189 menos los cinco de `RUT-`.
+
+Los 183 de Rust son los 189 menos `H2-056` a `H2-061`: Rust habla h2c por conocimiento previo,
+pero no tiene el cambio por `Upgrade: h2c`, y esos seis dicen cómo se hace y cuándo no.
 
 `HTTP-027` llegó de una revisión. Java reservaba el `Content-Length` anunciado (64 conexiones de
 10 MiB sin cuerpo: +362 MiB, ahora +1 MiB) y crecía entre 26 y 151 MiB, según la corrida, con 2 MiB

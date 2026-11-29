@@ -865,10 +865,10 @@ grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | t
 
 Hoy son 122: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
 `SEG-001`–`SEG-028` y `OBS-001`–`OBS-023`. Los 23 de HTTP/1.1 los cubre además el banco, y
-`pruebas/test_conformidad.py` los prueba contra el analizador, sin socket. De los 182 del contrato
-faltan los 55 de HTTP/2 y cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
-`RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde el hito 2 porque aquí sí se
-probaron, por dentro; C++ no los cita, y por eso allí son 175 y aquí 122 más los 55 de h2 darían 177.
+`pruebas/test_conformidad.py` los prueba contra el analizador, sin socket. De los 189 del contrato
+faltan los 61 de HTTP/2, `HTTP-027`, que cubre `ataques.py`, y cinco de los siete que se retiran
+(`RUT-032` a `RUT-034`, `RUT-036` y `RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde
+el hito 2 porque aquí sí se probaron, por dentro; C++ no los cita.
 Por bloque:
 
 ```bash

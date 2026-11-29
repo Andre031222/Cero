@@ -9,7 +9,8 @@ claro (h2c) por prefacio y por `Upgrade: h2c` en el mismo puerto, con control de
 las defensas de HTTP/2 Bomb, middleware, manejo de fallos, contenedor de dependencias, validación y
 sesiones en disco. **23 de 23 vectores del banco**, **16 de 16 en los ataques**, **los 32 del
 apéndice C del RFC 7541**, **145 de 146 en h2spec** —el que falta es el mismo que en Java y en
-Rust— y **175 de los 175 requisitos aplicables** citados por una prueba.
+Rust— y **los 181 requisitos aplicables**: 180 citados por una prueba y `HTTP-027`, que cubre
+`ataques.py`.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -86,10 +87,11 @@ sin socket.
 
 ## Cuántos requisitos citan las pruebas
 
-La cuenta que hace la integración continua, desde `c++/`: **175** requisitos distintos, que son
-todos los aplicables.
+La cuenta que hace la integración continua, desde `c++/`: **180** requisitos distintos, que son
+todos los aplicables salvo `HTTP-027`, que no lo cita ninguna prueba y lo cubre `ataques.py`.
 
-El contrato tiene 182. Siete se retiran por no poderse observar desde fuera, y aquí no se citan:
+El contrato tiene 189. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
+él mismo. Otros siete se retiran por no poderse observar desde fuera, y aquí no se citan:
 `RUT-032`, `RUT-033`, `RUT-034`, `RUT-036` y `RUT-037` hablan de la forma del API del contenedor
 de dependencias; `SES-011`, de que consultar la cookie pendiente la marque como emitida; `SES-013`,
 del nombre de una tabla. `RUT-035` —detectar un ciclo— sí se queda: un ciclo que cuelga el

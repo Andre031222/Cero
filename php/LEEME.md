@@ -21,7 +21,7 @@ son 27 archivos y 6 284 líneas en `cero/`; las pruebas, 23 archivos y 7 010 lí
 | 4 | Cabeceras de seguridad, CORS, CSRF, límite de peticiones, saneado y validación | `SEG-001`–`SEG-028` |
 | 5 | Salud, registro por niveles, métricas de Prometheus y acceso en CLF | `OBS-001`–`OBS-023` |
 | datos | `Db` sobre PDO, transacciones con puntos de guardado, `Repositorio` y `Migraciones`, probados en SQLite, PostgreSQL 16 y MySQL 8 | sin requisitos en `spec/` |
-| h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-055` |
+| h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-061` |
 | tls | HTTPS con TLS 1.2 y 1.3, h2 por ALPN y certificado que se cambia sin reiniciar | h2spec 146 de 146 sobre TLS · `SES-009` y `SEG-005` por el socket |
 | 6 | Estáticos con rangos y validadores, subidas `multipart/form-data` y gzip, en los dos protocolos | 31 pruebas · sin requisitos numerados todavía: ver [Estáticos, subidas y gzip](#estáticos-subidas-y-gzip) |
 | 7 | WebSocket (RFC 6455), también sobre TLS, y eventos del servidor por HTTP/1.1 y HTTP/2, con una sola cola de salida | 182 de 182 casos al estilo Autobahn · sin requisitos numerados todavía |
@@ -258,7 +258,7 @@ y el manejador por defecto se comportan igual en los dos protocolos.
 | h2spec 2.6 | **146 tests, 145 passed, 0 skipped, 1 failed**, el mismo que Java, Rust y C++ |
 | `ataques.py` sin `--solo-http1` | **16 de 16**, los ocho de HTTP/2 y los ocho de HTTP/1.1 |
 | banco | 23 de 23, sin cambios |
-| requisitos | `H2-001`–`H2-055`, los 55, citados en `prueba_http2.php` y `prueba_hpack.php` |
+| requisitos | `H2-001`–`H2-061`, los 61: `H2-001`–`H2-055` en `prueba_http2.php` y `prueba_hpack.php`, `H2-056`–`H2-061` en `prueba_h2c.php` y `H2-059` también en `prueba_tls.php` |
 
 El que falla es `3.5.2`, «Sends invalid connection preface», y no se va a arreglar, como en los
 demás lenguajes: en un puerto compartido con HTTP/1.1, `INVALID CONNECTION PREFACE` es una línea de
@@ -282,22 +282,24 @@ curl --http2 127.0.0.1:8777/rut/a/7                     # x=7, tras un 101
   §3.4). Si son el preámbulo, se releva en un `Http2` con lo que ya llevaba leído; si son el
   principio del preámbulo, espera al resto, porque `PRI * HTTP/2.0` también es una línea de
   petición HTTP/1.1 bien escrita; si se apartan, sigue en HTTP/1.1 (`H2-001`).
-- **`Upgrade: h2c`.** Solo desde `HTTP/1.1`, con `Upgrade` que nombra `h2c`, `Connection` con
-  `Upgrade` y `HTTP2-Settings`, y **un solo** `HTTP2-Settings` en base64url que decodifica a un
-  múltiplo de seis con valores admisibles. Si falta algo, se repite la cabecera o un ajuste es
-  imposible (`ENABLE_PUSH` 2, una ventana inicial de más de 2^31-1, un `MAX_FRAME_SIZE` fuera de
-  rango), no hay ascenso: la petición se atiende en HTTP/1.1, como pide el RFC 7540 §3.2.1. El
-  cuerpo se lee entero en HTTP/1.1, con `Content-Length` o por trozos, antes de cambiar, y la petición pasa a ser el flujo 1, ya cerrado por el cliente, sin `Connection`,
-  `Upgrade`, `HTTP2-Settings` ni `Transfer-Encoding`. Sale `101`, los `SETTINGS` del servidor y la
-  respuesta del flujo 1; después se espera el preámbulo, y uno malo recibe GOAWAY `PROTOCOL_ERROR`.
+- **`Upgrade: h2c`.** Solo desde `HTTP/1.1` (`H2-057`), con un `Upgrade` que, juntas todas sus
+  líneas, es `h2c` y nada más (`h2c, websocket` no vale), `Connection` con `Upgrade` y
+  `HTTP2-Settings`, y **un solo** `HTTP2-Settings` en base64url sin relleno que decodifica a un
+  múltiplo de seis (`H2-058`). Si falta algo, la cabecera se repite, lleva `=` o un último grupo de
+  un solo carácter, o el cuerpo pasa de 65 535 octetos, la ventana inicial de un flujo (`H2-060`),
+  no hay ascenso: la petición se atiende en HTTP/1.1, con su cuerpo entero. El cuerpo se lee entero
+  en HTTP/1.1, con `Content-Length` o por trozos, antes de cambiar, y la petición pasa a ser el
+  flujo 1, ya cerrado por el cliente, sin `Connection`, `Upgrade`, `HTTP2-Settings` ni
+  `Transfer-Encoding`. Sale `101`, los `SETTINGS` del servidor y la respuesta del flujo 1, y lo que
+  llegó detrás en la misma escritura, preámbulo y tramas, se lee como HTTP/2 (`H2-056`); después
+  se espera el preámbulo, y uno malo recibe GOAWAY `PROTOCOL_ERROR`. Un `HTTP2-Settings` bien
+  formado con un ajuste imposible (`ENABLE_PUSH` 2, una ventana inicial de más de 2^31-1, un
+  `MAX_FRAME_SIZE` fuera de rango) sí asciende, como si fuera una trama SETTINGS: `101`, los
+  `SETTINGS` del servidor y GOAWAY `PROTOCOL_ERROR`, sin correr la acción (`H2-061`).
   Tampoco hay ascenso si la conexión tiene algo pendiente de mandar, que solo pasa con un
   `100 Continue` que el cliente aún no ha leído.
-- **ALPN sobre TLS**, en [TLS](#tls). Sobre TLS no hay ni conocimiento previo ni `Upgrade: h2c`.
-
-El contrato no tiene todavía requisitos numerados para el ascenso, así que sus pruebas, en
-`prueba_h2c.php`, no citan ninguno; cada regla tiene la suya (`solo_se_asciende_desde_http11`,
-`hace_falta_un_solo_http2_settings_valido`, `el_cuerpo_se_lee_entero_antes_de_ascender`) para
-poder citarla cuando exista.
+- **ALPN sobre TLS**, en [TLS](#tls). Sobre TLS no hay ni conocimiento previo ni `Upgrade: h2c`
+  (`H2-059`).
 
 ### La acción bloquea el bucle, también en HTTP/2
 
@@ -1686,7 +1688,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 455 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 457 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
@@ -1725,13 +1727,11 @@ ab -q -k -c 32 -n 50000 http://127.0.0.1:18931/
 - **Identificador de petición y trazado distribuido.** El contrato no los pide todavía, y
   `CONTRIBUIR.md` manda escribir el requisito antes que el código; el primero queda propuesto para
   `spec/observabilidad.md`.
-- **Requisitos para el ascenso `h2c`:** sus pruebas, en `prueba_h2c.php`, no citan ninguno porque el
-  contrato no los numera.
 - **Datos:** sesiones en PostgreSQL o MySQL sobre `Db`, inserción por lotes y un candado para
   migrar desde varios procesos a la vez. Ni la capa de datos ni sus pruebas citan requisitos,
   porque `spec/` no tiene una sección de datos.
 - **Requisitos para estáticos, subidas y gzip:** sus pruebas no citan ninguno porque el contrato
-  no los numera, igual que el ascenso.
+  no los numera.
 - **Subidas que no caben en memoria:** volcar a un archivo temporal las partes grandes según
   llegan, sin juntar el cuerpo entero. Hoy el tope es `limiteCuerpo`.
 - **Estáticos:** varios intervalos en `multipart/byteranges`, servir un `.gz` ya comprimido junto

@@ -246,6 +246,10 @@ tiene, ese preámbulo se pierde y la conexión se queda esperando uno que no va 
 se lee antes del 101: el RFC lo pide entero antes de la primera trama, así que no hay nada que
 esperar al leerlo y nadie más lee del socket mientras tanto.
 
+`H2-056` a `H2-061` solo aplican a una implementación que ofrece el cambio por `Upgrade: h2c`. Una
+que habla h2c solo por conocimiento previo atiende esas peticiones por HTTP/1.1, que es lo que el
+RFC 9110 §7.8 permite siempre, y esos seis no se le cuentan.
+
 `H2-057` a `H2-060` dicen cuándo **no** hay cambio, y en los cuatro la respuesta es la misma: se
 atiende por HTTP/1.1 como si `Upgrade` no estuviera, que es lo que el RFC 9110 §7.8 permite
 siempre. Un base64url inválido es el que tiene caracteres fuera de su alfabeto, un `=` de relleno
