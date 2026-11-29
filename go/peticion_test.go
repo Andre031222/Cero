@@ -175,16 +175,22 @@ func TestCuerpoMasCortoQueContentLength(t *testing.T) {
 	}
 }
 
-func TestLeerJSON(t *testing.T) {
-	p := &Peticion{Cuerpo: []byte(`{"a":[1,2.50]}`)}
-	if v, err := p.JSON(); err != nil || string(JSON(v).Cuerpo) != `{"a":[1,2.50]}` {
-		t.Fatalf("visto %v, %v", v, err)
+func leerJSON[T any](cuerpo string) (v T, f *fallo) {
+	defer func() { f, _ = recover().(*fallo) }()
+	return JSON[T](&Peticion{Cuerpo: []byte(cuerpo)}), nil
+}
+
+func TestJSON(t *testing.T) {
+	if v, f := leerJSON[any](`{"a":[1,2.50]}`); f != nil || string(comoRespuesta(v).Cuerpo) != `{"a":[1,2.50]}` {
+		t.Fatalf("visto %v, %v", v, f)
+	}
+	type punto struct{ X, Y int }
+	if v, f := leerJSON[punto](`{"X":1,"Y":2}`); f != nil || v != (punto{1, 2}) {
+		t.Fatalf("visto %v, %v", v, f)
 	}
 	for _, malo := range []string{"", "no es json", `{"a":1} {}`, `{"a":`} {
-		p := &Peticion{Cuerpo: []byte(malo)}
-		var f *Fallo
-		if _, err := p.JSON(); !errors.As(err, &f) || f.Estado != 400 {
-			t.Errorf("%q: visto %v", malo, err)
+		if _, f := leerJSON[any](malo); f == nil || f.estado != 400 {
+			t.Errorf("%q: visto %v", malo, f)
 		}
 	}
 }

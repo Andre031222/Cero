@@ -5,7 +5,7 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 7 de 7 ataques de
-HTTP/1.1 y 67 pruebas propias, que citan 43 requisitos.
+HTTP/1.1 y 68 pruebas propias, que citan 43 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -39,44 +39,45 @@ hay etiquetas `go/vX.Y.Z`, así que trae la última versión de `main` como pseu
 ```go
 package main
 
-import (
-	"log"
-
-	cero "github.com/Andre031222/Cero/go"
-)
+import cero "github.com/Andre031222/Cero/go"
 
 func main() {
-	log.Fatal(cero.Nuevo().
-		Get("/usuarios/{id}", func(p *cero.Peticion) (cero.Respuesta, error) {
-			return cero.Texto("usuario " + p.Variable("id")), nil
+	cero.Servidor().
+		Get("/usuarios/{id}", func(p *cero.Peticion) any {
+			return map[string]string{"id": p.Variable("id")}
 		}).
-		Escuchar(8080))
+		Escuchar()
 }
 ```
 
-- `Get`, `Post`, `Put`, `Delete` y `Patch` registran una ruta en una línea; `Ruta(verbo, patrón,
-  acción)` vale para cualquier otro verbo. Un patrón mal escrito no detiene la cadena, pero
-  `Escuchar` devuelve un error que lo nombra en vez de arrancar con una ruta de menos, y
-  `Responder` contesta 500 con el mismo motivo.
-- Una acción es `func(*cero.Peticion) (cero.Respuesta, error)`. `cero.Texto`, `cero.JSON` y
-  `cero.Estado(código, texto)` construyen la respuesta, y `.Con(nombre, valor)` le añade una
-  cabecera. El encuadre lo pone el servidor: una acción que añade `Content-Length`,
-  `Transfer-Encoding` o `Connection`, una cabecera con bytes de control (salvo el tabulador) o un
-  estado fuera de 200–599 recibe 500 en su lugar, y el motivo va al registro.
-- `p.JSON()` lee el cuerpo como JSON y `p.LeerJSON(&destino)` lo vuelca en un tipo propio. Un
-  cuerpo que no es JSON, o que trae algo detrás, devuelve un error que sale como 400.
-- Un error hecho con `cero.Falla(estado, mensaje)` sale con ese estado y ese mensaje (`RUT-026`).
-  Cualquier otro error, o un `panic`, sale como 500 con `{"error":"error interno","ruta":"<patrón>"}`
-  y sin el mensaje interno (`RUT-024`, `RUT-025`). El mensaje va al registro de errores, no al
-  cliente.
-- `Escuchar` atiende solo en `127.0.0.1`. Para salir de la máquina es `.Direccion("0.0.0.0")`, y la
-  decisión queda a la vista.
-- `Servir(oyente)` atiende un `net.Listener` que ya existe, y `Responder(peticion)` contesta sin
-  socket, para probar una aplicación sin red.
+- `cero.Servidor()` crea la aplicación; `Get`, `Post`, `Put`, `Delete` y `Patch` registran una
+  ruta y se encadenan; `Escuchar()` arranca. Un patrón mal escrito no detiene la cadena, pero
+  `Escuchar` no arranca con una ruta de menos: escribe el motivo y sale con 1. `Responder` contesta
+  500 con el mismo motivo.
+- `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080, y atiende solo en `127.0.0.1`. Para
+  salir de la máquina es `.Direccion("0.0.0.0")`, y la decisión queda a la vista. Si no puede
+  escuchar, escribe por qué y sale con 1.
+- Una acción es `func(*cero.Peticion) any`, y lo que devuelve decide la respuesta: un texto sale
+  como `text/plain`, unos `[]byte` como `application/octet-stream`, `nil` como 204 y cualquier
+  otro valor (mapa, estructura, lista) como JSON. `cero.Estado(código, valor)` es lo mismo con otro
+  estado, y `.Con(nombre, valor)` le añade una cabecera. El encuadre lo pone el servidor: una
+  acción que añade `Content-Length`, `Transfer-Encoding` o `Connection`, una cabecera con bytes de
+  control (salvo el tabulador) o un estado fuera de 200–599 recibe 500 en su lugar, y el motivo va
+  al registro.
+- `cero.JSON[T](p)` lee el cuerpo como JSON en un `T`: `cero.JSON[any](p)` para lo que venga,
+  `cero.JSON[Usuario](p)` para un tipo propio. Un cuerpo que no es JSON, o que trae algo detrás,
+  sale como 400 sin que la acción lo compruebe: `JSON` corta la acción con un `panic` que el
+  servidor convierte en la respuesta.
+- Devolver `cero.Falla(estado, mensaje)` sale con ese estado y ese mensaje (`RUT-026`). Devolver
+  cualquier otro `error`, o un `panic`, sale como 500 con
+  `{"error":"error interno","ruta":"<patrón>"}` y sin el mensaje interno (`RUT-024`, `RUT-025`). El
+  mensaje va al registro de errores, no al cliente.
+- `Servir(oyente)` atiende un `net.Listener` que ya existe y devuelve el error, y
+  `Responder(peticion)` contesta sin socket, para probar una aplicación sin red.
 - `ConPlazos(cero.Plazos{...})`, `CuerpoMaximo(octetos)` y `Conexiones(n)` cambian los plazos y los
-  topes. Un valor de 0 o negativo hace que `Escuchar` y `Servir` devuelvan un error sin llegar a atender (`HTTP-025`).
+  topes. Un valor de 0 o negativo hace que `Escuchar` y `Servir` no lleguen a atender (`HTTP-025`).
 
-Las rutas se registran antes de `Escuchar`. Después, el router solo se lee.
+Las rutas se registran antes de `Escuchar`. Después, las rutas solo se leen.
 
 ## Decisiones
 
@@ -103,8 +104,8 @@ cierra. El cuerpo se guarda a medida que llega, no según lo que declara `Conten
 de un trozo, así que la memoria es proporcional a lo recibido (`HTTP-027`). Un trozo solo guarda
 sus datos: la línea del tamaño se lee sin copiarla, y un cuerpo en trozos de un octeto ocupa lo
 mismo que en uno solo. Medido con el binario de [`ejemplos/go`](../ejemplos/go), 100 conexiones que
-declaran 10 MiB y mandan un octeto llevan la memoria residente de 5200 KB a 7760 KB; 257 la llevan
-de 5296 KB a 12 208 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
+declaran 10 MiB y mandan un octeto llevan la memoria residente de 5472 KB a 8064 KB; 257 la llevan
+de 5424 KB a 12 368 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
 más abajo).
 
 La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
@@ -137,7 +138,7 @@ python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 0 o negativo sale con 2 sin escuchar.
 
 Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 7 de 7 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 67 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+(los ocho de HTTP/2 salen «n/a») y 68 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto

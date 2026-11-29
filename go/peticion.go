@@ -23,18 +23,18 @@ type Peticion struct {
 	Metodo    string
 	Destino   string
 	Version   string
-	Cabeceras map[string]string
 	Cuerpo    []byte
-	Variables map[string]string
 	Cliente   string
+	cabeceras map[string]string
+	variables map[string]string
 }
 
 func (p *Peticion) Cabecera(nombre string) string {
-	return p.Cabeceras[strings.ToLower(nombre)]
+	return p.cabeceras[strings.ToLower(nombre)]
 }
 
 func (p *Peticion) Variable(nombre string) string {
-	return p.Variables[nombre]
+	return p.variables[nombre]
 }
 
 func (p *Peticion) Camino() string {
@@ -63,19 +63,14 @@ func (p *Peticion) Consulta(nombre string) string {
 	return valores.Get(nombre)
 }
 
-func (p *Peticion) LeerJSON(destino any) error {
+func JSON[T any](p *Peticion) T {
+	var v T
 	d := json.NewDecoder(bytes.NewReader(p.Cuerpo))
 	d.UseNumber()
-	if d.Decode(destino) != nil || d.Decode(new(any)) != io.EOF {
-		return Falla(400, "el cuerpo no es JSON válido")
+	if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
+		panic(&fallo{400, "el cuerpo no es JSON válido"})
 	}
-	return nil
-}
-
-func (p *Peticion) JSON() (any, error) {
-	var v any
-	err := p.LeerJSON(&v)
-	return v, err
+	return v
 }
 
 type rechazo struct {
@@ -109,10 +104,10 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.Cabeceras, err = l.cabeceras(); err != nil {
+	if p.cabeceras, err = l.cabeceras(); err != nil {
 		return nil, err
 	}
-	if _, hay := p.Cabeceras["host"]; !hay && p.Version == "HTTP/1.1" {
+	if _, hay := p.cabeceras["host"]; !hay && p.Version == "HTTP/1.1" {
 		return nil, mal("HTTP/1.1 sin Host")
 	}
 	if p.Cuerpo, err = l.cuerpo(p); err != nil {
@@ -232,8 +227,8 @@ func valorLimpio(valor string) bool {
 }
 
 func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
-	te, conTE := p.Cabeceras["transfer-encoding"]
-	cl, conCL := p.Cabeceras["content-length"]
+	te, conTE := p.cabeceras["transfer-encoding"]
+	cl, conCL := p.cabeceras["content-length"]
 	if conTE && conCL {
 		return nil, mal("Content-Length y Transfer-Encoding juntos")
 	}

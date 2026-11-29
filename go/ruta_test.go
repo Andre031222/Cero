@@ -7,21 +7,20 @@ import (
 )
 
 func accion(nombre string) Accion {
-	return func(*Peticion) (Respuesta, error) { return Texto(nombre), nil }
+	return func(*Peticion) any { return nombre }
 }
 
-func nombreDe(t *testing.T, r Resolucion) string {
+func nombreDe(t *testing.T, r resolucion) string {
 	t.Helper()
-	if r.Accion == nil {
+	if r.accion == nil {
 		t.Fatalf("no resolvió: %+v", r)
 	}
-	respuesta, _ := r.Accion(nil)
-	return string(respuesta.Cuerpo)
+	return r.accion(nil).(string)
 }
 
-func patron(t *testing.T, crudo string) *Patron {
+func patron(t *testing.T, crudo string) *molde {
 	t.Helper()
-	p, err := NuevoPatron(crudo)
+	p, err := nuevoMolde(crudo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,15 +29,15 @@ func patron(t *testing.T, crudo string) *Patron {
 
 func casa(t *testing.T, crudo, camino string) map[string]string {
 	t.Helper()
-	v, ok := patron(t, crudo).Casar(camino)
+	v, ok := patron(t, crudo).casar(camino)
 	if !ok {
 		return nil
 	}
 	return v
 }
 
-func usuarios(t *testing.T) *Router {
-	r := &Router{}
+func usuarios(t *testing.T) *enrutador {
+	r := &enrutador{}
 	for _, ruta := range [][3]string{
 		{"GET", "/usuarios", "lista"},
 		{"GET", "/usuarios/nuevo", "form"},
@@ -47,7 +46,7 @@ func usuarios(t *testing.T) *Router {
 		{"POST", "/usuarios", "creado"},
 		{"DELETE", "/usuarios/{id}", "borrado"},
 	} {
-		if err := r.Agregar(ruta[0], ruta[1], accion(ruta[2])); err != nil {
+		if err := r.agregar(ruta[0], ruta[1], accion(ruta[2])); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,9 +72,9 @@ func TestRUT_002_VariablePorSuNombre(t *testing.T) {
 	if v := casa(t, "/usuarios/{id}", "/usuarios/7"); v["id"] != "7" {
 		t.Fatalf("visto %v", v)
 	}
-	r := usuarios(t).Resolver("GET", "/usuarios/42/posts/hola")
-	if !maps.Equal(r.Variables, map[string]string{"id": "42", "slug": "hola"}) {
-		t.Fatalf("visto %v", r.Variables)
+	r := usuarios(t).resolver("GET", "/usuarios/42/posts/hola")
+	if !maps.Equal(r.variables, map[string]string{"id": "42", "slug": "hola"}) {
+		t.Fatalf("visto %v", r.variables)
 	}
 }
 
@@ -108,14 +107,14 @@ func TestRUT_005_ComodinFinal(t *testing.T) {
 }
 
 func TestRUT_006_ComodinEnMedioFallaAlConstruir(t *testing.T) {
-	if _, err := NuevoPatron("/a/*/b"); err == nil {
+	if _, err := nuevoMolde("/a/*/b"); err == nil {
 		t.Fatal("aceptó un comodín en medio")
 	}
 }
 
 func TestRUT_007_PatronMalFormadoFallaAlConstruir(t *testing.T) {
 	for _, malo := range []string{"/a/{id", "/a/id}", "/a/{}", "/a/{i{d}", "sin-barra", "/a/{x}/{x}", "/a/b*"} {
-		if _, err := NuevoPatron(malo); err == nil {
+		if _, err := nuevoMolde(malo); err == nil {
 			t.Errorf("aceptó %q", malo)
 		}
 	}
@@ -123,65 +122,65 @@ func TestRUT_007_PatronMalFormadoFallaAlConstruir(t *testing.T) {
 
 func TestRUT_008_LiteralGanaAVariable(t *testing.T) {
 	r := usuarios(t)
-	if n := nombreDe(t, r.Resolver("GET", "/usuarios/nuevo")); n != "form" {
+	if n := nombreDe(t, r.resolver("GET", "/usuarios/nuevo")); n != "form" {
 		t.Fatalf("visto %s", n)
 	}
-	if n := nombreDe(t, r.Resolver("GET", "/usuarios/otro")); n != "uno" {
+	if n := nombreDe(t, r.resolver("GET", "/usuarios/otro")); n != "uno" {
 		t.Fatalf("visto %s", n)
 	}
 }
 
 func TestRUT_008_ElOrdenDeRegistroNoImporta(t *testing.T) {
-	r := &Router{}
-	r.Agregar("GET", "/usuarios/{id}", accion("uno"))
-	r.Agregar("GET", "/usuarios/nuevo", accion("form"))
-	r.Agregar("GET", "/{x}/*", accion("comodin"))
-	if n := nombreDe(t, r.Resolver("GET", "/usuarios/nuevo")); n != "form" {
+	r := &enrutador{}
+	r.agregar("GET", "/usuarios/{id}", accion("uno"))
+	r.agregar("GET", "/usuarios/nuevo", accion("form"))
+	r.agregar("GET", "/{x}/*", accion("comodin"))
+	if n := nombreDe(t, r.resolver("GET", "/usuarios/nuevo")); n != "form" {
 		t.Fatalf("visto %s", n)
 	}
 }
 
 func TestRUT_008_ElLiteralDeOtroVerboNoTapaLaVariable(t *testing.T) {
-	r := &Router{}
-	r.Agregar("GET", "/usuarios/{id}", accion("uno"))
-	r.Agregar("DELETE", "/usuarios/nuevo", accion("borrar"))
-	if n := nombreDe(t, r.Resolver("GET", "/usuarios/nuevo")); n != "uno" {
+	r := &enrutador{}
+	r.agregar("GET", "/usuarios/{id}", accion("uno"))
+	r.agregar("DELETE", "/usuarios/nuevo", accion("borrar"))
+	if n := nombreDe(t, r.resolver("GET", "/usuarios/nuevo")); n != "uno" {
 		t.Fatalf("visto %s", n)
 	}
 }
 
 func TestRUT_009_NoHayDistintoDeVerboNoAdmitido(t *testing.T) {
 	r := usuarios(t)
-	if nada := r.Resolver("GET", "/nada"); nada.Accion != nil || len(nada.Permitidos) != 0 {
+	if nada := r.resolver("GET", "/nada"); nada.accion != nil || len(nada.permitidos) != 0 {
 		t.Fatalf("/nada: %+v", nada)
 	}
-	if put := r.Resolver("PUT", "/usuarios/1"); put.Accion != nil || len(put.Permitidos) == 0 {
+	if put := r.resolver("PUT", "/usuarios/1"); put.accion != nil || len(put.permitidos) == 0 {
 		t.Fatalf("PUT: %+v", put)
 	}
 }
 
 func TestRUT_010_EnumeraLosVerbos(t *testing.T) {
-	if v := usuarios(t).Resolver("PUT", "/usuarios/1").Permitidos; !slices.Equal(v, []string{"DELETE", "GET", "HEAD"}) {
+	if v := usuarios(t).resolver("PUT", "/usuarios/1").permitidos; !slices.Equal(v, []string{"DELETE", "GET", "HEAD"}) {
 		t.Fatalf("visto %v", v)
 	}
 }
 
 func TestRUT_011_HeadContraGet(t *testing.T) {
-	if n := nombreDe(t, usuarios(t).Resolver("HEAD", "/usuarios")); n != "lista" {
+	if n := nombreDe(t, usuarios(t).resolver("HEAD", "/usuarios")); n != "lista" {
 		t.Fatalf("visto %s", n)
 	}
-	r := &Router{}
-	r.Agregar("GET", "/a", accion("get"))
-	r.Agregar("HEAD", "/a", accion("head"))
-	if n := nombreDe(t, r.Resolver("HEAD", "/a")); n != "head" {
+	r := &enrutador{}
+	r.agregar("GET", "/a", accion("get"))
+	r.agregar("HEAD", "/a", accion("head"))
+	if n := nombreDe(t, r.resolver("HEAD", "/a")); n != "head" {
 		t.Fatalf("un HEAD declarado pierde contra GET: %s", n)
 	}
 }
 
 func TestRutaRepetidaSeRechaza(t *testing.T) {
-	r := &Router{}
-	r.Agregar("GET", "/a/{x}", accion("1"))
-	if r.Agregar("GET", "/a/{y}/", accion("2")) == nil {
+	r := &enrutador{}
+	r.agregar("GET", "/a/{x}", accion("1"))
+	if r.agregar("GET", "/a/{y}/", accion("2")) == nil {
 		t.Fatal("aceptó la misma ruta dos veces")
 	}
 }

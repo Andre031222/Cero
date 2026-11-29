@@ -19,17 +19,17 @@ type segmento struct {
 	texto string
 }
 
-type Patron struct {
+type molde struct {
 	crudo     string
 	segmentos []segmento
 }
 
-func NuevoPatron(crudo string) (*Patron, error) {
+func nuevoMolde(crudo string) (*molde, error) {
 	if !strings.HasPrefix(crudo, "/") {
 		return nil, fmt.Errorf("el patrón tiene que empezar por /: %q", crudo)
 	}
 	partes := trocear(crudo)
-	p := &Patron{crudo: crudo}
+	p := &molde{crudo: crudo}
 	vistas := map[string]bool{}
 	for i, parte := range partes {
 		switch {
@@ -57,11 +57,11 @@ func NuevoPatron(crudo string) (*Patron, error) {
 	return p, nil
 }
 
-func (p *Patron) String() string {
+func (p *molde) String() string {
 	return p.crudo
 }
 
-func (p *Patron) Casar(camino string) (map[string]string, bool) {
+func (p *molde) casar(camino string) (map[string]string, bool) {
 	partes := trocear(camino)
 	variables := map[string]string{}
 	for i, s := range p.segmentos {
@@ -85,7 +85,7 @@ func (p *Patron) Casar(camino string) (map[string]string, bool) {
 	return variables, len(partes) == len(p.segmentos)
 }
 
-func (p *Patron) forma() string {
+func (p *molde) forma() string {
 	var b strings.Builder
 	for _, s := range p.segmentos {
 		b.WriteByte('/')
@@ -98,7 +98,7 @@ func (p *Patron) forma() string {
 	return b.String()
 }
 
-func masConcreto(a, b *Patron) bool {
+func masConcreto(a, b *molde) bool {
 	for i := range min(len(a.segmentos), len(b.segmentos)) {
 		if a.segmentos[i].clase != b.segmentos[i].clase {
 			return a.segmentos[i].clase < b.segmentos[i].clase
@@ -113,28 +113,28 @@ func trocear(camino string) []string {
 
 type ruta struct {
 	metodo string
-	patron *Patron
+	molde  *molde
 	accion Accion
 }
 
-type Router struct {
+type enrutador struct {
 	rutas []ruta
 }
 
-type Resolucion struct {
-	Accion     Accion
-	Patron     *Patron
-	Variables  map[string]string
-	Permitidos []string
+type resolucion struct {
+	accion     Accion
+	molde      *molde
+	variables  map[string]string
+	permitidos []string
 }
 
-func (r *Router) Agregar(metodo, patron string, accion Accion) error {
-	p, err := NuevoPatron(patron)
+func (r *enrutador) agregar(metodo, patron string, accion Accion) error {
+	p, err := nuevoMolde(patron)
 	if err != nil {
 		return err
 	}
 	for _, otra := range r.rutas {
-		if otra.metodo == metodo && otra.patron.forma() == p.forma() {
+		if otra.metodo == metodo && otra.molde.forma() == p.forma() {
 			return fmt.Errorf("ruta repetida: %s %s", metodo, patron)
 		}
 	}
@@ -142,24 +142,24 @@ func (r *Router) Agregar(metodo, patron string, accion Accion) error {
 	return nil
 }
 
-func (r *Router) Resolver(metodo, camino string) Resolucion {
+func (r *enrutador) resolver(metodo, camino string) resolucion {
 	var elegida *ruta
 	var variables map[string]string
 	verbos := map[string]bool{}
 	for _, buscado := range verbosPara(metodo) {
 		for i := range r.rutas {
 			candidata := &r.rutas[i]
-			v, casa := candidata.patron.Casar(camino)
+			v, casa := candidata.molde.casar(camino)
 			if !casa {
 				continue
 			}
 			verbos[candidata.metodo] = true
-			if candidata.metodo == buscado && (elegida == nil || masConcreto(candidata.patron, elegida.patron)) {
+			if candidata.metodo == buscado && (elegida == nil || masConcreto(candidata.molde, elegida.molde)) {
 				elegida, variables = candidata, v
 			}
 		}
 		if elegida != nil {
-			return Resolucion{Accion: elegida.accion, Patron: elegida.patron, Variables: variables}
+			return resolucion{accion: elegida.accion, molde: elegida.molde, variables: variables}
 		}
 	}
 	if verbos["GET"] {
@@ -170,7 +170,7 @@ func (r *Router) Resolver(metodo, camino string) Resolucion {
 		permitidos = append(permitidos, v)
 	}
 	slices.Sort(permitidos)
-	return Resolucion{Permitidos: permitidos}
+	return resolucion{permitidos: permitidos}
 }
 
 func verbosPara(metodo string) []string {

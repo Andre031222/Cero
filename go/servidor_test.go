@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func arrancar(t *testing.T, s *Servidor) string {
+func arrancar(t *testing.T, s *Aplicacion) string {
 	t.Helper()
 	s.registro = log.New(io.Discard, "", 0)
 	oyente, err := net.Listen("tcp", "127.0.0.1:0")
@@ -79,20 +79,20 @@ func pedir(t *testing.T, direccion, crudo string) visto {
 	return respuesta(t, bufio.NewReader(c), !strings.HasPrefix(crudo, "HEAD "))
 }
 
-func demo() *Servidor {
-	return Nuevo().
-		Get("/", func(*Peticion) (Respuesta, error) { return JSON(map[string]string{"hola": "mundo"}), nil }).
-		Get("/saludo/{nombre}", func(p *Peticion) (Respuesta, error) { return Texto("hola, " + p.Variable("nombre")), nil }).
-		Post("/eco", func(p *Peticion) (Respuesta, error) {
-			v, err := p.JSON()
-			return JSON(v), err
-		}).
-		Get("/falla/{n}", func(*Peticion) (Respuesta, error) { return Respuesta{}, errors.New("SECRETO-7f3") }).
-		Get("/panico", func(*Peticion) (Respuesta, error) { panic("SECRETO-9a1") }).
-		Get("/prohibido", func(*Peticion) (Respuesta, error) { return Respuesta{}, Falla(403, "no puedes") }).
-		Get("/inyecta", func(*Peticion) (Respuesta, error) { return Texto("x").Con("X-A", "a\r\nSet-Cookie: b"), nil }).
-		Get("/grande", func(*Peticion) (Respuesta, error) { return Texto(strings.Repeat("x", 8<<20)), nil }).
-		Get("/encuadre/{n}", func(p *Peticion) (Respuesta, error) {
+func demo() *Aplicacion {
+	return Servidor().
+		Get("/", func(*Peticion) any { return map[string]string{"hola": "mundo"} }).
+		Get("/saludo/{nombre}", func(p *Peticion) any { return "hola, " + p.Variable("nombre") }).
+		Post("/eco", func(p *Peticion) any { return JSON[any](p) }).
+		Delete("/vacio", func(*Peticion) any { return nil }).
+		Get("/octetos", func(*Peticion) any { return []byte{0, 1} }).
+		Get("/falla/{n}", func(*Peticion) any { return errors.New("SECRETO-7f3") }).
+		Get("/panico", func(*Peticion) any { panic("SECRETO-9a1") }).
+		Get("/prohibido", func(*Peticion) any { return Falla(403, "no puedes") }).
+		Get("/creado", func(*Peticion) any { return Estado(201, []int{1}) }).
+		Get("/inyecta", func(*Peticion) any { return Estado(200, "x").Con("X-A", "a\r\nSet-Cookie: b") }).
+		Get("/grande", func(*Peticion) any { return strings.Repeat("x", 8<<20) }).
+		Get("/encuadre/{n}", func(p *Peticion) any {
 			cabeceras := map[string][2]string{
 				"1": {"Content-Length", "100"},
 				"2": {"Transfer-Encoding", "chunked"},
@@ -101,12 +101,31 @@ func demo() *Servidor {
 				"5": {"X-A", "a\x7fb"},
 			}
 			c := cabeceras[p.Variable("n")]
-			return Texto("hola").Con(c[0], c[1]), nil
+			return Estado(200, "hola").Con(c[0], c[1])
 		}).
-		Get("/estado/{n}", func(p *Peticion) (Respuesta, error) {
+		Get("/estado/{n}", func(p *Peticion) any {
 			n, _ := strconv.Atoi(p.Variable("n"))
-			return Estado(n, ""), nil
+			return Estado(n, "")
 		})
+}
+
+func TestLoQueDevuelveLaAccionDecideLaRespuesta(t *testing.T) {
+	direccion := arrancar(t, demo())
+	casos := []struct {
+		crudo, tipo, cuerpo string
+		estado              int
+	}{
+		{"GET / HTTP/1.1\r\nHost: x\r\n\r\n", tipoJSON, `{"hola":"mundo"}`, 200},
+		{"GET /saludo/ana HTTP/1.1\r\nHost: x\r\n\r\n", tipoTexto, "hola, ana", 200},
+		{"DELETE /vacio HTTP/1.1\r\nHost: x\r\n\r\n", "", "", 204},
+		{"GET /octetos HTTP/1.1\r\nHost: x\r\n\r\n", tipoOctetos, "\x00\x01", 200},
+		{"GET /creado HTTP/1.1\r\nHost: x\r\n\r\n", tipoJSON, "[1]", 201},
+	}
+	for _, c := range casos {
+		if v := pedir(t, direccion, c.crudo); v.estado != c.estado || v.cabeceras["content-type"] != c.tipo || v.cuerpo != c.cuerpo {
+			t.Errorf("%q: visto %+v", c.crudo, v)
+		}
+	}
 }
 
 func TestRUT_012_RutaInexistenteDa404(t *testing.T) {
@@ -250,13 +269,13 @@ func TestUnaCabezaQueNoTerminaRecibe408(t *testing.T) {
 }
 
 func TestHTTP_025_PlazosYTopesInvalidosNoArrancan(t *testing.T) {
-	malos := []*Servidor{
-		Nuevo().ConPlazos(Plazos{SinAvance: 0, Escritura: time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
-		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: -time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
-		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Cuerpo: time.Second}),
-		Nuevo().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Inactividad: time.Second}),
-		Nuevo().CuerpoMaximo(0),
-		Nuevo().Conexiones(0),
+	malos := []*Aplicacion{
+		Servidor().ConPlazos(Plazos{SinAvance: 0, Escritura: time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
+		Servidor().ConPlazos(Plazos{SinAvance: time.Second, Escritura: -time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
+		Servidor().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Cuerpo: time.Second}),
+		Servidor().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Inactividad: time.Second}),
+		Servidor().CuerpoMaximo(0),
+		Servidor().Conexiones(0),
 	}
 	for i, s := range malos {
 		oyente, err := net.Listen("tcp", "127.0.0.1:0")
@@ -282,8 +301,8 @@ func TestHTTP_026_UnCuerpoDeclaradoDeMasRecibe413SinEsperarlo(t *testing.T) {
 }
 
 func TestUnPatronMalEscritoNoArranca(t *testing.T) {
-	s := Nuevo().Get("/saludo/{nombre", accion("x"))
-	if err := s.Escuchar(0); err == nil || !strings.Contains(err.Error(), "/saludo/{nombre") {
+	s := Servidor().Get("/saludo/{nombre", accion("x"))
+	if err := s.escuchar(0); err == nil || !strings.Contains(err.Error(), "/saludo/{nombre") {
 		t.Fatalf("visto %v", err)
 	}
 	if r := s.Responder(&Peticion{Metodo: "GET", Destino: "/"}); r.Estado != 500 {
@@ -298,7 +317,7 @@ func TestUnPuertoOcupadoDaError(t *testing.T) {
 	}
 	defer oyente.Close()
 	puerto := oyente.Addr().(*net.TCPAddr).Port
-	if err := demo().Escuchar(puerto); err == nil {
+	if err := demo().escuchar(puerto); err == nil {
 		t.Fatal("arrancó en un puerto ocupado")
 	}
 }

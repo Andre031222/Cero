@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	tipoTexto = "text/plain; charset=utf-8"
-	tipoJSON  = "application/json"
+	tipoTexto   = "text/plain; charset=utf-8"
+	tipoJSON    = "application/json"
+	tipoOctetos = "application/octet-stream"
 )
 
 var deEncuadre = []string{"content-length", "transfer-encoding", "connection"}
@@ -22,18 +23,26 @@ type Respuesta struct {
 	Cabeceras [][2]string
 }
 
-func Texto(texto string) Respuesta {
-	return Respuesta{Estado: 200, Tipo: tipoTexto, Cuerpo: []byte(texto)}
+func Estado(estado int, cuerpo any) Respuesta {
+	r := comoRespuesta(cuerpo)
+	r.Estado = estado
+	return r
 }
 
-func Estado(estado int, texto string) Respuesta {
-	return Respuesta{Estado: estado, Tipo: tipoTexto, Cuerpo: []byte(texto)}
-}
-
-func JSON(valor any) Respuesta {
-	cuerpo, err := json.Marshal(valor)
+func comoRespuesta(v any) Respuesta {
+	switch v := v.(type) {
+	case nil:
+		return Respuesta{Estado: 204}
+	case Respuesta:
+		return v
+	case string:
+		return Respuesta{Estado: 200, Tipo: tipoTexto, Cuerpo: []byte(v)}
+	case []byte:
+		return Respuesta{Estado: 200, Tipo: tipoOctetos, Cuerpo: v}
+	}
+	cuerpo, err := json.Marshal(v)
 	if err != nil {
-		return Estado(500, "la respuesta no se pudo serializar a JSON")
+		return Respuesta{Estado: 500, Tipo: tipoTexto, Cuerpo: []byte("la respuesta no se pudo serializar a JSON")}
 	}
 	return Respuesta{Estado: 200, Tipo: tipoJSON, Cuerpo: cuerpo}
 }
@@ -43,17 +52,17 @@ func (r Respuesta) Con(nombre, valor string) Respuesta {
 	return r
 }
 
-type Fallo struct {
-	Estado  int
-	Mensaje string
+type fallo struct {
+	estado  int
+	mensaje string
 }
 
-func (f *Fallo) Error() string {
-	return fmt.Sprintf("%d %s", f.Estado, f.Mensaje)
+func (f *fallo) Error() string {
+	return fmt.Sprintf("%d %s", f.estado, f.mensaje)
 }
 
 func Falla(estado int, mensaje string) error {
-	return &Fallo{estado, mensaje}
+	return &fallo{estado, mensaje}
 }
 
 func (r Respuesta) cabeza(cerrar bool) ([]byte, bool) {

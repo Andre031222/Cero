@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-type Accion func(*Peticion) (Respuesta, error)
+type Accion func(*Peticion) any
 
 type Plazos struct {
 	SinAvance   time.Duration
@@ -31,8 +31,8 @@ const (
 	trozoDeEscritura     = 16 << 10
 )
 
-type Servidor struct {
-	router     Router
+type Aplicacion struct {
+	rutas      enrutador
 	plazos     Plazos
 	maxCuerpo  int
 	conexiones int
@@ -41,8 +41,8 @@ type Servidor struct {
 	registro   *log.Logger
 }
 
-func Nuevo() *Servidor {
-	return &Servidor{
+func Servidor() *Aplicacion {
+	return &Aplicacion{
 		plazos:     PlazosPorDefecto(),
 		maxCuerpo:  cuerpoPorDefecto,
 		conexiones: conexionesPorDefecto,
@@ -51,54 +51,54 @@ func Nuevo() *Servidor {
 	}
 }
 
-func (s *Servidor) Ruta(metodo, patron string, accion Accion) *Servidor {
-	if err := s.router.Agregar(metodo, patron, accion); err != nil {
+func (s *Aplicacion) registrar(metodo, patron string, accion Accion) *Aplicacion {
+	if err := s.rutas.agregar(metodo, patron, accion); err != nil {
 		s.malas = append(s.malas, err.Error())
 	}
 	return s
 }
 
-func (s *Servidor) Get(patron string, accion Accion) *Servidor {
-	return s.Ruta("GET", patron, accion)
+func (s *Aplicacion) Get(patron string, accion Accion) *Aplicacion {
+	return s.registrar("GET", patron, accion)
 }
 
-func (s *Servidor) Post(patron string, accion Accion) *Servidor {
-	return s.Ruta("POST", patron, accion)
+func (s *Aplicacion) Post(patron string, accion Accion) *Aplicacion {
+	return s.registrar("POST", patron, accion)
 }
 
-func (s *Servidor) Put(patron string, accion Accion) *Servidor {
-	return s.Ruta("PUT", patron, accion)
+func (s *Aplicacion) Put(patron string, accion Accion) *Aplicacion {
+	return s.registrar("PUT", patron, accion)
 }
 
-func (s *Servidor) Delete(patron string, accion Accion) *Servidor {
-	return s.Ruta("DELETE", patron, accion)
+func (s *Aplicacion) Delete(patron string, accion Accion) *Aplicacion {
+	return s.registrar("DELETE", patron, accion)
 }
 
-func (s *Servidor) Patch(patron string, accion Accion) *Servidor {
-	return s.Ruta("PATCH", patron, accion)
+func (s *Aplicacion) Patch(patron string, accion Accion) *Aplicacion {
+	return s.registrar("PATCH", patron, accion)
 }
 
-func (s *Servidor) Direccion(direccion string) *Servidor {
+func (s *Aplicacion) Direccion(direccion string) *Aplicacion {
 	s.direccion = direccion
 	return s
 }
 
-func (s *Servidor) ConPlazos(p Plazos) *Servidor {
+func (s *Aplicacion) ConPlazos(p Plazos) *Aplicacion {
 	s.plazos = p
 	return s
 }
 
-func (s *Servidor) Conexiones(n int) *Servidor {
+func (s *Aplicacion) Conexiones(n int) *Aplicacion {
 	s.conexiones = n
 	return s
 }
 
-func (s *Servidor) CuerpoMaximo(octetos int) *Servidor {
+func (s *Aplicacion) CuerpoMaximo(octetos int) *Aplicacion {
 	s.maxCuerpo = octetos
 	return s
 }
 
-func (s *Servidor) validar() error {
+func (s *Aplicacion) validar() error {
 	if len(s.malas) > 0 {
 		return errors.New(strings.Join(s.malas, "; "))
 	}
@@ -109,7 +109,18 @@ func (s *Servidor) validar() error {
 	return nil
 }
 
-func (s *Servidor) Escuchar(puerto int) error {
+func (s *Aplicacion) Escuchar() {
+	puerto, err := strconv.Atoi(os.Getenv("PUERTO"))
+	if err != nil {
+		puerto = 8080
+	}
+	if err := s.escuchar(puerto); err != nil {
+		s.registro.Printf("no arranca: %v", err)
+		os.Exit(1)
+	}
+}
+
+func (s *Aplicacion) escuchar(puerto int) error {
 	if err := s.validar(); err != nil {
 		return err
 	}
@@ -121,7 +132,7 @@ func (s *Servidor) Escuchar(puerto int) error {
 	return s.Servir(oyente)
 }
 
-func (s *Servidor) Servir(oyente net.Listener) error {
+func (s *Aplicacion) Servir(oyente net.Listener) error {
 	defer oyente.Close()
 	if err := s.validar(); err != nil {
 		return err
@@ -148,7 +159,7 @@ func (s *Servidor) Servir(oyente net.Listener) error {
 	}
 }
 
-func (s *Servidor) sinCupo(conexion net.Conn) {
+func (s *Aplicacion) sinCupo(conexion net.Conn) {
 	defer conexion.Close()
 	conexion.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
 	cabeza, _ := Estado(503, "demasiadas conexiones").cabeza(true)
@@ -175,7 +186,7 @@ func (l *lector) Read(b []byte) (int, error) {
 	return l.conexion.Read(b)
 }
 
-func (s *Servidor) atender(conexion net.Conn) {
+func (s *Aplicacion) atender(conexion net.Conn) {
 	defer conexion.Close()
 	defer func() {
 		if v := recover(); v != nil {
@@ -189,7 +200,7 @@ func (s *Servidor) atender(conexion net.Conn) {
 		maxCuerpo: s.maxCuerpo,
 		antes: func(p *Peticion) error {
 			l.esperar(s.plazos.SinAvance, s.plazos.Cuerpo)
-			if p.Version == "HTTP/1.1" && strings.EqualFold(p.Cabeceras["expect"], "100-continue") {
+			if p.Version == "HTTP/1.1" && strings.EqualFold(p.cabeceras["expect"], "100-continue") {
 				return s.mandar(conexion, []byte("HTTP/1.1 100 Continue\r\n\r\n"))
 			}
 			return nil
@@ -214,7 +225,7 @@ func (s *Servidor) atender(conexion net.Conn) {
 	}
 }
 
-func (s *Servidor) rechazar(conexion net.Conn, err error) {
+func (s *Aplicacion) rechazar(conexion net.Conn, err error) {
 	var r *rechazo
 	var red net.Error
 	switch {
@@ -232,7 +243,7 @@ func (s *Servidor) rechazar(conexion net.Conn, err error) {
 	}
 }
 
-func (s *Servidor) escribir(conexion net.Conn, r Respuesta, soloCabeza, cerrar bool) error {
+func (s *Aplicacion) escribir(conexion net.Conn, r Respuesta, soloCabeza, cerrar bool) error {
 	cabeza, valida := r.cabeza(cerrar)
 	if !valida {
 		s.registro.Printf("respuesta inválida: estado %d o cabeceras con bytes de control", r.Estado)
@@ -251,7 +262,7 @@ func (s *Servidor) escribir(conexion net.Conn, r Respuesta, soloCabeza, cerrar b
 	return s.mandar(conexion, r.Cuerpo)
 }
 
-func (s *Servidor) mandar(conexion net.Conn, datos []byte) error {
+func (s *Aplicacion) mandar(conexion net.Conn, datos []byte) error {
 	for len(datos) > 0 {
 		trozo := datos[:min(len(datos), trozoDeEscritura)]
 		conexion.SetWriteDeadline(time.Now().Add(s.plazos.Escritura))
@@ -263,7 +274,7 @@ func (s *Servidor) mandar(conexion net.Conn, datos []byte) error {
 	return nil
 }
 
-func (s *Servidor) Responder(p *Peticion) Respuesta {
+func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	if len(s.malas) > 0 {
 		return Estado(500, strings.Join(s.malas, "; "))
 	}
@@ -273,41 +284,42 @@ func (s *Servidor) Responder(p *Peticion) Respuesta {
 		}
 		return Estado(400, "el destino * solo vale para OPTIONS")
 	}
-	resolucion := s.router.Resolver(p.Metodo, p.Camino())
-	if resolucion.Accion == nil {
-		if len(resolucion.Permitidos) > 0 {
-			return Estado(405, "método no admitido").Con("Allow", strings.Join(resolucion.Permitidos, ", "))
+	resolucion := s.rutas.resolver(p.Metodo, p.Camino())
+	if resolucion.accion == nil {
+		if len(resolucion.permitidos) > 0 {
+			return Estado(405, "método no admitido").Con("Allow", strings.Join(resolucion.permitidos, ", "))
 		}
 		return Estado(404, "no encontrado")
 	}
-	p.Variables = resolucion.Variables
+	p.variables = resolucion.variables
 	return s.actuar(resolucion, p)
 }
 
-func (s *Servidor) actuar(resolucion Resolucion, p *Peticion) (r Respuesta) {
-	patron := resolucion.Patron.String()
+func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta) {
+	patron := resolucion.molde.String()
 	defer func() {
 		if v := recover(); v != nil {
-			s.registro.Printf("%s %s falló: %v", p.Metodo, patron, v)
-			r = interno(patron)
+			r = s.fallar(p, patron, v)
 		}
 	}()
-	r, err := resolucion.Accion(p)
-	if err == nil {
-		return r
+	v := resolucion.accion(p)
+	if err, ok := v.(error); ok {
+		return s.fallar(p, patron, err)
 	}
-	var fallo *Fallo
-	if errors.As(err, &fallo) {
-		return Estado(fallo.Estado, fallo.Mensaje)
+	return comoRespuesta(v)
+}
+
+func (s *Aplicacion) fallar(p *Peticion, patron string, v any) Respuesta {
+	var f *fallo
+	if err, ok := v.(error); ok && errors.As(err, &f) {
+		return Estado(f.estado, f.mensaje)
 	}
-	s.registro.Printf("%s %s falló: %v", p.Metodo, patron, err)
+	s.registro.Printf("%s %s falló: %v", p.Metodo, patron, v)
 	return interno(patron)
 }
 
 func interno(patron string) Respuesta {
-	r := JSON(map[string]string{"error": "error interno", "ruta": patron})
-	r.Estado = 500
-	return r
+	return Estado(500, map[string]string{"error": "error interno", "ruta": patron})
 }
 
 func tieneToken(lista, token string) bool {

@@ -16,32 +16,16 @@ Después, `main.go`:
 ```go
 package main
 
-import (
-	"log"
-	"os"
-	"strconv"
-
-	cero "github.com/Andre031222/Cero/go"
-)
+import cero "github.com/Andre031222/Cero/go"
 
 func main() {
-	puerto, err := strconv.Atoi(os.Getenv("PUERTO"))
-	if err != nil {
-		puerto = 8080
-	}
-	log.Fatal(cero.Nuevo().
-		Get("/", func(*cero.Peticion) (cero.Respuesta, error) {
-			return cero.JSON(map[string]string{"hola": "mundo"}), nil
+	cero.Servidor().
+		Get("/", func(*cero.Peticion) any { return map[string]string{"hola": "mundo"} }).
+		Get("/saludo/{nombre}", func(p *cero.Peticion) any {
+			return map[string]string{"saludo": "hola, " + p.Variable("nombre")}
 		}).
-		Get("/saludo/{nombre}", func(p *cero.Peticion) (cero.Respuesta, error) {
-			return cero.JSON(map[string]string{"saludo": "hola, " + p.Variable("nombre")}), nil
-		}).
-		Post("/eco", func(p *cero.Peticion) (cero.Respuesta, error) {
-			v, err := p.JSON()
-			return cero.JSON(v), err
-		}).
-		Direccion("127.0.0.1").
-		Escuchar(puerto))
+		Post("/eco", func(p *cero.Peticion) any { return cero.JSON[any](p) }).
+		Escuchar()
 }
 ```
 
@@ -55,13 +39,12 @@ curl -d '{"a":1}' 127.0.0.1:8080/eco
 ```
 
 Las respuestas son `{"hola":"mundo"}`, `{"saludo":"hola, ana"}` y el mismo JSON que se mandó. Un
-cuerpo que no es JSON da 400: `p.JSON()` devuelve un error de Cero con ese estado, y la acción lo
-pasa tal cual.
+cuerpo que no es JSON da 400 sin que la acción lo compruebe: lo hace `cero.JSON`.
 
-`PUERTO` cambia el puerto: `PUERTO=9000 go run .` en un shell POSIX, `$env:PUERTO=9000; go run .`
-en PowerShell. El ejemplo solo escucha en `127.0.0.1`, la propia máquina, que es también lo que
-hace `Servidor` si no se le dice nada. Para atender en todas las interfaces —otra máquina, un
-contenedor—, cambiar la línea por `.Direccion("0.0.0.0")`.
+`Escuchar()` toma el puerto de `PUERTO`, o 8080: `PUERTO=9000 go run .` en un shell POSIX,
+`$env:PUERTO=9000; go run .` en PowerShell. Solo escucha en `127.0.0.1`, la propia máquina. Para
+atender en todas las interfaces —otra máquina, un contenedor—, se añade `.Direccion("0.0.0.0")`
+antes de `Escuchar()`.
 
 ## Esta carpeta
 
@@ -76,9 +59,9 @@ go test -v ./...
 
 ## Memoria
 
-En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,4 MiB de
-memoria residente** (5632, 5440 y 5632 KB en tres arranques). Tras una petición sube a 6,0 MiB
-(6176, 5968 y 6176 KB). El binario pesa 4 927 650 bytes. Medido en macOS 27.2.1
+En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,5 MiB de
+memoria residente** (5632, 5584 y 5536 KB en tres arranques). Tras una petición sube a 5,9 MiB
+(6112, 6064 y 6000 KB). El binario pesa 4 928 098 bytes. Medido en macOS 27.2.1
 sobre arm64, con Go 1.27.4:
 
 ```bash
