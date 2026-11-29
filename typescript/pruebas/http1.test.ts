@@ -76,9 +76,11 @@ test("HTTP-022 un cuerpo por trozos bien formado llega entero", async () => {
   assert.equal(cuerpo.toString("latin1"), "hola qué")
 })
 
-test("una cabecera desmedida y demasiadas cabeceras reciben 431", async () => {
+test("una cabecera desmedida, demasiadas cabeceras o más de 64 KiB de cabeceras reciben 431", async () => {
   assert.equal(await estado(`GET /eco HTTP/1.1\r\nHost: x\r\nX-A: ${"b".repeat(9000)}\r\n\r\n`), 431)
   assert.equal(await estado(`GET /eco HTTP/1.1\r\nHost: x\r\n${"X-A: b\r\n".repeat(101)}\r\n`), 431)
+  assert.equal(await estado(`GET /eco HTTP/1.1\r\nHost: x\r\n${`X-A: ${"b".repeat(8000)}\r\n`.repeat(9)}\r\n`), 431)
+  assert.equal(await estado(`GET /eco HTTP/1.1\r\nHost: x\r\n${`X-A: ${"b".repeat(8000)}\r\n`.repeat(7)}\r\n`), 200)
 })
 
 test("HTTP-024 una conexión ociosa se cierra al pasar la inactividad, no antes", async () => {

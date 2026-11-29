@@ -1,9 +1,10 @@
 import { Rechazo } from "./errores.ts"
-import type { Lector } from "./lector.ts"
+import { Acumulado, type Lector } from "./lector.ts"
 
 export const METODOS = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"]
 export const LIMITE_LINEA = 8192
 export const LIMITE_CABECERAS = 100
+export const LIMITE_CABEZA = 64 * 1024
 export const LIMITE_CUERPO = 10 * 1024 * 1024
 
 const TOKEN = new Set("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -13,7 +14,7 @@ const HEXADECIMAL = /^[0-9A-Fa-f]+$/
 const DESTINO = /^[\x21-\x7e]+$/
 const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
 const BLANCOS = /^[ \t]+|[ \t]+$/g
-const VACIO = Buffer.alloc(0)
+const VACIO: Buffer = Buffer.alloc(0)
 
 export type Cabeceras = [string, string][]
 
@@ -102,10 +103,13 @@ export async function leerCabecera(lector: Lector): Promise<Peticion | null> {
   if (!METODOS.includes(verbo)) throw new Rechazo(501, "método no implementado")
 
   const cabeceras: Cabeceras = []
+  let ocupa = primera.length
   for (;;) {
     const linea = await lector.linea(LIMITE_LINEA, 431)
     if (linea === null) throw new Rechazo(400, "la conexión se cerró en las cabeceras")
     if (linea === "") break
+    ocupa += linea.length + 2
+    if (ocupa > LIMITE_CABEZA) throw new Rechazo(431, "las cabeceras ocupan demasiado")
     if (cabeceras.length === LIMITE_CABECERAS) throw new Rechazo(431, "demasiadas cabeceras")
     if (linea[0] === " " || linea[0] === "\t") throw new Rechazo(400, "cabecera plegada")
     const dosPuntos = linea.indexOf(":")
@@ -153,33 +157,26 @@ export function encuadre(peticion: Peticion, limite = LIMITE_CUERPO): Forma {
 export async function leerCuerpo(lector: Lector, forma: Forma, limite = LIMITE_CUERPO): Promise<Buffer> {
   if (forma !== "chunked") return lector.leer(forma)
   lector.contar(2 * limite)
-  let cuerpo = Buffer.allocUnsafe(Math.min(limite, 16 * 1024))
-  let total = 0
+  const cuerpo = new Acumulado(limite)
   for (;;) {
-    const linea = await lector.linea(LIMITE_LINEA, 400)
+    const linea = lector.lineaLista(LIMITE_LINEA, 400) ?? (await lector.linea(LIMITE_LINEA, 400))
     if (linea === null) throw new Rechazo(400, "la conexión se cerró en un trozo")
     const puntoYComa = linea.indexOf(";")
     const tamano = (puntoYComa < 0 ? linea : linea.slice(0, puntoYComa)).replace(/[ \t]+$/, "")
     const extension = puntoYComa < 0 ? "" : linea.slice(puntoYComa)
     if (!HEXADECIMAL.test(tamano) || CONTROL.test(extension)) throw new Rechazo(400, "línea de trozo mal formada")
-    const n = dentroDelTope(parseInt(tamano, 16), limite - total)
+    const n = dentroDelTope(parseInt(tamano, 16), limite - cuerpo.total)
     if (n === 0) break
-    if (total + n > cuerpo.length) {
-      const mayor = Buffer.allocUnsafe(Math.min(limite, Math.max(2 * cuerpo.length, total + n)))
-      cuerpo.copy(mayor, 0, 0, total)
-      cuerpo = mayor
-    }
-    await lector.leerEn(cuerpo, total, n)
-    total += n
-    const fin = await lector.leer(2)
-    if (fin[0] !== 13 || fin[1] !== 10) throw new Rechazo(400, "trozo sin CRLF al final")
+    const copiado = lector.copiar(cuerpo, n)
+    if (copiado < n) await lector.leerEn(cuerpo, n - copiado)
+    if ((lector.lineaLista(2, 400) ?? (await lector.linea(2, 400))) !== "") throw new Rechazo(400, "trozo sin CRLF al final")
   }
   for (let i = 0; i <= LIMITE_CABECERAS; i++) {
     const linea = await lector.linea(LIMITE_LINEA, 400)
     if (linea === null) throw new Rechazo(400, "la conexión se cerró en los trailers")
     if (linea === "") {
       lector.soltar()
-      return cuerpo.subarray(0, total)
+      return cuerpo.contenido()
     }
   }
   throw new Rechazo(431, "demasiados trailers")

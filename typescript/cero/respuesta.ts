@@ -18,7 +18,7 @@ export class Respuesta {
   cabeceras: Cabeceras
   cuerpo: Buffer
 
-  constructor(estado = 200, cabeceras: Cabeceras = [], cuerpo = Buffer.alloc(0)) {
+  constructor(estado = 200, cabeceras: Cabeceras = [], cuerpo: Buffer = Buffer.alloc(0)) {
     this.estado = estado
     this.cabeceras = cabeceras
     this.cuerpo = cuerpo
@@ -58,6 +58,7 @@ export function comoRespuesta(valor: unknown): Respuesta {
 export function serializar(respuesta: Respuesta, sinCuerpo = false, conexion?: string): Buffer[] {
   const { estado, cuerpo } = respuesta
   if (!Number.isInteger(estado) || estado < 100 || estado > 599) throw new Error(`estado imposible: ${estado}`)
+  if (!Buffer.isBuffer(cuerpo)) throw new Error("el cuerpo de la respuesta no son octetos")
   const lineas = [`HTTP/1.1 ${estado} ${FRASES[estado] ?? ""}`, `Date: ${new Date().toUTCString()}`]
   for (const [nombre, valor] of respuesta.cabeceras) {
     if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Error(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)

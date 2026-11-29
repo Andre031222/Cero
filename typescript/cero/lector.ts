@@ -5,9 +5,36 @@ const TOPE = 64 * 1024
 
 export const ahora = () => performance.now()
 
+export class Acumulado {
+  tope: number
+  datos: Buffer = Buffer.alloc(0)
+  total = 0
+
+  constructor(tope: number) {
+    this.tope = tope
+  }
+
+  agregar(fuente: Buffer, desde = 0, hasta = fuente.length) {
+    const falta = this.total + hasta - desde
+    if (falta > this.tope) throw new Rechazo(413, "cuerpo demasiado grande")
+    if (falta > this.datos.length) {
+      const mayor = Buffer.allocUnsafe(Math.min(this.tope, Math.max(2 * this.datos.length, falta, 4096)))
+      this.datos.copy(mayor, 0, 0, this.total)
+      this.datos = mayor
+    }
+    fuente.copy(this.datos, this.total, desde, hasta)
+    this.total = falta
+  }
+
+  contenido(): Buffer {
+    return this.datos.subarray(0, this.total)
+  }
+}
+
 export class Lector {
   socket: Socket
-  pendiente = Buffer.alloc(0)
+  pendiente: Buffer = Buffer.alloc(0)
+  inicio = 0
   cerrado = false
   tirar = false
   limite = 0
@@ -19,7 +46,8 @@ export class Lector {
     this.socket = socket
     socket.on("data", (trozo: Buffer) => {
       if (this.tirar) return
-      this.pendiente = this.pendiente.length ? Buffer.concat([this.pendiente, trozo]) : trozo
+      this.pendiente = this.quedan() ? Buffer.concat([this.pendiente.subarray(this.inicio), trozo]) : trozo
+      this.inicio = 0
       if (this.pendiente.length >= TOPE) socket.pause()
       this.despertar()
     })
@@ -39,7 +67,12 @@ export class Lector {
   descartar() {
     this.tirar = true
     this.pendiente = Buffer.alloc(0)
+    this.inicio = 0
     this.socket.resume()
+  }
+
+  quedan() {
+    return this.pendiente.length - this.inicio
   }
 
   despertar() {
@@ -75,54 +108,57 @@ export class Lector {
   consumir(n: number) {
     this.restante -= n
     if (this.restante < 0) throw new Rechazo(413, "el cuerpo por trozos ocupa demasiado en el cable")
-    this.pendiente = this.pendiente.subarray(n)
-    if (this.pendiente.length < TOPE) this.socket.resume()
+    this.inicio += n
+    if (this.quedan() < TOPE) this.socket.resume()
+  }
+
+  lineaLista(maximo: number, estado: number): string | null | undefined {
+    const fin = this.pendiente.indexOf(10, this.inicio) - this.inicio
+    if (fin >= 0) {
+      if (fin >= maximo) throw new Rechazo(estado, "línea demasiado larga")
+      if (fin === 0 || this.pendiente[this.inicio + fin - 1] !== 13) throw new Rechazo(400, "la línea no termina en CRLF")
+      const linea = this.pendiente.toString("latin1", this.inicio, this.inicio + fin - 1)
+      this.consumir(fin + 1)
+      return linea
+    }
+    if (this.quedan() >= maximo) throw new Rechazo(estado, "línea demasiado larga")
+    if (!this.cerrado) return undefined
+    if (!this.quedan()) return null
+    throw new Rechazo(400, "la conexión se cerró a mitad de una línea")
   }
 
   async linea(maximo: number, estado: number): Promise<string | null> {
     for (;;) {
-      const fin = this.pendiente.indexOf(10)
-      if (fin >= 0) {
-        if (fin >= maximo) throw new Rechazo(estado, "línea demasiado larga")
-        if (fin === 0 || this.pendiente[fin - 1] !== 13) throw new Rechazo(400, "la línea no termina en CRLF")
-        const linea = this.pendiente.toString("latin1", 0, fin - 1)
-        this.consumir(fin + 1)
-        return linea
-      }
-      if (this.pendiente.length >= maximo) throw new Rechazo(estado, "línea demasiado larga")
-      if (this.cerrado) {
-        if (!this.pendiente.length) return null
-        throw new Rechazo(400, "la conexión se cerró a mitad de una línea")
-      }
+      const linea = this.lineaLista(maximo, estado)
+      if (linea !== undefined) return linea
       await this.mas()
     }
   }
 
-  async leer(n: number): Promise<Buffer> {
-    const destino = Buffer.allocUnsafe(n)
-    await this.leerEn(destino, 0, n)
-    return destino
+  copiar(destino: Acumulado, n: number): number {
+    const k = Math.min(n, this.quedan())
+    destino.agregar(this.pendiente, this.inicio, this.inicio + k)
+    this.consumir(k)
+    return k
   }
 
-  async leerEn(destino: Buffer, desde: number, n: number) {
-    let hecho = 0
-    while (hecho < n) {
-      if (!this.pendiente.length) {
-        if (this.cerrado) throw new Rechazo(400, "el cuerpo es más corto de lo anunciado")
-        await this.mas()
-        continue
-      }
-      const k = Math.min(n - hecho, this.pendiente.length)
-      this.pendiente.copy(destino, desde + hecho, 0, k)
-      hecho += k
-      this.consumir(k)
+  async leer(n: number): Promise<Buffer> {
+    const destino = new Acumulado(n)
+    await this.leerEn(destino, n)
+    return destino.contenido()
+  }
+
+  async leerEn(destino: Acumulado, n: number) {
+    for (let falta = n - this.copiar(destino, n); falta > 0; falta -= this.copiar(destino, falta)) {
+      if (this.cerrado) throw new Rechazo(400, "el cuerpo es más corto de lo anunciado")
+      await this.mas()
     }
   }
 
   async hayMas(inactividad: number): Promise<boolean> {
     this.plazo(inactividad, inactividad)
     try {
-      while (!this.pendiente.length) {
+      while (!this.quedan()) {
         if (this.cerrado) return false
         await this.mas()
       }
