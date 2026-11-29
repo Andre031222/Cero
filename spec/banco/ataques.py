@@ -534,7 +534,7 @@ def subir_por_trozos(puerto: int, total: int, trozo: int) -> tuple[bytes, bool, 
     tanda = pieza * max(1, (64 << 10) // len(pieza))
     por_tanda = len(tanda) // len(pieza) * trozo
     maximo = enviados = 0
-    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
+    with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
         s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
         while enviados + por_tanda <= total:
             s.sendall(tanda)
@@ -613,7 +613,7 @@ def http_030(puerto: int):
 
 def subida_legitima(puerto: int):
     total = 4 << 20
-    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
+    with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
         s.sendall(f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {total}\r\n\r\n".encode() + b"a" * total)
         cabeza, cuerpo = leer_respuesta(s)
     declarado = cabeza.startswith(b"HTTP/1.1 200") and cuerpo == b"a" * total
@@ -653,6 +653,36 @@ def http_025(orden: list[str]):
             return False, f"con un plazo de {malo} ms: {'sigue corriendo' if codigo is None else f'termina con {codigo}'}"
         vistos.append(f"{malo} → sale con {codigo}")
     return True, ", ".join(vistos)
+
+
+PUERTOS_MALOS = ("abc", "+8080", " 8080", "8080 ", "0", "65536", "-1", "", "\u0668\u0660\u0668\u0660")
+
+
+def http_031(orden: list[str]):
+    for malo in PUERTOS_MALOS:
+        proceso = subprocess.Popen(orden, env={**os.environ, "PUERTO": malo},
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            _, error = proceso.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proceso.kill()
+            proceso.communicate()
+            return False, f"con PUERTO={malo!r} sigue corriendo"
+        if proceso.returncode == 0 or b"PUERTO" not in error:
+            return False, f"con PUERTO={malo!r} sale con {proceso.returncode} y un error que no nombra PUERTO"
+    puerto = libre()
+    proceso = subprocess.Popen(orden, env={**os.environ, "PUERTO": str(puerto)},
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        hasta = time.monotonic() + 10
+        while not escucha(puerto) and proceso.poll() is None and time.monotonic() < hasta:
+            time.sleep(0.1)
+        oye = escucha(puerto)
+    finally:
+        proceso.kill()
+        proceso.wait()
+    return oye, (f"{len(PUERTOS_MALOS)} valores malos no arrancan y nombran PUERTO; "
+                 f"con PUERTO={puerto} {'escucha' if oye else 'no escucha'} en 127.0.0.1")
 
 
 VECTORES = [
@@ -725,7 +755,12 @@ def main() -> int:
     print(f"        {detalle}")
     fallos += not ok
 
-    total = len(VECTORES) + 1 - omitidos - sin_medir
+    ok, detalle = http_031(orden)
+    print(f'  {"ok  " if ok else "FALLA"} {"HTTP-031":<9} sin puerto, escucha en PUERTO y no arranca con uno malo')
+    print(f"        {detalle}")
+    fallos += not ok
+
+    total = len(VECTORES) + 2 - omitidos - sin_medir
     print(f"\n{total} vectores · {total - fallos} pasan · {fallos} fallan")
     if omitidos:
         print(f"{omitidos} de HTTP/2 no aplican: la implementación todavía no habla h2")

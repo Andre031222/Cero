@@ -61,7 +61,7 @@ A la orden le añade `<puerto> <plazo en ms>`, y se conecta a `127.0.0.1`: los t
 conformidad escuchan solo ahí. En macOS, un socket que escucha en `0.0.0.0` con `SO_REUSEADDR`
 comparte el puerto con otro proceso que ya escucha en `127.0.0.1`, y entonces contesta el otro. El servidor de conformidad tiene que usar ese plazo
 para esperar crédito y para escribir, y el doble para la inactividad; con 0 o con un número
-negativo tiene que terminar con un código distinto de cero sin llegar a escuchar. El banco usa un
+negativo tiene que terminar con un código distinto de cero sin llegar a escuchar. **Sin argumentos**, tiene que llamar a `escuchar()` sin puerto, que es lo que comprueba `HTTP-031`. El banco usa un
 segundo, y tarda unos doce con C++ o Rust; algo más con Java, por el arranque de la JVM.
 
 Tres de los de `HTTP-027` miden la memoria residente del proceso que arrancan, y de sus hijos, con

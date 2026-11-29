@@ -126,6 +126,18 @@ es de 1 MiB/s, y la respuesta tiene que cortarse.
 valor entero deja abierta una conexión que el cliente da por cerrada, y el cliente que espera el
 cierre para saber dónde acaba la respuesta se queda esperando hasta el plazo de inactividad.
 
+## Arranque y parada
+
+| # | Requisito | RFC |
+|---|---|---|
+| `HTTP-031` | `escuchar()` sin puerto DEBE tomarlo de la variable de entorno `PUERTO`, que DEBE ser solo dígitos ASCII con un valor de 1 a 65535, sin signo ni espacios. Cualquier otro valor, también el vacío, DEBE rechazarse al arrancar con un mensaje que nombre `PUERTO`, y el servidor no llega a escuchar. Sin `PUERTO`, DEBE escuchar en `127.0.0.1:8080`. | 6335 §6 |
+
+`HTTP-031` es la regla 2 de la ley de la simplicidad hecha comprobable, y falla por el mismo lado
+que `HTTP-025`: `+8080`, ` 8080` o `٨٠٨٠` pasan por número en más de una biblioteca estándar, y
+`0` pide un puerto cualquiera. El banco arranca el servidor de conformidad sin argumentos, con nueve
+valores malos y con uno bueno. Lo que pasa sin `PUERTO` no lo comprueba, para no ocupar el 8080
+de la máquina.
+
 ## Lo que falta en este bloque
 
 Se escribe aquí para que no se confunda «no está en la lista» con «está cubierto»:
