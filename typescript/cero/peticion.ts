@@ -1,0 +1,175 @@
+import { Rechazo } from "./errores.ts"
+import type { Lector } from "./lector.ts"
+
+export const METODOS = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"]
+export const LIMITE_LINEA = 8192
+export const LIMITE_CABECERAS = 100
+export const LIMITE_CUERPO = 10 * 1024 * 1024
+
+const TOKEN = new Set("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+const VERSION = /^HTTP\/[0-9]\.[0-9]$/
+const DIGITOS = /^[0-9]{1,15}$/
+const HEXADECIMAL = /^[0-9A-Fa-f]{1,8}$/
+const DESTINO = /^[\x21-\x7e]+$/
+const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
+const BLANCOS = /^[ \t]+|[ \t]+$/g
+const VACIO = Buffer.alloc(0)
+
+export type Cabeceras = [string, string][]
+
+const esToken = (texto: string) => texto.length > 0 && [...texto].every((c) => TOKEN.has(c))
+
+function partir(verbo: string, destino: string): [string, string] {
+  if (destino === "*") {
+    if (verbo !== "OPTIONS") throw new Rechazo(400, "el destino * solo vale para OPTIONS")
+    return ["*", ""]
+  }
+  if (!DESTINO.test(destino)) throw new Rechazo(400, "destino con caracteres no admitidos")
+  const absoluto = destino.match(/^https?:\/\/[^/]*(.*)$/i)
+  if (absoluto) destino = absoluto[1] || "/"
+  if (!destino.startsWith("/")) throw new Rechazo(400, "destino mal formado")
+  const sinFragmento = destino.split("#")[0]
+  const corte = sinFragmento.indexOf("?")
+  return corte < 0 ? [sinFragmento, ""] : [sinFragmento.slice(0, corte), sinFragmento.slice(corte + 1)]
+}
+
+export class Peticion {
+  verbo: string
+  destino: string
+  camino: string
+  consulta: string
+  version: string
+  cabeceras: Cabeceras
+  cuerpo: Buffer
+  variables: Record<string, string> = {}
+
+  constructor(verbo: string, destino: string, cabeceras: Cabeceras = [], cuerpo = VACIO, version = "HTTP/1.1") {
+    const [camino, consulta] = partir(verbo, destino)
+    this.verbo = verbo
+    this.destino = destino
+    this.camino = camino
+    this.consulta = consulta
+    this.version = version
+    this.cabeceras = cabeceras.map(([nombre, valor]) => [nombre.toLowerCase(), valor])
+    this.cuerpo = cuerpo
+  }
+
+  todas(nombre: string): string[] {
+    const buscado = nombre.toLowerCase()
+    return this.cabeceras.filter(([n]) => n === buscado).map(([, v]) => v)
+  }
+
+  cabecera(nombre: string): string | undefined {
+    const valores = this.todas(nombre)
+    return valores.length ? valores.join(", ") : undefined
+  }
+
+  variable(nombre: string): string | undefined {
+    return this.variables[nombre]
+  }
+
+  parametro(nombre: string): string | undefined {
+    return new URLSearchParams(this.consulta).get(nombre) ?? undefined
+  }
+
+  texto(): string {
+    return this.cuerpo.toString("utf8")
+  }
+
+  json(): unknown {
+    try {
+      return JSON.parse(this.texto())
+    } catch {
+      throw new Rechazo(400, "el cuerpo no es JSON válido")
+    }
+  }
+
+  persistente(): boolean {
+    const conexion = (this.cabecera("connection") ?? "").split(",").map((t) => t.trim().toLowerCase())
+    return this.version === "HTTP/1.1" ? !conexion.includes("close") : conexion.includes("keep-alive")
+  }
+}
+
+export async function leerCabecera(lector: Lector): Promise<Peticion | null> {
+  const primera = await lector.linea(LIMITE_LINEA, 431)
+  if (primera === null) return null
+  const partes = primera.split(" ")
+  if (partes.length !== 3 || partes.some((p) => !p)) throw new Rechazo(400, "línea de petición mal formada")
+  const [verbo, destino, version] = partes
+  if (!esToken(verbo)) throw new Rechazo(400, "método mal formado")
+  if (!VERSION.test(version)) throw new Rechazo(400, "versión mal formada")
+  if (version !== "HTTP/1.1" && version !== "HTTP/1.0") throw new Rechazo(505, "versión no admitida")
+  if (!METODOS.includes(verbo)) throw new Rechazo(501, "método no implementado")
+
+  const cabeceras: Cabeceras = []
+  for (;;) {
+    const linea = await lector.linea(LIMITE_LINEA, 431)
+    if (linea === null) throw new Rechazo(400, "la conexión se cerró en las cabeceras")
+    if (linea === "") break
+    if (cabeceras.length === LIMITE_CABECERAS) throw new Rechazo(431, "demasiadas cabeceras")
+    if (linea[0] === " " || linea[0] === "\t") throw new Rechazo(400, "cabecera plegada")
+    const dosPuntos = linea.indexOf(":")
+    const nombre = dosPuntos < 0 ? "" : linea.slice(0, dosPuntos)
+    if (!esToken(nombre)) throw new Rechazo(400, "nombre de cabecera mal formado")
+    const valor = linea.slice(dosPuntos + 1).replace(BLANCOS, "")
+    if (CONTROL.test(valor)) throw new Rechazo(400, "valor de cabecera con caracteres de control")
+    cabeceras.push([nombre, valor])
+  }
+
+  const peticion = new Peticion(verbo, destino, cabeceras, VACIO, version)
+  const hosts = peticion.todas("host")
+  if (hosts.length > 1 || (version === "HTTP/1.1" && !hosts.length)) throw new Rechazo(400, "Host ausente o duplicado")
+  return peticion
+}
+
+export type Forma = number | "chunked"
+
+function longitud(peticion: Peticion, limite: number): number {
+  const valores = peticion.todas("content-length")
+  if (!valores.length) return 0
+  const elementos = new Set(valores.join(",").split(",").map((v) => v.replace(BLANCOS, "")))
+  const [unico] = elementos
+  if (elementos.size !== 1 || !DIGITOS.test(unico)) throw new Rechazo(400, "Content-Length inválido")
+  const n = Number(unico)
+  if (n > limite) throw new Rechazo(413, "cuerpo demasiado grande")
+  return n
+}
+
+export function encuadre(peticion: Peticion, limite = LIMITE_CUERPO): Forma {
+  const codificaciones = peticion.cabecera("transfer-encoding")
+  if (codificaciones === undefined) return longitud(peticion, limite)
+  if (peticion.todas("content-length").length) throw new Rechazo(400, "Content-Length y Transfer-Encoding juntos")
+  const lista = codificaciones.split(",").map((c) => c.trim().toLowerCase())
+  if (lista.at(-1) !== "chunked" || lista.filter((c) => c === "chunked").length !== 1) {
+    throw new Rechazo(400, "chunked debe ser la última codificación")
+  }
+  if (lista.length !== 1) throw new Rechazo(501, "codificación de transferencia no implementada")
+  return "chunked"
+}
+
+export async function leerCuerpo(lector: Lector, forma: Forma, limite = LIMITE_CUERPO): Promise<Buffer> {
+  if (forma !== "chunked") return lector.leer(forma)
+  const trozos: Buffer[] = []
+  let total = 0
+  for (;;) {
+    const linea = await lector.linea(LIMITE_LINEA, 400)
+    if (linea === null) throw new Rechazo(400, "la conexión se cerró en un trozo")
+    const puntoYComa = linea.indexOf(";")
+    const tamano = (puntoYComa < 0 ? linea : linea.slice(0, puntoYComa)).replace(/[ \t]+$/, "")
+    const extension = puntoYComa < 0 ? "" : linea.slice(puntoYComa)
+    if (!HEXADECIMAL.test(tamano) || CONTROL.test(extension)) throw new Rechazo(400, "línea de trozo mal formada")
+    const n = parseInt(tamano, 16)
+    if (total + n > limite) throw new Rechazo(413, "cuerpo demasiado grande")
+    if (n === 0) break
+    trozos.push(await lector.leer(n))
+    total += n
+    const fin = await lector.leer(2)
+    if (fin[0] !== 13 || fin[1] !== 10) throw new Rechazo(400, "trozo sin CRLF al final")
+  }
+  for (let i = 0; i <= LIMITE_CABECERAS; i++) {
+    const linea = await lector.linea(LIMITE_LINEA, 400)
+    if (linea === null) throw new Rechazo(400, "la conexión se cerró en los trailers")
+    if (linea === "") return Buffer.concat(trozos, total)
+  }
+  throw new Rechazo(431, "demasiados trailers")
+}

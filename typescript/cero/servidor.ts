@@ -1,0 +1,189 @@
+import { createServer, type AddressInfo, type Server, type Socket } from "node:net"
+import { Agotado, Rechazo } from "./errores.ts"
+import { Lector } from "./lector.ts"
+import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
+import { Respuesta, comoRespuesta, serializar } from "./respuesta.ts"
+import { Router, type Accion } from "./ruta.ts"
+
+export type Ajustes = {
+  maximoConexiones: number
+  espera: number
+  plazoCabecera: number
+  plazoCuerpo: number
+  inactividad: number
+  limiteCuerpo: number
+}
+
+const DEFECTO: Ajustes = {
+  maximoConexiones: 256,
+  espera: 30_000,
+  plazoCabecera: 10_000,
+  plazoCuerpo: 60_000,
+  inactividad: 10_000,
+  limiteCuerpo: LIMITE_CUERPO,
+}
+const PORCION = 64 * 1024
+const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
+
+function drenar(socket: Socket, espera: number): Promise<void> {
+  return new Promise((listo, mal) => {
+    const fin = (fallo?: Error) => {
+      clearTimeout(reloj)
+      socket.off("drain", drenado)
+      socket.off("close", cerrado)
+      fallo ? mal(fallo) : listo()
+    }
+    const drenado = () => fin()
+    const cerrado = () => fin(new Error("la conexión se cerró"))
+    const reloj = setTimeout(() => fin(new Agotado()), espera)
+    socket.on("drain", drenado)
+    socket.on("close", cerrado)
+  })
+}
+
+async function escribir(socket: Socket, datos: Buffer, espera: number) {
+  for (let i = 0; i < datos.length; i += PORCION) {
+    if (socket.destroyed) throw new Error("la conexión se cerró")
+    if (!socket.write(datos.subarray(i, i + PORCION))) await drenar(socket, espera)
+  }
+}
+
+function despedir(socket: Socket, espera = 1000) {
+  const reloj = setTimeout(() => socket.destroy(), espera)
+  socket.once("close", () => clearTimeout(reloj))
+  socket.end()
+}
+
+export class Servidor {
+  router: Router
+  ajustes: Ajustes
+  anfitrion = "127.0.0.1"
+  oyente: Server | undefined
+  abiertas = new Set<Socket>()
+  avisar = (mensaje: string, fallo: unknown) => console.error(mensaje, fallo)
+
+  constructor(router = new Router(), ajustes: Partial<Ajustes> = {}) {
+    this.router = router
+    this.ajustes = { ...DEFECTO, ...ajustes }
+    for (const [nombre, valor] of Object.entries(this.ajustes)) {
+      if (!(Number.isFinite(valor) && valor > 0)) throw new RangeError(`${nombre} tiene que ser mayor que 0, y es ${valor}`)
+    }
+  }
+
+  static vacio(ajustes: Partial<Ajustes> = {}): Servidor {
+    return new Servidor(new Router(), ajustes)
+  }
+
+  ruta(verbo: string, patron: string, accion: Accion): this {
+    this.router.agregar(verbo, patron, accion)
+    return this
+  }
+
+  get(patron: string, accion: Accion) { return this.ruta("GET", patron, accion) }
+  post(patron: string, accion: Accion) { return this.ruta("POST", patron, accion) }
+  put(patron: string, accion: Accion) { return this.ruta("PUT", patron, accion) }
+  delete(patron: string, accion: Accion) { return this.ruta("DELETE", patron, accion) }
+  patch(patron: string, accion: Accion) { return this.ruta("PATCH", patron, accion) }
+
+  direccion(anfitrion: string): this {
+    this.anfitrion = anfitrion
+    return this
+  }
+
+  async responder(peticion: Peticion): Promise<Respuesta> {
+    if (peticion.destino === "*") return new Respuesta(200, [["Allow", METODOS.join(", ")]])
+    const resuelta = this.router.resolver(peticion.verbo, peticion.camino)
+    if (resuelta.tipo === "no-encontrada") return Respuesta.texto("no encontrado", 404)
+    if (resuelta.tipo === "no-permitida") {
+      return Respuesta.texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
+    }
+    peticion.variables = resuelta.variables
+    try {
+      return comoRespuesta(await resuelta.accion(peticion))
+    } catch (fallo) {
+      if (fallo instanceof Rechazo) return Respuesta.texto(fallo.message, fallo.estado)
+      this.avisar(`cero: ${peticion.verbo} ${resuelta.patron} falló`, fallo)
+      return Respuesta.texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
+    }
+  }
+
+  escuchar(puerto: number): Promise<number> {
+    const oyente = createServer({ noDelay: true, allowHalfOpen: true },(socket) => this.conectar(socket))
+    this.oyente = oyente
+    return new Promise((listo, mal) => {
+      oyente.once("error", (fallo: NodeJS.ErrnoException) => {
+        const ocupado = fallo.code === "EADDRINUSE"
+        const motivo = `no se puede escuchar en ${this.anfitrion}:${puerto}${ocupado ? ": el puerto está ocupado" : ""}`
+        mal(new Error(motivo, { cause: fallo }))
+      })
+      oyente.listen({ host: this.anfitrion, port: puerto }, () => {
+        oyente.on("error", (fallo) => this.avisar("cero: el oyente falló", fallo))
+        listo((oyente.address() as AddressInfo).port)
+      })
+    })
+  }
+
+  cerrar(): Promise<void> {
+    for (const socket of this.abiertas) socket.destroy()
+    return new Promise((listo) => (this.oyente ? this.oyente.close(() => listo()) : listo()))
+  }
+
+  conectar(socket: Socket) {
+    socket.on("error", () => socket.destroy())
+    if (this.abiertas.size >= this.ajustes.maximoConexiones) {
+      socket.resume()
+      socket.write(serializar(Respuesta.texto("demasiadas conexiones", 503), false, "close"))
+      despedir(socket, 50)
+      return
+    }
+    this.abiertas.add(socket)
+    socket.on("close", () => this.abiertas.delete(socket))
+    this.atender(socket).catch(() => socket.destroy())
+  }
+
+  async atender(socket: Socket) {
+    const lector = new Lector(socket)
+    try {
+      while ((await this.una(socket, lector)) && (await lector.hayMas(this.ajustes.inactividad)));
+    } finally {
+      lector.descartar()
+      despedir(socket)
+    }
+  }
+
+  async una(socket: Socket, lector: Lector): Promise<boolean> {
+    const { espera, plazoCabecera, plazoCuerpo, limiteCuerpo } = this.ajustes
+    lector.plazo(plazoCabecera, espera)
+    let peticion: Peticion | null
+    try {
+      peticion = await leerCabecera(lector)
+      if (!peticion) return false
+      const forma = encuadre(peticion, limiteCuerpo)
+      lector.plazo(plazoCuerpo, espera)
+      const expect = peticion.cabecera("expect")
+      if (expect !== undefined) {
+        if (expect.toLowerCase() !== "100-continue") throw new Rechazo(417, "Expect no admitido")
+        if (peticion.version === "HTTP/1.1" && forma !== 0) await escribir(socket, CONTINUAR, espera)
+      }
+      peticion.cuerpo = await leerCuerpo(lector, forma, limiteCuerpo)
+    } catch (fallo) {
+      if (fallo instanceof Rechazo) socket.write(serializar(Respuesta.texto(fallo.message, fallo.estado), false, "close"))
+      else if (fallo instanceof Agotado) socket.write(serializar(Respuesta.texto("la petición tardó demasiado", 408), false, "close"))
+      else throw fallo
+      return false
+    }
+    const seguir = peticion.persistente()
+    const modo = !seguir ? "close" : peticion.version === "HTTP/1.0" ? "keep-alive" : undefined
+    const respuesta = await this.responder(peticion)
+    let datos: Buffer
+    try {
+      datos = serializar(respuesta, peticion.verbo === "HEAD", modo)
+    } catch (fallo) {
+      this.avisar(`cero: ${peticion.verbo}: respuesta imposible de enviar`, fallo)
+      socket.write(serializar(Respuesta.texto("error interno", 500), false, "close"))
+      return false
+    }
+    await escribir(socket, datos, espera)
+    return seguir
+  }
+}
