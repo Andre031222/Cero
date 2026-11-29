@@ -35,6 +35,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [C#](ejemplos/csharp/) | `dotnet add reference ../Cero/csharp/Cero/Cero.csproj`, desde un clon | `dotnet run -c Release` | 44,8 MiB |
 | [Java](ejemplos/java/) | `cd java && mvn -q install -DskipTests`, la 0.9.0 sin publicar; la 0.8.0 está en Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
+| [TypeScript](ejemplos/typescript/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero && git -C Cero sparse-checkout set typescript && node Cero/typescript/empaquetar.ts && npm install ./Cero/typescript` | `node app.ts` | 69 MiB |
 
 Las tres rutas son las mismas en los siete:
 

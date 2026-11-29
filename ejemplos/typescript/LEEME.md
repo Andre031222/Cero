@@ -7,7 +7,7 @@ la única entrada de `package.json` es Cero.
 |---|---|
 | `GET /` | `{"hola":"mundo"}` |
 | `GET /saludo/{nombre}` | `{"saludo":"hola, <nombre>"}` |
-| `POST /eco` | el JSON recibido, o 400 si no es JSON |
+| `POST /eco` | el JSON recibido tal cual, también `"hola"`, `null` o `3`; 400 si no es JSON |
 
 Escucha en `127.0.0.1`, en el puerto 8080 o en el de la variable `PUERTO`. Para atender en todas
 las interfaces —otra máquina, un contenedor—, añadir `.direccion("0.0.0.0")` antes de `escuchar`.
@@ -36,12 +36,12 @@ El porqué está en [`typescript/LEEME.md`](../../typescript/LEEME.md#instalar).
 Y `app.ts`:
 
 ```ts
-import { servidor } from "cero"
+import { json, servidor } from "cero"
 
-await servidor()
+servidor()
   .get("/", () => ({ hola: "mundo" }))
   .get("/saludo/{nombre}", (p) => ({ saludo: `hola, ${p.variable("nombre")}` }))
-  .post("/eco", (p) => p.json())
+  .post("/eco", (p) => json(p.json()))
   .escuchar()
 ```
 
@@ -65,7 +65,8 @@ npm install --no-package-lock
 node --test punta_a_punta.test.ts
 ```
 
-La prueba arranca `app.ts` en un puerto libre de 127.0.0.1 y comprueba las tres rutas y el 400.
+La prueba arranca `app.ts` en un puerto libre de 127.0.0.1 y comprueba las tres rutas, el eco de
+una cadena, de `null` y de un número, y el 400.
 
 ## Memoria en reposo
 
@@ -73,8 +74,8 @@ Recién arrancado y sin peticiones, con Node 26.13.1 en macOS 27.2.1 sobre arm64
 
 | Arranque | RSS |
 |---|---|
-| `node app.js` | **unos 44 MiB** (44 992, 44 960 y 45 104 KB) |
-| `node app.ts` | unos 69 MiB (70 384, 70 576 y 70 240 KB) |
+| `node app.js` | **unos 44 MiB** (45 360, 45 040 y 45 264 KB) |
+| `node app.ts` | unos 69 MiB (70 064, 70 624 y 70 432 KB) |
 
 ```bash
 cp app.ts app.js

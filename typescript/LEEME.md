@@ -1,7 +1,7 @@
 # Cero en TypeScript
 
-Implementación del contrato de [`spec/`](../spec) en TypeScript, escrita contra los requisitos numerados
-y no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
+Séptima implementación del contrato de [`spec/`](../spec), escrita contra los requisitos numerados y
+no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
 **Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los siete ataques de
@@ -15,12 +15,12 @@ HTTP/2.
 ## Cómo se usa
 
 ```ts
-import { servidor } from "cero"
+import { json, servidor } from "cero"
 
-await servidor()
+servidor()
   .get("/", () => ({ hola: "mundo" }))
   .get("/saludo/{nombre}", (p) => ({ saludo: `hola, ${p.variable("nombre")}` }))
-  .post("/eco", (p) => p.json())
+  .post("/eco", (p) => json(p.json()))
   .escuchar()
 ```
 
@@ -28,16 +28,29 @@ Lo que devuelve una acción decide la respuesta: una `Respuesta` sale tal cual, 
 `text/plain`, unos octetos (`Buffer` o `Uint8Array`) como `application/octet-stream`, `undefined`
 o `null` como 204 y cualquier otro valor, objeto o lista, como JSON. Una acción puede ser `async`.
 `p.json()` responde 400 por su cuenta si el cuerpo no es JSON, sin `try` en la aplicación, y un
-`Rechazo` con otro estado conserva ese estado y su mensaje. Cualquier otra excepción da 500 con `error interno en <verbo> <camino>` y el mensaje
-no sale del proceso: va a `servidor.avisar`, que por omisión escribe en stderr el verbo y el
-patrón, no el camino, que puede llevar datos personales.
+`Rechazo` con otro estado conserva ese estado y su mensaje.
+
+Para otro estado o para un valor que por sí solo no sería JSON, como una cadena o `null`, están
+`json(valor, estado)`, `texto(contenido, estado)` y `redirigir(destino, estado)`, como en PHP. Por
+eso el eco es `json(p.json())`: devuelve `"hola"` como `"hola"` y `null` como `null`, no como
+texto ni como 204. `.con(nombre, valor)` añade una cabecera; con `Content-Type` o `Date` reemplaza
+la que hubiera en vez de repetirla.
+
+Cualquier otra excepción da 500 con `error interno en <verbo> <camino>`. Su mensaje no sale del
+proceso ni se anota: `servidor.avisar` recibe solo el verbo, el patrón y la clase del error
+(`cero: GET /f/{x} falló: TypeError`), lo mismo que anotan PHP y Go, y por omisión lo escribe en
+stderr. El camino no se anota, porque puede llevar datos personales.
 
 `escuchar()` atiende en `127.0.0.1`, en el puerto de la variable `PUERTO` o en el 8080, y devuelve
-el puerto; un `PUERTO` que no es un número de 0 a 65535 lanza `RangeError`. `escuchar(puerto)` usa
-otro, y con `.direccion("0.0.0.0")` atiende en todas las interfaces. `servidor` es lo único que
-hace falta traer: las rutas se encadenan sobre él con `get`, `post`, `put`, `delete` y `patch`, sin
-un enrutador aparte. `responder(peticion)` contesta sin socket, que es como se prueba el
-ruteo. Un patrón mal escrito, como `/saludo/{nombre` sin cerrar, falla en `get()`, antes de
+una promesa con el puerto; un `PUERTO` que no es un número de 0 a 65535 lanza `RangeError`.
+`escuchar(puerto)` usa otro, y con `.direccion("0.0.0.0")` atiende en todas las interfaces. No
+hace falta `await`: si el puerto está ocupado, lo escribe en stderr y deja `process.exitCode` en 1,
+así que el proceso termina con error aunque nadie espere la promesa.
+
+`servidor` es lo único que hace falta traer: las rutas se encadenan sobre él con `get`, `post`,
+`put`, `delete` y `patch`, sin un enrutador aparte. Lo demás del servidor es privado; lo público
+son esas rutas, `direccion`, `escuchar`, `cerrar`, `avisar` y `responder(peticion)`, que contesta
+sin socket y es como se prueba el ruteo. Un patrón mal escrito, como `/saludo/{nombre` sin cerrar, falla en `get()`, antes de
 escuchar. Los plazos y topes se pasan en milisegundos a `servidor({ ... })`:
 
 | Ajuste | Por omisión | Qué limita |
@@ -59,9 +72,15 @@ requisito para esto, y por eso ninguna prueba cita un número.
 
 ## Instalar
 
-El código fuente es `.ts`, y lo que se instala es `.js`: `node empaquetar.ts` pasa cada archivo de
-`cero/` por `stripTypeScriptTypes`, de `node:module`, y deja el resultado en `dist/`. No usa nada
-fuera de Node, y `npm pack` lo corre solo (`prepack`). `package.json` exporta `dist/indice.js`.
+El código fuente es `.ts`, y lo que se ejecuta es `.js`: `node empaquetar.ts` pasa cada archivo de
+`cero/` por `stripTypeScriptTypes`, de `node:module`, y deja en `dist/` el `.js` y, al lado, el
+mismo `.ts` con las importaciones apuntando a `.js`. No usa nada fuera de Node, y `npm pack` lo
+corre solo (`prepack`). `package.json` exporta `dist/indice.js` para Node y `dist/indice.ts` como
+tipos (`exports.types`), así que el editor y `tsc` de quien lo instala ven los tipos de Cero sin
+`.d.ts` generados. Como `tsc` comprueba esos `.ts` con las opciones del proyecto que los usa, Cero
+compila limpio también con las más estrictas (`noUncheckedIndexedAccess`,
+`exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`). `conforme.ts`, el servidor
+del banco, está fuera de `cero/` y no se empaqueta.
 
 **La instalación en una línea es un tarball**, porque npm no sabe instalar una subcarpeta de un
 repositorio de git y el paquete vive en `typescript/`. Con el `.tgz` que deja `npm pack` subido a
@@ -71,8 +90,9 @@ una versión de GitHub, sería:
 npm install https://github.com/Andre031222/Cero/releases/download/<versión>/cero-0.9.0.tgz
 ```
 
-Comprobado con el `.tgz` en local (`npm install ./cero-0.9.0.tgz` en un proyecto vacío: 9 archivos,
-8,7 kB, responde `{"hola":"mundo"}`). La URL no existe hasta que el autor publique esa versión.
+Comprobado con el `.tgz` en local (`npm pack` y `npm install ./cero-0.9.0.tgz` en un proyecto
+vacío: 15 archivos, 17,2 kB empaquetado y 59,9 kB instalado; responde `{"hola":"mundo"}` y `tsc`
+encuentra los tipos). La URL no existe hasta que el autor publique esa versión.
 
 **Sin tarball**, se trae la carpeta, se empaqueta y se enlaza:
 
@@ -110,8 +130,9 @@ que no sale en `espera` corta la conexión.
 **Las cabeceras de respuesta se comprueban antes de salir.** El nombre tiene que ser un *token* y el
 valor no puede llevar controles (salvo el tabulador) ni caracteres por encima de `\xff`: la cabeza
 se codifica en latin1, que se queda con el octeto bajo, y `U+010D U+010A` se convertían en CR LF.
-`Respuesta.redirigir` codifica con `%` todo lo que no sea ASCII visible. Un estado fuera de 100–599
-tampoco se envía. Cualquiera de estos fallos da 500.
+`redirigir` codifica con `%` todo lo que no sea ASCII visible. Tampoco se envía un estado fuera de
+200–599 (un 1xx no puede ser la respuesta final), ni unas cabeceras que no sean una lista de pares
+de cadenas, ni un cuerpo que no sean octetos. Cualquiera de estos fallos da 500.
 
 **El cuerpo ocupa lo que llega, no lo que se anuncia (`HTTP-027`).** Un `Content-Length` o un
 tamaño de trozo dentro del tope no reserva nada: los octetos se copian a un solo búfer que empieza
@@ -129,28 +150,37 @@ número, es 413; los ceros a la izquierda valen.
 
 **Las cabeceras de la petición tienen tres topes.** 8 KiB por línea, 100 líneas y 64 KiB entre
 todas; pasado cualquiera, 431. El contrato todavía no fija el tercero, y sin él una petición podía
-llegar a 800 KB de cabeceras.
+llegar a 800 KB de cabeceras. Los trailers de un cuerpo por trozos se validan como las cabeceras
+(un octeto nulo o un nombre que no es *token* es 400) y después se descartan. Un `Host` con
+espacios es 400, y en *absolute-form* la autoridad acaba en `/`, `?` o `#`, así que
+`http://x?a=1` conserva su consulta.
+
+**HTTP/1.0 con `Transfer-Encoding` se cierra al responder,** aunque pida `keep-alive`: en 1.0 ese
+encuadre no existe, y seguir leyendo por la misma conexión sería fiarse de él (RFC 9112 §6.1).
 
 **Una promesa rechazada que nadie espera no tumba el proceso.** En Node sí lo tumba por omisión, y
 `CONTRIBUIR.md` dice que un fallo del código de la aplicación nunca lo hace. `escuchar` instala una
-vez un `unhandledRejection` que escribe una línea en `servidor.avisar` y sigue atendiendo. Una
+vez un `unhandledRejection` que escribe en `servidor.avisar` una línea con la clase del error, no
+su mensaje, y sigue atendiendo. Una
 excepción lanzada fuera de toda promesa —en un `setTimeout`, por ejemplo— sí lo tumba: después de
 eso Node no garantiza que el proceso esté sano.
 
 **La comprobación de comentarios conoce `.ts`.** `herramientas/comentarios.py` sigue las plantillas
 entre acentos graves y, dentro, cada `${…}` como código, con sus propias cadenas, plantillas y
 comentarios. Distingue una expresión regular literal de una división por lo que la precede: tras
-un operador, `(`, `,`, `=`, `return` y parecidos, `/` abre una expresión regular.
+un operador, `(`, `,`, `=`, `return` y parecidos, `/` abre una expresión regular. Una palabra
+clave detrás de un punto es una propiedad (`o.delete / 2`), `++` y `--` cierran un operando, y el
+`)` que cierra la condición de un `if`, `while`, `for` o `with` deja empezar una expresión regular.
 
 ## Pruebas
 
 ```bash
 node --test "pruebas/*.test.ts"
-python3 ../spec/banco/ataques.py --solo-http1 node cero/conforme.ts
-node cero/conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
+python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts
+node conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
 ```
 
-`cero/conforme.ts` es el servidor del banco: `/` y `/eco` como pide
+`conforme.ts` es el servidor del banco: `/` y `/eco` como pide
 [`spec/banco/LEEME.md`](../spec/banco/LEEME.md), más `/grande` y `/descarga` para cuando haya
 HTTP/2. Con un segundo argumento, el plazo en milisegundos, usa ese plazo de espera y el doble de
 inactividad, y con 0 o un negativo sale con 2 sin escuchar.
@@ -166,8 +196,10 @@ Da 47: `HTTP-001` a `HTTP-027`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,
-`erasableSyntaxOnly` y `allowImportingTsExtensions`, `cero/`, `pruebas/`, `empaquetar.ts` y el
-ejemplo dan cero errores con TypeScript 7.0.2.
+`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`,
+`noImplicitOverride`, `noImplicitReturns`, `erasableSyntaxOnly` y `allowImportingTsExtensions`,
+`cero/`, `pruebas/`, `conforme.ts`, `empaquetar.ts` y el ejemplo dan cero errores con
+TypeScript 7.0.2.
 
 ## Memoria
 
@@ -176,9 +208,9 @@ de cada una, en macOS 27.2.1 sobre arm64 con Node 26.13.1:
 
 | Aplicación | Cero | RSS en reposo |
 |---|---|---|
-| `app.js` | `dist/*.js` | **unos 44 MiB** (44 992, 44 960 y 45 104 KB) |
-| `app.ts` | `dist/*.js` | unos 69 MiB (70 384, 70 576 y 70 240 KB) |
-| `app.ts` | `cero/*.ts` | unos 77 MiB (77 808, 79 136 y 79 072 KB) |
+| `app.js` | `dist/*.js` | **unos 44 MiB** (45 360, 45 040 y 45 264 KB) |
+| `app.ts` | `dist/*.js` | unos 69 MiB (70 064, 70 624 y 70 432 KB) |
+| `app.ts` | `cero/*.ts` | unos 77 MiB (80 384, 77 584 y 80 192 KB) |
 
 ```bash
 PUERTO=24434 node app.js & P=$!; sleep 1.5; ps -o rss= -p $P; kill $P
@@ -190,19 +222,19 @@ unos 39 MiB como `.mjs` (39 984, 39 696 y 39 840 KB) y unos 63 MiB como `.ts` (6
 64 992 KB). Quitar los tipos al vuelo cuesta unos 25 MiB, y lo paga quien arranque un `.ts`, sea
 suyo o de Cero; Cero añade unos 5 MiB.
 
-**Bajo abuso**, con `cero/conforme.ts` y el pico de RSS muestreado cada 50 ms, en la misma máquina,
+**Bajo abuso**, con `conforme.ts` y el pico de RSS muestreado cada 50 ms, en la misma máquina,
 una corrida de cada una:
 
 | Abuso | Al arrancar | Pico |
 |---|---|---|
-| 1 conexión, 10 millones de trozos `1\r\na\r\n` | 79 024 KB | 88 464 KB, 413 |
-| 4 conexiones, lo mismo | 79 600 KB | 106 848 KB, 413 |
-| 100 clientes que piden `/descarga` (32 MiB) y no leen | 78 992 KB | 117 360 KB |
+| 1 conexión, 10 millones de trozos `1\r\na\r\n` | 79 584 KB | 89 664 KB, 413 |
+| 4 conexiones, lo mismo | 78 288 KB | 109 584 KB, 413 |
+| 100 clientes que piden `/descarga` (32 MiB) y no leen | 78 864 KB | 117 008 KB |
 
 ```bash
-python3 ../benchmarks/memoria-abuso.py trozos 1 24700 node cero/conforme.ts
-python3 ../benchmarks/memoria-abuso.py trozos 4 24701 node cero/conforme.ts
-python3 ../benchmarks/memoria-abuso.py lentos 100 24702 node cero/conforme.ts
+python3 ../benchmarks/memoria-abuso.py trozos 1 24700 node conforme.ts
+python3 ../benchmarks/memoria-abuso.py trozos 4 24701 node conforme.ts
+python3 ../benchmarks/memoria-abuso.py lentos 100 24702 node conforme.ts
 ```
 
 ## Lo que falta
