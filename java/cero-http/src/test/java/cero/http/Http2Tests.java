@@ -171,6 +171,20 @@ final class Http2Tests {
             Check.that("H2-057: dos líneas de Upgrade cuentan como una lista, y h2c, websocket no es h2c",
                     atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk", "Upgrade: websocket\r\n"))
                             .endsWith("hola por HTTP/1.1"));
+            Check.that("H2-057: h2c, websocket en una sola línea tampoco",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk").replace("Upgrade: h2c", "Upgrade: h2c, websocket"))
+                            .endsWith("hola por HTTP/1.1"));
+            Check.that("H2-057: sin HTTP2-Settings en Connection no hay cambio",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk").replace("Upgrade, HTTP2-Settings,", "Upgrade,"))
+                            .endsWith("hola por HTTP/1.1"));
+            Check.that("H2-057: ni sin Upgrade en Connection",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk").replace("Upgrade, HTTP2-Settings,", "HTTP2-Settings,"))
+                            .endsWith("hola por HTTP/1.1"));
+            try (var c = new Http2Cliente(puerto)) {
+                Check.that("H2-057: H2C en mayúsculas sí cambia",
+                        c.ascender(pedirCambio("HTTP/1.1", "AAMAAABk").replace("Upgrade: h2c", "Upgrade: H2C")
+                                .getBytes(StandardCharsets.US_ASCII)).startsWith("HTTP/1.1 101"));
+            }
             Check.that("H2-058: con un HTTP2-Settings que no es base64url se atiende por HTTP/1.1",
                     atendida(puerto, pedirCambio("HTTP/1.1", "AA*AAABk")).endsWith("hola por HTTP/1.1"));
             Check.that("H2-058: ni con un último grupo de un solo carácter",
@@ -179,8 +193,13 @@ final class Http2Tests {
                     atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk=")).endsWith("hola por HTTP/1.1"));
             Check.that("H2-058: ni con una carga que no mide un múltiplo de seis",
                     atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAA")).endsWith("hola por HTTP/1.1"));
-            Check.that("H2-058: ni con dos HTTP2-Settings, aunque el primero valga",
-                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk", "HTTP2-Settings: **\r\n"))
+            Check.that("H2-058: ni con dos HTTP2-Settings, aunque los dos valgan",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk", "HTTP2-Settings: AAMAAABk\r\n"))
+                            .endsWith("hola por HTTP/1.1"));
+            Check.that("H2-058: ni vacío",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "")).endsWith("hola por HTTP/1.1"));
+            Check.that("H2-058: ni sin HTTP2-Settings",
+                    atendida(puerto, pedirCambio("HTTP/1.1", "AAMAAABk").replace("HTTP2-Settings: AAMAAABk\r\n", ""))
                             .endsWith("hola por HTTP/1.1"));
 
             String grande = "x".repeat(65_536);

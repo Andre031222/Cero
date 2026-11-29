@@ -71,7 +71,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             } finally {
                 context.watchdog().soltar(this);
             }
-        } catch (IOException | RuntimeException cause) {
+        } catch (IOException cause) {
             context.reporter().transport(cause);
         } finally {
             release.accept(this);

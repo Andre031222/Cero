@@ -156,7 +156,7 @@ final class Http2 implements Watchdog.Vigilada {
         }
         try {
             byte[] crudos = Base64.getUrlDecoder().decode(peticion.header("HTTP2-Settings").trim());
-            return crudos.length % 6 == 0 ? crudos : null;
+            return crudos.length > 0 && crudos.length % 6 == 0 ? crudos : null;
         } catch (IllegalArgumentException malFormados) {
             return null;
         }
@@ -949,7 +949,7 @@ final class Http2 implements Watchdog.Vigilada {
     }
 
     private byte[] goaway(int codigo, String motivo) {
-        byte[] texto = motivo.getBytes(StandardCharsets.ISO_8859_1);
+        byte[] texto = motivo.getBytes(StandardCharsets.UTF_8);
         byte[] carga = new byte[8 + texto.length];
         System.arraycopy(deEntero(ultimoFlujoVisto), 0, carga, 0, 4);
         System.arraycopy(deEntero(codigo), 0, carga, 4, 4);
