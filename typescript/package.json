@@ -2,7 +2,10 @@
   "name": "cero",
   "version": "0.9.0",
   "type": "module",
-  "exports": "./dist/indice.js",
+  "exports": {
+    "types": "./dist/indice.ts",
+    "default": "./dist/indice.js"
+  },
   "files": ["dist"],
   "scripts": {
     "prepack": "node empaquetar.ts"

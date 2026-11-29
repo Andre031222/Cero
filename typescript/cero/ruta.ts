@@ -64,7 +64,10 @@ export class Patron {
 }
 
 function comparar(a: number[], b: number[]): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const diferencia = (a[i] ?? 0) - (b[i] ?? 0)
+    if (diferencia) return diferencia
+  }
   return a.length - b.length
 }
 

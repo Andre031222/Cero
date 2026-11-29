@@ -1,5 +1,5 @@
 export { Rechazo } from "./errores.ts"
 export { Peticion } from "./peticion.ts"
-export { Respuesta } from "./respuesta.ts"
+export { Respuesta, json, redirigir, texto } from "./respuesta.ts"
 export type { Accion } from "./ruta.ts"
 export { servidor, type Ajustes, type Servidor } from "./servidor.ts"

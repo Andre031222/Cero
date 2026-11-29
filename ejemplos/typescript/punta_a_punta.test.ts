@@ -53,6 +53,15 @@ test("POST /eco devuelve el JSON que recibe", async () => {
   assert.deepEqual(await r.json(), enviado)
 })
 
+test("POST /eco devuelve tal cual una cadena, null o un número", async () => {
+  for (const enviado of ['"hola"', "null", "3"]) {
+    const r = await fetch(`${base}/eco`, { method: "POST", body: enviado })
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get("content-type"), "application/json")
+    assert.equal(await r.text(), enviado)
+  }
+})
+
 test("POST /eco con algo que no es JSON da 400", async () => {
   assert.equal((await fetch(`${base}/eco`, { method: "POST", body: "{no" })).status, 400)
 })

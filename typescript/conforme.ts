@@ -1,4 +1,4 @@
-import { servidor as crear, type Servidor } from "./indice.ts"
+import { servidor as crear, type Servidor } from "./cero/indice.ts"
 
 const [puerto = "8777", plazo] = process.argv.slice(2)
 const ajustes = plazo === undefined ? {} : { espera: Number(plazo), inactividad: 2 * Number(plazo) }

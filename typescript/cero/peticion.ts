@@ -26,10 +26,10 @@ function partir(verbo: string, destino: string): [string, string] {
     return ["*", ""]
   }
   if (!DESTINO.test(destino)) throw new Rechazo(400, "destino con caracteres no admitidos")
-  const absoluto = destino.match(/^https?:\/\/[^/]*(.*)$/i)
-  if (absoluto) destino = absoluto[1] || "/"
+  const sinAutoridad = destino.replace(/^https?:\/\/[^/?#]*/i, "")
+  if (sinAutoridad !== destino) destino = sinAutoridad.startsWith("/") ? sinAutoridad : `/${sinAutoridad}`
   if (!destino.startsWith("/")) throw new Rechazo(400, "destino mal formado")
-  const sinFragmento = destino.split("#")[0]
+  const [sinFragmento = ""] = destino.split("#")
   const corte = sinFragmento.indexOf("?")
   return corte < 0 ? [sinFragmento, ""] : [sinFragmento.slice(0, corte), sinFragmento.slice(corte + 1)]
 }
@@ -87,8 +87,19 @@ export class Peticion {
 
   persistente(): boolean {
     const conexion = (this.cabecera("connection") ?? "").split(",").map((t) => t.trim().toLowerCase())
-    return this.version === "HTTP/1.1" ? !conexion.includes("close") : conexion.includes("keep-alive")
+    if (this.version === "HTTP/1.1") return !conexion.includes("close")
+    return conexion.includes("keep-alive") && this.cabecera("transfer-encoding") === undefined
   }
+}
+
+function campo(linea: string): [string, string] {
+  if (linea[0] === " " || linea[0] === "\t") throw new Rechazo(400, "cabecera plegada")
+  const dosPuntos = linea.indexOf(":")
+  const nombre = dosPuntos < 0 ? "" : linea.slice(0, dosPuntos)
+  if (!esToken(nombre)) throw new Rechazo(400, "nombre de cabecera mal formado")
+  const valor = linea.slice(dosPuntos + 1).replace(BLANCOS, "")
+  if (CONTROL.test(valor)) throw new Rechazo(400, "valor de cabecera con caracteres de control")
+  return [nombre, valor]
 }
 
 export async function leerCabecera(lector: Lector): Promise<Peticion | null> {
@@ -96,7 +107,7 @@ export async function leerCabecera(lector: Lector): Promise<Peticion | null> {
   if (primera === null) return null
   const partes = primera.split(" ")
   if (partes.length !== 3 || partes.some((p) => !p)) throw new Rechazo(400, "línea de petición mal formada")
-  const [verbo, destino, version] = partes
+  const [verbo = "", destino = "", version = ""] = partes
   if (!esToken(verbo)) throw new Rechazo(400, "método mal formado")
   if (!VERSION.test(version)) throw new Rechazo(400, "versión mal formada")
   if (version !== "HTTP/1.1" && version !== "HTTP/1.0") throw new Rechazo(505, "versión no admitida")
@@ -111,18 +122,13 @@ export async function leerCabecera(lector: Lector): Promise<Peticion | null> {
     ocupa += linea.length + 2
     if (ocupa > LIMITE_CABEZA) throw new Rechazo(431, "las cabeceras ocupan demasiado")
     if (cabeceras.length === LIMITE_CABECERAS) throw new Rechazo(431, "demasiadas cabeceras")
-    if (linea[0] === " " || linea[0] === "\t") throw new Rechazo(400, "cabecera plegada")
-    const dosPuntos = linea.indexOf(":")
-    const nombre = dosPuntos < 0 ? "" : linea.slice(0, dosPuntos)
-    if (!esToken(nombre)) throw new Rechazo(400, "nombre de cabecera mal formado")
-    const valor = linea.slice(dosPuntos + 1).replace(BLANCOS, "")
-    if (CONTROL.test(valor)) throw new Rechazo(400, "valor de cabecera con caracteres de control")
-    cabeceras.push([nombre, valor])
+    cabeceras.push(campo(linea))
   }
 
   const peticion = new Peticion(verbo, destino, cabeceras, VACIO, version)
   const hosts = peticion.todas("host")
   if (hosts.length > 1 || (version === "HTTP/1.1" && !hosts.length)) throw new Rechazo(400, "Host ausente o duplicado")
+  if (hosts.some((h) => /[ \t]/.test(h))) throw new Rechazo(400, "Host con espacios")
   return peticion
 }
 
@@ -132,7 +138,7 @@ function longitud(peticion: Peticion, limite: number): number {
   const valores = peticion.todas("content-length")
   if (!valores.length) return 0
   const elementos = new Set(valores.join(",").split(",").map((v) => v.replace(BLANCOS, "")))
-  const [unico] = elementos
+  const [unico = ""] = elementos
   if (elementos.size !== 1 || !DIGITOS.test(unico)) throw new Rechazo(400, "Content-Length inválido")
   return dentroDelTope(Number(unico), limite)
 }
@@ -178,6 +184,7 @@ export async function leerCuerpo(lector: Lector, forma: Forma, limite = LIMITE_C
       lector.soltar()
       return cuerpo.contenido()
     }
+    campo(linea)
   }
   throw new Rechazo(431, "demasiados trailers")
 }

@@ -2,7 +2,7 @@ import { createServer, type AddressInfo, type Server, type Socket } from "node:n
 import { Agotado, Rechazo } from "./errores.ts"
 import { Lector } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
-import { Respuesta, comoRespuesta, serializar } from "./respuesta.ts"
+import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion } from "./ruta.ts"
 
 export type Ajustes = {
@@ -68,11 +68,13 @@ function conPlazo<T>(promesa: Promise<T>, plazo: number): Promise<T | typeof AGO
 
 let vigilado = false
 
+const clase = (fallo: unknown) => (fallo instanceof Error ? fallo.constructor.name : typeof fallo)
+
 function vigilarPromesasSueltas(avisar: (mensaje: string) => void) {
   if (vigilado) return
   vigilado = true
   process.on("unhandledRejection", (fallo) => {
-    avisar(`cero: una promesa rechazada sin esperar: ${fallo instanceof Error ? fallo.message : String(fallo)}`)
+    avisar(`cero: una promesa rechazada sin esperar: ${clase(fallo)}`)
   })
 }
 
@@ -83,7 +85,7 @@ function despedir(socket: Socket, espera = 1000) {
 }
 
 function puertoDelEntorno(): number {
-  const texto = process.env.PUERTO ?? "8080"
+  const texto = process.env["PUERTO"] ?? "8080"
   const puerto = Number(texto)
   if (!/^[0-9]+$/.test(texto) || puerto > 65535) throw new RangeError(`PUERTO tiene que ser un número de 0 a 65535, y es ${texto}`)
   return puerto
@@ -94,12 +96,12 @@ export function servidor(ajustes: Partial<Ajustes> = {}): Servidor {
 }
 
 export class Servidor {
-  router = new Router()
-  ajustes: Ajustes
-  anfitrion = "127.0.0.1"
-  oyente: Server | undefined
-  abiertas = new Set<Socket>()
-  avisar = (mensaje: string, fallo?: unknown) => console.error(mensaje, ...(fallo === undefined ? [] : [fallo]))
+  private router = new Router()
+  private ajustes: Ajustes
+  private anfitrion = "127.0.0.1"
+  private oyente: Server | undefined
+  private abiertas = new Set<Socket>()
+  avisar = (mensaje: string) => console.error(mensaje)
 
   constructor(ajustes: Partial<Ajustes> = {}) {
     this.ajustes = { ...DEFECTO, ...ajustes }
@@ -127,17 +129,17 @@ export class Servidor {
   async responder(peticion: Peticion): Promise<Respuesta> {
     if (peticion.destino === "*") return new Respuesta(200, [["Allow", METODOS.join(", ")]])
     const resuelta = this.router.resolver(peticion.verbo, peticion.camino)
-    if (resuelta.tipo === "no-encontrada") return Respuesta.texto("no encontrado", 404)
+    if (resuelta.tipo === "no-encontrada") return texto("no encontrado", 404)
     if (resuelta.tipo === "no-permitida") {
-      return Respuesta.texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
+      return texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
     }
     peticion.variables = resuelta.variables
     try {
       return comoRespuesta(await resuelta.accion(peticion))
     } catch (fallo) {
-      if (fallo instanceof Rechazo) return Respuesta.texto(fallo.message, fallo.estado)
-      this.avisar(`cero: ${peticion.verbo} ${resuelta.patron} falló`, fallo)
-      return Respuesta.texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
+      if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)
+      this.avisar(`cero: ${peticion.verbo} ${resuelta.patron} falló: ${clase(fallo)}`)
+      return texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
     }
   }
 
@@ -149,10 +151,12 @@ export class Servidor {
       oyente.once("error", (fallo: NodeJS.ErrnoException) => {
         const ocupado = fallo.code === "EADDRINUSE"
         const motivo = `no se puede escuchar en ${this.anfitrion}:${puerto}${ocupado ? ": el puerto está ocupado" : ""}`
+        this.avisar(`cero: ${motivo}`)
+        process.exitCode = 1
         mal(new Error(motivo, { cause: fallo }))
       })
       oyente.listen({ host: this.anfitrion, port: puerto }, () => {
-        oyente.on("error", (fallo) => this.avisar("cero: el oyente falló", fallo))
+        oyente.on("error", (fallo) => this.avisar(`cero: el oyente falló: ${fallo.message}`))
         listo((oyente.address() as AddressInfo).port)
       })
     })
@@ -163,11 +167,11 @@ export class Servidor {
     return new Promise((listo) => (this.oyente ? this.oyente.close(() => listo()) : listo()))
   }
 
-  conectar(socket: Socket) {
+  private conectar(socket: Socket) {
     socket.on("error", () => socket.destroy())
     if (this.abiertas.size >= this.ajustes.maximoConexiones) {
       socket.resume()
-      cortar(socket, Respuesta.texto("demasiadas conexiones", 503))
+      cortar(socket, texto("demasiadas conexiones", 503))
       despedir(socket, 50)
       return
     }
@@ -176,7 +180,7 @@ export class Servidor {
     this.atender(socket).catch(() => socket.destroy())
   }
 
-  async atender(socket: Socket) {
+  private async atender(socket: Socket) {
     const lector = new Lector(socket)
     try {
       while ((await this.una(socket, lector)) && (await lector.hayMas(this.ajustes.inactividad)));
@@ -186,7 +190,7 @@ export class Servidor {
     }
   }
 
-  async una(socket: Socket, lector: Lector): Promise<boolean> {
+  private async una(socket: Socket, lector: Lector): Promise<boolean> {
     const { espera, plazoCabecera, plazoCuerpo, limiteCuerpo } = this.ajustes
     lector.plazo(plazoCabecera, espera)
     let peticion: Peticion | null
@@ -202,8 +206,8 @@ export class Servidor {
       }
       peticion.cuerpo = await leerCuerpo(lector, forma, limiteCuerpo)
     } catch (fallo) {
-      if (fallo instanceof Rechazo) cortar(socket, Respuesta.texto(fallo.message, fallo.estado))
-      else if (fallo instanceof Agotado) cortar(socket, Respuesta.texto("la petición tardó demasiado", 408))
+      if (fallo instanceof Rechazo) cortar(socket, texto(fallo.message, fallo.estado))
+      else if (fallo instanceof Agotado) cortar(socket, texto("la petición tardó demasiado", 408))
       else throw fallo
       return false
     }
@@ -219,8 +223,8 @@ export class Servidor {
     try {
       datos = serializar(respuesta, peticion.verbo === "HEAD", modo)
     } catch (fallo) {
-      this.avisar(`cero: ${peticion.verbo}: respuesta imposible de enviar`, fallo)
-      cortar(socket, Respuesta.texto("error interno", 500))
+      this.avisar(`cero: ${peticion.verbo}: respuesta imposible de enviar: ${(fallo as Error).message}`)
+      cortar(socket, texto("error interno", 500))
       return false
     }
     await escribir(socket, datos, espera)

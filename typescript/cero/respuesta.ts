@@ -12,6 +12,7 @@ const FRASES: Record<number, string> = {
 const ENCUADRE = new Set(["content-length", "transfer-encoding", "connection"])
 const PROHIBIDOS = /[^\t\x20-\x7e\x80-\xff]/
 const NO_VISIBLE = /[^\x21-\x7e]/gu
+const UNICAS = new Set(["content-type", "date"])
 
 export class Respuesta {
   estado: number
@@ -24,43 +25,49 @@ export class Respuesta {
     this.cuerpo = cuerpo
   }
 
-  static texto(contenido: string, estado = 200): Respuesta {
-    return new Respuesta(estado, [["Content-Type", "text/plain; charset=utf-8"]], Buffer.from(contenido))
-  }
-
-  static json(valor: unknown, estado = 200): Respuesta {
-    const texto = JSON.stringify(valor)
-    if (texto === undefined) throw new TypeError("ese valor no se puede escribir como JSON")
-    return new Respuesta(estado, [["Content-Type", "application/json"]], Buffer.from(texto))
-  }
-
-  static redirigir(destino: string, estado = 302): Respuesta {
-    return new Respuesta(estado, [["Location", destino.replace(NO_VISIBLE, encodeURIComponent)]])
-  }
-
   con(nombre: string, valor: string): this {
+    const buscado = nombre.toLowerCase()
+    if (UNICAS.has(buscado)) this.cabeceras = this.cabeceras.filter(([n]) => n.toLowerCase() !== buscado)
     this.cabeceras.push([nombre, valor])
     return this
   }
 }
 
+export function texto(contenido: string, estado = 200): Respuesta {
+  return new Respuesta(estado, [["Content-Type", "text/plain; charset=utf-8"]], Buffer.from(contenido))
+}
+
+export function json(valor: unknown, estado = 200): Respuesta {
+  const escrito = JSON.stringify(valor)
+  if (escrito === undefined) throw new TypeError("ese valor no se puede escribir como JSON")
+  return new Respuesta(estado, [["Content-Type", "application/json"]], Buffer.from(escrito))
+}
+
+export function redirigir(destino: string, estado = 302): Respuesta {
+  return new Respuesta(estado, [["Location", destino.replace(NO_VISIBLE, encodeURIComponent)]])
+}
+
+const esPar = (par: unknown) => Array.isArray(par) && par.length === 2 && par.every((v) => typeof v === "string")
+
 export function comoRespuesta(valor: unknown): Respuesta {
   if (valor instanceof Respuesta) return valor
   if (valor === undefined || valor === null) return new Respuesta(204)
-  if (typeof valor === "string") return Respuesta.texto(valor)
+  if (typeof valor === "string") return texto(valor)
   if (valor instanceof Uint8Array) {
     const octetos = Buffer.from(valor.buffer, valor.byteOffset, valor.byteLength)
     return new Respuesta(200, [["Content-Type", "application/octet-stream"]], octetos)
   }
-  return Respuesta.json(valor)
+  return json(valor)
 }
 
 export function serializar(respuesta: Respuesta, sinCuerpo = false, conexion?: string): Buffer[] {
-  const { estado, cuerpo } = respuesta
-  if (!Number.isInteger(estado) || estado < 100 || estado > 599) throw new Error(`estado imposible: ${estado}`)
+  const { estado, cabeceras, cuerpo } = respuesta
+  if (!Number.isInteger(estado) || estado < 200 || estado > 599) throw new Error(`estado imposible: ${estado}`)
   if (!Buffer.isBuffer(cuerpo)) throw new Error("el cuerpo de la respuesta no son octetos")
-  const lineas = [`HTTP/1.1 ${estado} ${FRASES[estado] ?? ""}`, `Date: ${new Date().toUTCString()}`]
-  for (const [nombre, valor] of respuesta.cabeceras) {
+  if (!Array.isArray(cabeceras) || !cabeceras.every(esPar)) throw new Error("las cabeceras tienen que ser pares de cadenas")
+  const lineas = [`HTTP/1.1 ${estado} ${FRASES[estado] ?? ""}`]
+  if (!cabeceras.some(([n]) => n.toLowerCase() === "date")) lineas.push(`Date: ${new Date().toUTCString()}`)
+  for (const [nombre, valor] of cabeceras) {
     if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Error(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)
     if (!ENCUADRE.has(nombre.toLowerCase())) lineas.push(`${nombre}: ${valor}`)
   }

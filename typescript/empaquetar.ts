@@ -10,6 +10,7 @@ const IMPORTACION = /(from\s+"\.\.?\/[^"]+)\.ts"/g
 rmSync(DESTINO, { recursive: true, force: true })
 mkdirSync(DESTINO)
 for (const nombre of readdirSync(FUENTE).filter((n) => n.endsWith(".ts"))) {
-  const codigo = stripTypeScriptTypes(readFileSync(join(FUENTE, nombre), "utf8"))
-  writeFileSync(join(DESTINO, nombre.replace(/\.ts$/, ".js")), codigo.replace(IMPORTACION, '$1.js"'))
+  const fuente = readFileSync(join(FUENTE, nombre), "utf8").replace(IMPORTACION, '$1.js"')
+  writeFileSync(join(DESTINO, nombre), fuente)
+  writeFileSync(join(DESTINO, nombre.replace(/\.ts$/, ".js")), stripTypeScriptTypes(fuente))
 }

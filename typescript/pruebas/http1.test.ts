@@ -180,8 +180,11 @@ test("pasado el cupo de conexiones se responde 503", async () => {
   }, { maximoConexiones: 1 })
 })
 
-test("un puerto ocupado da un error que lo dice", async () => {
+test("un puerto ocupado da un error que lo dice y deja el proceso en fallo", async () => {
   const otro = servidor()
+  otro.avisar = () => {}
   await assert.rejects(otro.escuchar(puerto), /el puerto está ocupado/)
+  assert.equal(process.exitCode, 1)
+  process.exitCode = 0
   await otro.cerrar()
 })

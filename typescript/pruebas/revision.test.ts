@@ -1,17 +1,18 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { once } from "node:events"
 import type { Socket } from "node:net"
 import { PassThrough } from "node:stream"
 import { test } from "node:test"
-import { Respuesta, servidor } from "../cero/indice.ts"
+import { Peticion, Respuesta, json, redirigir, servidor, texto } from "../cero/indice.ts"
 import { serializar } from "../cero/respuesta.ts"
 import { Acumulado, Lector } from "../cero/lector.ts"
 import { leerCuerpo } from "../cero/peticion.ts"
-import { cerrada, conServidor, conectar, pedir } from "./ayuda.ts"
+import { cerrada, conServidor, conectar, leerRespuesta, pedir } from "./ayuda.ts"
 
 const AQUI = import.meta.dirname
 
-const cabeza = (r: Respuesta) => Buffer.concat(serializar(r)).toString("latin1").split("\r\n\r\n")[0]
+const cabeza = (r: Respuesta) => Buffer.concat(serializar(r)).toString("latin1").split("\r\n\r\n")[0]!
 
 test("una cabecera cuyo valor lleva U+010D U+010A no inyecta otra cabecera", async () => {
   await conServidor((s) => s.get("/h", (p) => new Respuesta(200).con("X-Nombre", p.parametro("n") ?? "")), async (p) => {
@@ -22,15 +23,15 @@ test("una cabecera cuyo valor lleva U+010D U+010A no inyecta otra cabecera", asy
 })
 
 test("un nombre de cabecera que no es token o un valor con control se rechazan", () => {
-  for (const [nombre, valor] of [["X Y", "a"], ["", "a"], ["X:Y", "a"], ["X-A", "a\x01b"], ["X-A", "a\x7fb"], ["X-A", "Ā"]]) {
+  for (const [nombre, valor] of [["X Y", "a"], ["", "a"], ["X:Y", "a"], ["X-A", "a\x01b"], ["X-A", "a\x7fb"], ["X-A", "Ā"]] as const) {
     assert.throws(() => serializar(new Respuesta(200).con(nombre, valor)), Error, `${JSON.stringify(nombre)}: ${JSON.stringify(valor)}`)
   }
   assert.match(cabeza(new Respuesta(200).con("X-A", "a\tb é")), /X-A: a\tb é/)
 })
 
 test("redirigir codifica lo que no es ASCII visible y no inyecta cabeceras", () => {
-  const r = Respuesta.redirigir("/a bčĊSet-Cookie: x=1/ñ")
-  assert.equal(r.cabeceras[0][1], "/a%20b%C4%8D%C4%8ASet-Cookie:%20x=1/%C3%B1")
+  const r = redirigir("/a bčĊSet-Cookie: x=1/ñ")
+  assert.equal(r.cabeceras[0]![1], "/a%20b%C4%8D%C4%8ASet-Cookie:%20x=1/%C3%B1")
   assert.doesNotMatch(cabeza(r), /\r\nSet-Cookie/)
 })
 
@@ -57,7 +58,7 @@ test("un trozo cuyos datos no acaban en CRLF recibe 400", async () => {
 })
 
 test("el cuerpo de la respuesta no se copia al serializar", () => {
-  const respuesta = Respuesta.texto("hola")
+  const respuesta = texto("hola")
   const partes = serializar(respuesta)
   assert.equal(partes.at(-1), respuesta.cuerpo)
   assert.deepEqual(serializar(respuesta, true).length, 1)
@@ -107,8 +108,20 @@ test("una acción que no termina pierde la conexión al pasar su plazo y libera 
   assert.throws(() => servidor({ plazoAccion: 0 }), RangeError)
 })
 
+test("escuchar() sin await en un puerto ocupado sale con 1 y lo dice", async () => {
+  await conServidor((s) => s, async (p) => {
+    const codigo = `import { servidor } from "${AQUI}/../cero/indice.ts"\nservidor().escuchar(${p})\n`
+    const proceso = spawn(process.execPath, ["--input-type=module", "-e", codigo], { stdio: ["ignore", "ignore", "pipe"] })
+    let salida = ""
+    proceso.stderr!.on("data", (d) => (salida += d))
+    const [sale] = await once(proceso, "exit")
+    assert.equal(sale, 1)
+    assert.match(salida, /el puerto está ocupado/)
+  })
+})
+
 test("una promesa rechazada que nadie espera no tumba el proceso", async () => {
-  const proceso = spawn(process.execPath, ["cero/conforme.ts", "0"], { cwd: `${AQUI}/..`, stdio: ["ignore", "ignore", "pipe"] })
+  const proceso = spawn(process.execPath, ["conforme.ts", "0"], { cwd: `${AQUI}/..`, stdio: ["ignore", "ignore", "pipe"] })
   try {
     let salida = ""
     const puerto = await new Promise<number>((listo, mal) => {
@@ -192,4 +205,85 @@ test("HTTP-027 4 MiB legítimos, con Content-Length y en trozos de 64 KiB, vuelv
     const crudo = Buffer.concat([Buffer.from("POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"), ...Array(64).fill(trozo), Buffer.from("0\r\n\r\n")])
     assert.ok((await pedir(p, crudo)).cuerpo.equals(datos))
   })
+})
+
+const crudo = (r: Respuesta) => Buffer.concat(serializar(r)).toString("latin1")
+
+test("json() escribe cualquier valor de primer nivel tal cual, también una cadena o null", () => {
+  for (const [valor, esperado] of [["hola", '"hola"'], [null, "null"], [3, "3"], [[1], "[1]"]] as const) {
+    const r = json(valor, 201)
+    assert.equal(r.estado, 201)
+    assert.equal(r.cuerpo.toString(), esperado)
+    assert.match(crudo(r), /Content-Type: application\/json/)
+  }
+  assert.throws(() => json(undefined), TypeError)
+})
+
+test("con() reemplaza Content-Type y Date en vez de repetirlos", () => {
+  const r = texto("a").con("content-type", "text/html").con("Date", "ayer").con("Date", "hoy")
+  const cabeza = crudo(r)
+  assert.equal(cabeza.match(/content-type/gi)?.length, 1)
+  assert.match(cabeza, /content-type: text\/html/)
+  assert.equal(cabeza.match(/^Date:/gim)?.length, 1)
+  assert.match(cabeza, /Date: hoy/)
+  assert.equal(new Respuesta(200).con("X-A", "1").con("X-A", "2").cabeceras.length, 2)
+})
+
+test("un estado final por debajo de 200 o cabeceras que no son pares de cadenas dan 500", async () => {
+  for (const estado of [100, 101, 199]) assert.throws(() => serializar(new Respuesta(estado)), Error, String(estado))
+  for (const malas of [[["X-A"]], [["X-A", 1]], "X-A: 1", [["X-A", "1", "2"]]]) {
+    assert.throws(() => serializar(new Respuesta(200, malas as never)), /pares/, JSON.stringify(malas))
+  }
+  await conServidor((s) => s.get("/a", () => new Respuesta(101)).get("/b", () => new Respuesta(200, [["X", 2]] as never)), async (p) => {
+    assert.equal((await pedir(p, "GET /a HTTP/1.1\r\nHost: x\r\n\r\n")).estado, 500)
+    assert.equal((await pedir(p, "GET /b HTTP/1.1\r\nHost: x\r\n\r\n")).estado, 500)
+  })
+})
+
+test("HTTP-020 HTTP/1.0 con Transfer-Encoding se cierra después de responder, aunque pida keep-alive", async () => {
+  await conServidor((s) => s.post("/eco", (p) => p.cuerpo), async (p) => {
+    const socket = await conectar(p)
+    socket.write("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n")
+    const r = await leerRespuesta(socket)
+    assert.equal(r.estado, 200)
+    assert.match(r.cabeza, /Connection: close/)
+    assert.ok(await cerrada(socket, 2000))
+  })
+})
+
+test("HTTP-011 un trailer con un octeto nulo o mal formado recibe 400", async () => {
+  await conServidor((s) => s.post("/eco", (p) => p.cuerpo), async (p) => {
+    for (const trailer of ["X-A: a\0b", "X A: b", " plegado"]) {
+      const r = await pedir(p, `POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n${trailer}\r\n\r\n`)
+      assert.equal(r.estado, 400, JSON.stringify(trailer))
+    }
+    const bien = await pedir(p, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX-A: b\r\n\r\n")
+    assert.equal(bien.cuerpo.toString(), "a")
+  })
+})
+
+test("HTTP-013 un Host con espacios recibe 400", async () => {
+  await conServidor((s) => s.get("/", () => "ok"), async (p) => {
+    assert.equal((await pedir(p, "GET / HTTP/1.1\r\nHost: a b\r\n\r\n")).estado, 400)
+    assert.equal((await pedir(p, "GET / HTTP/1.1\r\nHost: a:80\r\n\r\n")).estado, 200)
+  })
+})
+
+test("HTTP-002 absolute-form sin camino conserva la consulta", async () => {
+  await conServidor((s) => s.get("/", (p) => `${p.camino}|${p.consulta}`), async (p) => {
+    assert.equal((await pedir(p, "GET http://x?a=1 HTTP/1.1\r\nHost: x\r\n\r\n")).cuerpo.toString(), "/|a=1")
+    assert.equal((await pedir(p, "GET http://x HTTP/1.1\r\nHost: x\r\n\r\n")).cuerpo.toString(), "/|")
+  })
+})
+
+test("un fallo de la aplicación se anota con el verbo, el patrón y la clase, sin su mensaje", async () => {
+  const anotado: string[] = []
+  const s = servidor().get("/f/{x}", () => {
+    throw new TypeError("SECRETO-9")
+  })
+  s.avisar = (mensaje) => anotado.push(mensaje)
+  const r = await s.responder(new Peticion("GET", "/f/ana", [["Host", "x"]]))
+  assert.equal(r.estado, 500)
+  assert.deepEqual(anotado, ["cero: GET /f/{x} falló: TypeError"])
+  assert.doesNotMatch(r.cuerpo.toString(), /SECRETO/)
 })
