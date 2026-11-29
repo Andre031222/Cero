@@ -63,10 +63,12 @@ def main():
             else interpolar("a={}", 1, 2)
 
     router = Router()
-    router.agregar("GET", "/", lambda peticion: "ok")
+    router.agregar("GET", "/", lambda peticion: "cero, conforme\n")
     router.agregar("GET", "/eco", eco)
     router.agregar("POST", "/eco", eco)
     router.agregar("GET", "/texto", lambda peticion: "texto")
+    router.agregar("GET", "/grande", lambda peticion: b"x" * (1 << 20))
+    router.agregar("GET", "/descarga", lambda peticion: b"x" * (32 << 20))
     router.agregar("GET", "/lento", lambda peticion: time.sleep(
         min(int(consulta(peticion, "ms", "0") or 0), 10_000) / 1000))
     router.agregar("GET", "/rut/a/{x}", lambda peticion: "x=" + peticion.variables["x"])

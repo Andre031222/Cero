@@ -51,6 +51,10 @@ class Rechazo(Exception):
         self.motivo = motivo
 
 
+class Preambulo(Rechazo):
+    pass
+
+
 @dataclass
 class Peticion:
     verbo: str
@@ -121,7 +125,7 @@ def _linea(entrada, estado_si_largo=431):
     return linea[:-2].decode("latin-1")
 
 
-def _destino(verbo, destino):
+def partir_destino(verbo, destino):
     if destino == "*":
         if verbo != "OPTIONS":
             raise Rechazo(400, "el destino * solo vale para OPTIONS")
@@ -141,6 +145,8 @@ def leer_cabecera(entrada):
     linea = _linea(entrada)
     if linea is None:
         return None
+    if linea == "PRI * HTTP/2.0":
+        raise Preambulo(505, "versión no admitida")
     partes = linea.split(" ")
     if len(partes) != 3 or not all(partes):
         raise Rechazo(400, "línea de petición mal formada")
@@ -153,7 +159,7 @@ def leer_cabecera(entrada):
         raise Rechazo(505, "versión no admitida")
     if verbo not in METODOS:
         raise Rechazo(501, "método no implementado")
-    camino, consulta = _destino(verbo, destino)
+    camino, consulta = partir_destino(verbo, destino)
 
     cabeceras = []
     while True:

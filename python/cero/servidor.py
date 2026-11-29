@@ -4,8 +4,9 @@ import socket
 import threading
 import time
 
+from cero.http2 import PREAMBULO, Conexion, ascenso
 from cero.observabilidad import Registro
-from cero.peticion import (LIMITE_CUERPO, METODOS, Rechazo, encuadre, leer_cabecera,
+from cero.peticion import (LIMITE_CUERPO, METODOS, Preambulo, Rechazo, encuadre, leer_cabecera,
                            leer_cuerpo)
 from cero.respuesta import Respuesta, como_respuesta, serializar, texto
 from cero.ruta import NoEncontrado, NoPermitido, Router
@@ -21,11 +22,14 @@ class _Plazo(io.RawIOBase):
         self.conexion = conexion
         self.espera = espera
         self.limite = time.monotonic() + espera
+        self.drenado = False
 
     def readable(self):
         return True
 
     def readinto(self, destino):
+        if self.drenado:
+            return 0
         resta = self.limite - time.monotonic()
         if resta <= 0:
             raise TimeoutError("plazo agotado")
@@ -36,12 +40,12 @@ class _Plazo(io.RawIOBase):
 class Servidor:
 
     def __init__(self, router=None, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
-                 plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO, sesiones=None,
-                 cabeceras=None, cors=None, csrf=None, limitador=None, registro=None,
-                 metricas=None, acceso=None):
+                 plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO,
+                 en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
+                 limitador=None, registro=None, metricas=None, acceso=None):
         _positivos(maximo_conexiones=maximo_conexiones, espera=espera,
                    plazo_cabecera=plazo_cabecera, plazo_cuerpo=plazo_cuerpo,
-                   inactividad=inactividad, limite_cuerpo=limite_cuerpo)
+                   inactividad=inactividad, limite_cuerpo=limite_cuerpo, en_vuelo=en_vuelo)
         self.router = router or Router()
         self.sesiones = Memoria() if sesiones is None else sesiones
         self.cabeceras = Cabeceras() if cabeceras is None else cabeceras
@@ -56,10 +60,12 @@ class Servidor:
         self.plazo_cuerpo = plazo_cuerpo
         self.inactividad = inactividad
         self.limite_cuerpo = limite_cuerpo
+        self.en_vuelo = en_vuelo
         self.listo = threading.Event()
         self.parado = threading.Event()
         self.puerto = None
         self.cupo = threading.BoundedSemaphore(maximo_conexiones)
+        self.obreros = threading.BoundedSemaphore(4 * maximo_conexiones)
         self.capas = []
         self.cadena = self._despachar
         self.manejadores = {}
@@ -213,8 +219,9 @@ class Servidor:
             cliente = conexion.getpeername()[0]
             reloj = _Plazo(conexion, self.espera)
             with io.BufferedReader(reloj) as entrada:
-                while self._una(conexion, reloj, entrada, cliente) and self._ociosa(reloj, entrada):
-                    pass
+                seguir = self._una(conexion, reloj, entrada, cliente, True)
+                while seguir and self._ociosa(reloj, entrada):
+                    seguir = self._una(conexion, reloj, entrada, cliente, False)
         except OSError:
             pass
         finally:
@@ -231,7 +238,7 @@ class Servidor:
         finally:
             reloj.espera = self.espera
 
-    def _una(self, conexion, reloj, entrada, cliente):
+    def _una(self, conexion, reloj, entrada, cliente, primera):
         reloj.limite = time.monotonic() + self.plazo_cabecera
         peticion, inicio = None, time.monotonic()
         try:
@@ -251,10 +258,17 @@ class Servidor:
                     conexion.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
             leer_cuerpo(entrada, peticion, forma, self.limite_cuerpo)
         except Rechazo as rechazo:
-            self._cortar(conexion, peticion, inicio, texto(rechazo.estado, rechazo.motivo))
+            if isinstance(rechazo, Preambulo) and primera and entrada.read(8) == PREAMBULO[16:]:
+                self._h2(conexion, reloj, entrada, cliente)
+            else:
+                self._cortar(conexion, peticion, inicio, texto(rechazo.estado, rechazo.motivo))
             return False
         except TimeoutError:
             self._cortar(conexion, peticion, inicio, texto(408, "la petición tardó demasiado"))
+            return False
+        ajustes = ascenso(peticion)
+        if ajustes is not None:
+            self._h2(conexion, reloj, entrada, cliente, peticion, ajustes)
             return False
         seguir = peticion.persistente()
         modo = "close" if not seguir else "keep-alive" if peticion.version == "HTTP/1.0" else None
@@ -272,6 +286,10 @@ class Servidor:
         conexion.settimeout(self.espera)
         conexion.sendall(datos)
         return seguir
+
+    def _h2(self, conexion, reloj, entrada, cliente, primera=None, ajustes=b""):
+        reloj.drenado = True
+        Conexion(self, conexion, cliente, entrada.read1(), primera, ajustes).correr()
 
     def _cortar(self, conexion, peticion, inicio, respuesta):
         respuesta = self._blindar(respuesta)

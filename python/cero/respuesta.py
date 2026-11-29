@@ -62,17 +62,21 @@ def como_respuesta(valor):
 ENCUADRE = {"content-length", "transfer-encoding", "connection"}
 
 
+def visibles(respuesta):
+    for nombre, valor in respuesta.cabeceras:
+        if any(c in f"{nombre}{valor}" for c in "\r\n\0"):
+            raise ValueError(f"cabecera de respuesta con un salto de línea: {nombre!r}")
+        if nombre.lower() not in ENCUADRE:
+            yield nombre, valor
+
+
 def serializar(respuesta, sin_cuerpo=False, conexion=None):
     try:
         frase = HTTPStatus(respuesta.estado).phrase
     except ValueError:
         frase = ""
     lineas = [f"HTTP/1.1 {respuesta.estado} {frase}", f"Date: {formatdate(usegmt=True)}"]
-    for nombre, valor in respuesta.cabeceras:
-        if any(c in f"{nombre}{valor}" for c in "\r\n\0"):
-            raise ValueError(f"cabecera de respuesta con un salto de línea: {nombre!r}")
-        if nombre.lower() not in ENCUADRE:
-            lineas.append(f"{nombre}: {valor}")
+    lineas += [f"{nombre}: {valor}" for nombre, valor in visibles(respuesta)]
     lleva_cuerpo = respuesta.estado not in (204, 304)
     if lleva_cuerpo:
         lineas.append(f"Content-Length: {len(respuesta.cuerpo)}")
