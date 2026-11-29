@@ -193,8 +193,80 @@ func TestEcoJSONYCuerpoQueNoEsJSON(t *testing.T) {
 	if v := pedir(t, direccion, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\n{\"a\":[1,2]}"); v.estado != 200 || v.cuerpo != `{"a":[1,2]}` {
 		t.Fatalf("visto %+v", v)
 	}
+	for _, cuerpo := range []string{`"hola"`, `"a\nb"`, "null", "3", " [1, 2.50] "} {
+		crudo := "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: " + strconv.Itoa(len(cuerpo)) + "\r\n\r\n" + cuerpo
+		v := pedir(t, direccion, crudo)
+		if v.estado != 200 || v.cabeceras["content-type"] != tipoJSON || (v.cuerpo != strings.TrimSpace(cuerpo) && v.cuerpo != "[1,2.50]") {
+			t.Errorf("%q: visto %+v", cuerpo, v)
+		}
+	}
 	if v := pedir(t, direccion, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nno"); v.estado != 400 {
 		t.Fatalf("visto %d", v.estado)
+	}
+}
+
+func TestUnComodinYUnaVariableEnElMismoSitioConviven(t *testing.T) {
+	s := Servidor().
+		Get("/a/{x}", func(p *Peticion) any { return "x=" + p.Variable("x") }).
+		Get("/a/*", func(*Peticion) any { return "comodín" })
+	if r := s.Responder(&Peticion{Metodo: "GET", Destino: "/a/b"}); string(r.Cuerpo) != "x=b" {
+		t.Fatalf("visto %d %q", r.Estado, r.Cuerpo)
+	}
+	if r := s.Responder(&Peticion{Metodo: "GET", Destino: "/a/b/c"}); string(r.Cuerpo) != "comodín" {
+		t.Fatalf("visto %d %q", r.Estado, r.Cuerpo)
+	}
+}
+
+func TestConContentTypeCambiaElTipo(t *testing.T) {
+	r := Estado(200, "<p>").Con("content-type", "text/html")
+	cabeza, _ := r.cabeza(false)
+	if r.Tipo != "text/html" || strings.Count(strings.ToLower(string(cabeza)), "content-type") != 1 {
+		t.Fatalf("visto %q", cabeza)
+	}
+}
+
+func TestEstadoConPunteroYConError(t *testing.T) {
+	r := Estado(201, "hecho")
+	if v := comoRespuesta(&r); v.Estado != 201 || string(v.Cuerpo) != "hecho" {
+		t.Fatalf("visto %+v", v)
+	}
+	if v := Estado(400, errors.New("falta el nombre")); v.Estado != 400 || v.Tipo != tipoTexto || string(v.Cuerpo) != "falta el nombre" {
+		t.Fatalf("visto %+v", v)
+	}
+}
+
+func TestUnPUERTOInvalidoNoArranca(t *testing.T) {
+	for _, malo := range []string{"abc", "0", "-1", "70000", "80 80"} {
+		if err := demo().escucharPUERTO(malo); err == nil || !strings.Contains(err.Error(), "PUERTO") {
+			t.Errorf("%q: visto %v", malo, err)
+		}
+	}
+}
+
+func TestHTTP10ConTransferEncodingCierraTrasResponder(t *testing.T) {
+	c := conectar(t, arrancar(t, demo()))
+	io.WriteString(c, "POST /eco HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[]\r\n0\r\n\r\n")
+	r := bufio.NewReader(c)
+	if v := respuesta(t, r, true); v.estado != 200 || v.cabeceras["connection"] != "close" {
+		t.Fatalf("visto %+v", v)
+	}
+	if _, err := r.ReadByte(); err != io.EOF {
+		t.Fatal("la conexión sigue abierta")
+	}
+}
+
+func TestSinCupoElQueYaMandoElCuerpoLeeEl503(t *testing.T) {
+	direccion := arrancar(t, demo().Conexiones(1))
+	ocupada := conectar(t, direccion)
+	io.WriteString(ocupada, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	respuesta(t, bufio.NewReader(ocupada), true)
+	c := conectar(t, direccion)
+	io.WriteString(c, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 32768\r\n\r\n")
+	time.Sleep(100 * time.Millisecond)
+	io.WriteString(c, strings.Repeat("a", 32768))
+	time.Sleep(50 * time.Millisecond)
+	if v := respuesta(t, bufio.NewReader(c), true); v.estado != 503 {
+		t.Fatalf("visto %+v", v)
 	}
 }
 

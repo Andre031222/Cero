@@ -35,6 +35,15 @@ func comoRespuesta(v any) Respuesta {
 		return Respuesta{Estado: 204}
 	case Respuesta:
 		return v
+	case *Respuesta:
+		if v == nil {
+			return Respuesta{Estado: 204}
+		}
+		return *v
+	case crudo:
+		return Respuesta{Estado: 200, Tipo: tipoJSON, Cuerpo: v}
+	case error:
+		return Respuesta{Estado: 500, Tipo: tipoTexto, Cuerpo: []byte(v.Error())}
 	case string:
 		return Respuesta{Estado: 200, Tipo: tipoTexto, Cuerpo: []byte(v)}
 	case []byte:
@@ -48,6 +57,10 @@ func comoRespuesta(v any) Respuesta {
 }
 
 func (r Respuesta) Con(nombre, valor string) Respuesta {
+	if strings.EqualFold(nombre, "content-type") {
+		r.Tipo = valor
+		return r
+	}
 	r.Cabeceras = append(append([][2]string{}, r.Cabeceras...), [2]string{nombre, valor})
 	return r
 }

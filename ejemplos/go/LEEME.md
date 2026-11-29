@@ -59,9 +59,9 @@ go test -v ./...
 
 ## Memoria
 
-En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,5 MiB de
-memoria residente** (5632, 5584 y 5536 KB en tres arranques). Tras una petición sube a 5,9 MiB
-(6112, 6064 y 6000 KB). El binario pesa 4 928 098 bytes. Medido en macOS 27.2.1
+En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,4 MiB de
+memoria residente** (5632, 5408 y 5440 KB en tres arranques). Tras una petición sube a 5,8 MiB
+(6080, 5856 y 5872 KB). El binario pesa 4 928 738 bytes. Medido en macOS 27.2.1
 sobre arm64, con Go 1.27.4:
 
 ```bash

@@ -207,3 +207,21 @@ func TestLosRemolquesSeValidanComoCabeceras(t *testing.T) {
 	}
 	aceptada(t, trozos+"X-A: a\tb\r\n\r\n")
 }
+
+func TestHostInvalido(t *testing.T) {
+	for _, malo := range []string{"a b", "a/b", "a@b", "a,b"} {
+		rechazada(t, "GET / HTTP/1.1\r\nHost: "+malo+"\r\n\r\n", 400)
+	}
+	aceptada(t, "GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n")
+}
+
+func TestTransferEncodingConElementosVacios(t *testing.T) {
+	if p := aceptada(t, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: , chunked,\r\n\r\n1\r\na\r\n0\r\n\r\n"); string(p.Cuerpo) != "a" {
+		t.Fatalf("visto %q", p.Cuerpo)
+	}
+	rechazada(t, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: ,\r\n\r\n", 400)
+}
+
+func TestExtensionDeTrozoConByteNulo(t *testing.T) {
+	rechazada(t, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1;a=\x00\r\na\r\n0\r\n\r\n", 400)
+}

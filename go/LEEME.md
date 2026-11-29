@@ -5,7 +5,7 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 7 de 7 ataques de
-HTTP/1.1 y 68 pruebas propias, que citan 43 requisitos.
+HTTP/1.1 y 77 pruebas propias, que citan 43 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -54,20 +54,27 @@ func main() {
   ruta y se encadenan; `Escuchar()` arranca. Un patrón mal escrito no detiene la cadena, pero
   `Escuchar` no arranca con una ruta de menos: escribe el motivo y sale con 1. `Responder` contesta
   500 con el mismo motivo.
-- `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080, y atiende solo en `127.0.0.1`. Para
-  salir de la máquina es `.Direccion("0.0.0.0")`, y la decisión queda a la vista. Si no puede
+- `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080 si no está, y atiende solo en
+  `127.0.0.1`. Para salir de la máquina es `.Direccion("0.0.0.0")`, y la decisión queda a la vista.
+  Un `PUERTO` que no es un número entre 1 y 65535 no se cambia por 8080: como cuando no puede
   escuchar, escribe por qué y sale con 1.
 - Una acción es `func(*cero.Peticion) any`, y lo que devuelve decide la respuesta: un texto sale
   como `text/plain`, unos `[]byte` como `application/octet-stream`, `nil` como 204 y cualquier
-  otro valor (mapa, estructura, lista) como JSON. `cero.Estado(código, valor)` es lo mismo con otro
-  estado, y `.Con(nombre, valor)` le añade una cabecera. El encuadre lo pone el servidor: una
+  otro valor (mapa, estructura, lista) como JSON. Una `Respuesta`, o un puntero a ella, sale tal
+  cual. `cero.Estado(código, valor)` es lo mismo con otro estado; con un `error` como valor, el
+  cuerpo es su mensaje. `.Con(nombre, valor)` le añade una cabecera, y `.Con("Content-Type", …)`
+  cambia el tipo en vez de repetirlo. El encuadre lo pone el servidor: una
   acción que añade `Content-Length`, `Transfer-Encoding` o `Connection`, una cabecera con bytes de
   control (salvo el tabulador) o un estado fuera de 200–599 recibe 500 en su lugar, y el motivo va
   al registro.
 - `cero.JSON[T](p)` lee el cuerpo como JSON en un `T`: `cero.JSON[any](p)` para lo que venga,
-  `cero.JSON[Usuario](p)` para un tipo propio. Un cuerpo que no es JSON, o que trae algo detrás,
-  sale como 400 sin que la acción lo compruebe: `JSON` corta la acción con un `panic` que el
-  servidor convierte en la respuesta.
+  `cero.JSON[Usuario](p)` para un tipo propio. Con `any`, un mapa, una lista o un número llegan
+  como valores de Go; un texto o `null` de primer nivel llegan marcados como JSON, para que
+  devolverlos sea un eco exacto (`"hola"` vuelve como `"hola"` en `application/json`, no como
+  texto). Un cuerpo que no es JSON, o que trae algo detrás, sale como 400 sin que la acción lo
+  compruebe: `JSON` corta la acción con `panic(cero.ErrJSON)`, y el servidor lo convierte en la
+  respuesta. Solo vale dentro de la goroutine de la acción; un middleware que recupere pánicos
+  tiene que volver a lanzar `cero.ErrJSON`.
 - Devolver `cero.Falla(estado, mensaje)` sale con ese estado y ese mensaje (`RUT-026`). Devolver
   cualquier otro `error`, o un `panic`, sale como 500 con
   `{"error":"error interno","ruta":"<patrón>"}` y sin el mensaje interno (`RUT-024`, `RUT-025`). El
@@ -99,13 +106,14 @@ lectura porque, con un plazo por lectura, un octeto cada 29 segundos mantendría
 para siempre. El cuerpo tiene los dos: cada lectura tiene que avanzar antes de «sin avance», y el
 cuerpo entero tiene que llegar antes de «cuerpo».
 
-**Los topes.** Como mucho 256 conexiones a la vez, como Python; la siguiente recibe 503 y se
-cierra. El cuerpo se guarda a medida que llega, no según lo que declara `Content-Length` o el tamaño
+**Los topes.** Como mucho 256 conexiones a la vez, como Python; la siguiente recibe 503, y el servidor
+cierra su lado de escritura y descarta lo que llegue durante 250 ms, hasta 64 KiB, para que un
+cliente que ya mandaba un cuerpo lea el 503 en vez de un RST. El cuerpo se guarda a medida que llega, no según lo que declara `Content-Length` o el tamaño
 de un trozo, así que la memoria es proporcional a lo recibido (`HTTP-027`). Un trozo solo guarda
 sus datos: la línea del tamaño se lee sin copiarla, y un cuerpo en trozos de un octeto ocupa lo
 mismo que en uno solo. Medido con el binario de [`ejemplos/go`](../ejemplos/go), 100 conexiones que
-declaran 10 MiB y mandan un octeto llevan la memoria residente de 5472 KB a 8064 KB; 257 la llevan
-de 5424 KB a 12 368 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
+declaran 10 MiB y mandan un octeto llevan la memoria residente de 5248 KB a 7792 KB; 257 la llevan
+de 5424 KB a 12 736 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
 más abajo).
 
 La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
@@ -115,7 +123,10 @@ un rechazo, el servidor cierra su lado de escritura y descarta lo que quede por 
 segundo como mucho, para que un cliente que ya mandaba el cuerpo lea el 413 en vez de un RST.
 
 **Estricto ante la ambigüedad.** Una sola línea vacía antes de la línea de petición se ignora
-(RFC 9112 §2.2); dos dan 400. El esquema de la forma absoluta no distingue mayúsculas. Los remolques
+(RFC 9112 §2.2); dos dan 400. Un `Host` con espacios, `/`, `\`, `?`, `#`, `@` o `,` da 400. Los
+elementos vacíos de `Transfer-Encoding` (`, chunked`) se descartan, como pide la sintaxis de
+listas, y una extensión de trozo con bytes de control da 400. Una petición HTTP/1.0 se responde y
+la conexión se cierra, también si llegó por trozos. El esquema de la forma absoluta no distingue mayúsculas. Los remolques
 de un cuerpo por trozos se descartan, pero antes se validan como las cabeceras. Las líneas terminan en CRLF; un LF suelto o un CR dentro de la
 línea dan 400. `Transfer-Encoding` con otra codificación delante de `chunked` da 501, porque no se
 implementa; `chunked` repetido o no al final da 400. `Expect: 100-continue` manda el 100 justo
@@ -138,7 +149,7 @@ python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 0 o negativo sale con 2 sin escuchar.
 
 Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 7 de 7 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 68 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+(los ocho de HTTP/2 salen «n/a») y 77 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto

@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	cero "github.com/Andre031222/Cero/go"
@@ -15,7 +15,7 @@ func eco(p *cero.Peticion) any {
 }
 
 func repetido(octetos int) cero.Accion {
-	cuerpo := strings.Repeat("x", octetos)
+	cuerpo := bytes.Repeat([]byte("x"), octetos)
 	return func(*cero.Peticion) any { return cuerpo }
 }
 

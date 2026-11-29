@@ -63,12 +63,21 @@ func (p *Peticion) Consulta(nombre string) string {
 	return valores.Get(nombre)
 }
 
+type crudo []byte
+
+var ErrJSON = Falla(400, "el cuerpo no es JSON válido")
+
 func JSON[T any](p *Peticion) T {
 	var v T
 	d := json.NewDecoder(bytes.NewReader(p.Cuerpo))
 	d.UseNumber()
 	if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
-		panic(&fallo{400, "el cuerpo no es JSON válido"})
+		panic(ErrJSON)
+	}
+	if libre, ok := any(&v).(*any); ok {
+		if _, texto := (*libre).(string); texto || *libre == nil {
+			*libre = crudo(bytes.TrimSpace(p.Cuerpo))
+		}
 	}
 	return v
 }
@@ -107,8 +116,12 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if p.cabeceras, err = l.cabeceras(); err != nil {
 		return nil, err
 	}
-	if _, hay := p.cabeceras["host"]; !hay && p.Version == "HTTP/1.1" {
+	host, hay := p.cabeceras["host"]
+	if !hay && p.Version == "HTTP/1.1" {
 		return nil, mal("HTTP/1.1 sin Host")
+	}
+	if strings.ContainsAny(host, " \t/\\?#@,") {
+		return nil, mal("Host inválido")
 	}
 	if p.Cuerpo, err = l.cuerpo(p); err != nil {
 		return nil, err
@@ -217,7 +230,7 @@ func campo(linea string) (string, string, error) {
 	return strings.ToLower(nombre), strings.Trim(valor, " \t"), nil
 }
 
-func valorLimpio(valor string) bool {
+func valorLimpio[T string | []byte](valor T) bool {
 	for i := range len(valor) {
 		if c := valor[i]; c < ' ' && c != '\t' || c == 0x7f {
 			return false
@@ -233,11 +246,13 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 		return nil, mal("Content-Length y Transfer-Encoding juntos")
 	}
 	if conTE {
-		codificaciones := strings.Split(strings.ToLower(te), ",")
-		for i := range codificaciones {
-			codificaciones[i] = strings.Trim(codificaciones[i], " \t")
+		var codificaciones []string
+		for c := range strings.SplitSeq(strings.ToLower(te), ",") {
+			if c = strings.Trim(c, " \t"); c != "" {
+				codificaciones = append(codificaciones, c)
+			}
 		}
-		if codificaciones[len(codificaciones)-1] != "chunked" || slices.Index(codificaciones, "chunked") != len(codificaciones)-1 {
+		if len(codificaciones) == 0 || codificaciones[len(codificaciones)-1] != "chunked" || slices.Index(codificaciones, "chunked") != len(codificaciones)-1 {
 			return nil, mal("chunked tiene que ser la última codificación, y una sola vez")
 		}
 		if len(codificaciones) > 1 {
@@ -304,6 +319,9 @@ func (l *lectura) porTrozos() ([]byte, error) {
 			return nil, err
 		}
 		if i := bytes.IndexByte(linea, ';'); i >= 0 {
+			if !valorLimpio(linea[i:]) {
+				return nil, mal("byte de control en la extensión del trozo")
+			}
 			linea = linea[:i]
 		}
 		n, ok := hexadecimal(bytes.TrimRight(linea, " \t"))

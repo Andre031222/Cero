@@ -89,10 +89,13 @@ func (p *molde) forma() string {
 	var b strings.Builder
 	for _, s := range p.segmentos {
 		b.WriteByte('/')
-		if s.clase == literal {
+		switch s.clase {
+		case literal:
 			b.WriteString(s.texto)
-		} else {
+		case variable:
 			b.WriteString("{}")
+		default:
+			b.WriteString("*")
 		}
 	}
 	return b.String()

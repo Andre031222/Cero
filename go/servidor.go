@@ -3,6 +3,7 @@ package cero
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -110,14 +111,21 @@ func (s *Aplicacion) validar() error {
 }
 
 func (s *Aplicacion) Escuchar() {
-	puerto, err := strconv.Atoi(os.Getenv("PUERTO"))
-	if err != nil {
-		puerto = 8080
-	}
-	if err := s.escuchar(puerto); err != nil {
+	if err := s.escucharPUERTO(os.Getenv("PUERTO")); err != nil {
 		s.registro.Printf("no arranca: %v", err)
 		os.Exit(1)
 	}
+}
+
+func (s *Aplicacion) escucharPUERTO(texto string) error {
+	if texto == "" {
+		return s.escuchar(8080)
+	}
+	puerto, err := strconv.Atoi(texto)
+	if err != nil || puerto < 1 || puerto > 65535 {
+		return fmt.Errorf("PUERTO=%q no es un puerto entre 1 y 65535", texto)
+	}
+	return s.escuchar(puerto)
 }
 
 func (s *Aplicacion) escuchar(puerto int) error {
@@ -164,6 +172,15 @@ func (s *Aplicacion) sinCupo(conexion net.Conn) {
 	conexion.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
 	cabeza, _ := Estado(503, "demasiadas conexiones").cabeza(true)
 	conexion.Write(append(cabeza, "demasiadas conexiones"...))
+	descartar(conexion, 250*time.Millisecond, 64<<10)
+}
+
+func descartar(conexion net.Conn, plazo time.Duration, octetos int) {
+	if tcp, ok := conexion.(*net.TCPConn); ok {
+		tcp.CloseWrite()
+		conexion.SetReadDeadline(time.Now().Add(plazo))
+		io.CopyN(io.Discard, conexion, int64(octetos))
+	}
 }
 
 type lector struct {
@@ -236,11 +253,7 @@ func (s *Aplicacion) rechazar(conexion net.Conn, err error) {
 	default:
 		return
 	}
-	if tcp, ok := conexion.(*net.TCPConn); ok {
-		tcp.CloseWrite()
-		conexion.SetReadDeadline(time.Now().Add(min(s.plazos.SinAvance, time.Second)))
-		io.CopyN(io.Discard, conexion, int64(s.maxCuerpo))
-	}
+	descartar(conexion, min(s.plazos.SinAvance, time.Second), s.maxCuerpo)
 }
 
 func (s *Aplicacion) escribir(conexion net.Conn, r Respuesta, soloCabeza, cerrar bool) error {

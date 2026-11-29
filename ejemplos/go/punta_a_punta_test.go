@@ -63,6 +63,9 @@ func TestLasTresRutas(t *testing.T) {
 		{"GET", "/", "", `{"hola":"mundo"}`, 200},
 		{"GET", "/saludo/ana", "", `{"saludo":"hola, ana"}`, 200},
 		{"POST", "/eco", `{"a":[1,2],"b":{"c":"ñ"}}`, `{"a":[1,2],"b":{"c":"ñ"}}`, 200},
+		{"POST", "/eco", `"hola"`, `"hola"`, 200},
+		{"POST", "/eco", "null", "null", 200},
+		{"POST", "/eco", "3", "3", 200},
 		{"HEAD", "/", "", "", 200},
 	}
 	for _, c := range casos {
