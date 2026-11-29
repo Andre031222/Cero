@@ -225,7 +225,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             return false;
         }
         if (request.protocol().equals("HTTP/1.0")) {
-            return request.headers().contains("Connection", "keep-alive");
+            return request.headers().contains("Connection", "keep-alive") && !request.headers().has("Transfer-Encoding");
         }
         return true;
     }

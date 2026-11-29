@@ -1052,6 +1052,7 @@ final class Http2 implements Watchdog.Vigilada {
     static final class Tuberia extends InputStream {
 
         private static final byte[] VACIO = new byte[0];
+        private static final long MAYOR = Integer.MAX_VALUE - 8;
 
         private final long max;
         private byte[] datos = VACIO;
@@ -1087,7 +1088,7 @@ final class Http2 implements Watchdog.Vigilada {
             int pendientes = hasta - desde;
             if (hasta + largo > datos.length) {
                 byte[] destino = pendientes + largo > datos.length
-                        ? new byte[Math.max(pendientes + largo, Math.min(datos.length * 2, (int) Math.min(max, Integer.MAX_VALUE)))]
+                        ? new byte[(int) Math.max(pendientes + largo, Math.min(2L * datos.length, Math.min(max, MAYOR)))]
                         : datos;
                 System.arraycopy(datos, desde, destino, 0, pendientes);
                 datos = destino;
@@ -1131,6 +1132,7 @@ final class Http2 implements Watchdog.Vigilada {
             System.arraycopy(datos, desde, destino, inicio, copiado);
             desde += copiado;
             if (desde == hasta) {
+                datos = VACIO;
                 desde = 0;
                 hasta = 0;
             }

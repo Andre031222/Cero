@@ -175,6 +175,29 @@ final class ProtocolTests {
                 "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
                         + "zz\r\nhola\r\n0\r\n\r\n");
         Check.that("tamaño de chunk inválido da 400", invalido.startsWith("HTTP/1.1 400"));
+
+        String trozo = "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+        Check.that("un tamaño con signo + da 400", Fixture.raw(port, trozo + "+4\r\nhola\r\n0\r\n\r\n").startsWith("HTTP/1.1 400"));
+        Check.that("el último trozo -0 da 400", Fixture.raw(port, trozo + "4\r\nhola\r\n-0\r\n\r\n").startsWith("HTTP/1.1 400"));
+        Check.that("dos trailers se aceptan",
+                Fixture.raw(port, trozo + "4\r\nhola\r\n0\r\nX-A: 1\r\nX-B: 2\r\n\r\n").endsWith("hola"));
+        Check.that("101 trailers dan 431",
+                Fixture.raw(port, trozo + "4\r\nhola\r\n0\r\n" + "X-A: 1\r\n".repeat(101) + "\r\n").startsWith("HTTP/1.1 431"));
+        Check.that("un cuerpo que acaba sin el CRLF final da 400",
+                cerrandoEscritura(port, trozo + "4\r\nhola\r\n0\r\nX-A: 1\r\n").startsWith("HTTP/1.1 400"));
+        String unoCero = cerrandoEscritura(port, "POST /eco HTTP/1.0\r\nConnection: keep-alive\r\n"
+                + "Transfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n0\r\n\r\n");
+        Check.that("HTTP/1.0 con Transfer-Encoding responde y cierra, RFC 9112 §6.1",
+                unoCero.endsWith("hola") && !unoCero.toLowerCase().contains("connection: keep-alive"));
+    }
+
+    private static String cerrandoEscritura(int port, String request) throws Exception {
+        try (Socket socket = Fixture.connect(port)) {
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.ISO_8859_1));
+            socket.getOutputStream().flush();
+            socket.shutdownOutput();
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+        }
     }
 
     private static void headResponse(String base) throws Exception {

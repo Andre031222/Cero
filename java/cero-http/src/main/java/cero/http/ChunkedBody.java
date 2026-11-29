@@ -9,15 +9,17 @@ final class ChunkedBody extends InputStream {
     private final ByteReader reader;
     private final long maxBytes;
     private final int maxLineBytes;
+    private final int maxTrailers;
     private long consumed;
     private long chunkRemaining;
     private boolean started;
     private boolean finished;
 
-    ChunkedBody(ByteReader reader, long maxBytes, int maxLineBytes) {
+    ChunkedBody(ByteReader reader, long maxBytes, int maxLineBytes, int maxTrailers) {
         this.reader = reader;
         this.maxBytes = maxBytes;
         this.maxLineBytes = maxLineBytes;
+        this.maxTrailers = maxTrailers;
     }
 
     @Override
@@ -120,8 +122,16 @@ final class ChunkedBody extends InputStream {
     }
 
     private void skipTrailer() throws IOException {
-        while (reader.leerLinea(maxLineBytes) && reader.largo() > 0) {
-            continue;
+        for (int vistos = 0; ; vistos++) {
+            if (!reader.leerLinea(maxLineBytes)) {
+                throw new HttpException(400, "cuerpo chunked truncado");
+            }
+            if (reader.largo() == 0) {
+                return;
+            }
+            if (vistos == maxTrailers) {
+                throw new HttpException(431, "demasiados trailers");
+            }
         }
     }
 }

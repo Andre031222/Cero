@@ -228,7 +228,7 @@ final class RequestReader {
             throw new HttpException(400, "Content-Length y Transfer-Encoding a la vez");
         }
         if (chunked) {
-            return new ChunkedBody(reader, options.maxBodyBytes(), options.maxRequestLineBytes());
+            return new ChunkedBody(reader, options.maxBodyBytes(), options.maxRequestLineBytes(), options.maxHeaderCount());
         }
         if (!sized) {
             return EMPTY;
