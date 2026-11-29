@@ -59,26 +59,24 @@ carpeta hay un `.csproj`, y sin él `dotnet run` le pasaría el archivo al ejemp
 
 ## Memoria en reposo
 
-Con el servidor recién arrancado y sin peticiones, en un Mac con M1 Pro, macOS 26.6.2 y el runtime
-.NET 10.0.11, tres arranques de cada caso:
+Con el servidor recién arrancado y sin peticiones, en un Mac con M1 Pro, macOS 27.2.1 y el runtime
+.NET 11.0.0 (el proyecto apunta a `net10.0` y sube de runtime con `RollForward`), tres arranques de
+cada caso:
 
 | Configuración | RSS |
 |---|---|
-| `<InvariantGlobalization>true</InvariantGlobalization>`, como está el ejemplo | 42 512 a 42 608 KiB (41,6 MiB) |
-| sin `InvariantGlobalization`, con los datos de ICU | 44 816 a 44 896 KiB (43,8 MiB) |
-| `InvariantGlobalization` y GC no concurrente (`DOTNET_gcConcurrent=0`) | 42 432 a 42 496 KiB (41,5 MiB) |
-| GC de servidor (`DOTNET_gcServer=1`), sin `InvariantGlobalization` | 46 560 a 46 672 KiB (45,5 MiB) |
+| como está el ejemplo, con `InvariantGlobalization` | 43 104 a 43 248 KiB (42,2 MiB) |
+| GC de servidor (`DOTNET_gcServer=1`) | 44 192 a 44 336 KiB (43,2 MiB) |
 
 ```bash
 dotnet build -c Release
-PUERTO=18431 dotnet bin/Release/net10.0/Ejemplo.dll & sleep 2; ps -o rss= -p $!; kill $!
+PUERTO=25431 dotnet bin/Release/net10.0/Ejemplo.dll & sleep 2; ps -o rss= -p $!; kill $!
 ```
 
 El ejemplo lleva `InvariantGlobalization` porque Cero no depende de la cultura: compara y formatea
-siempre de forma invariante, y así ahorra unos 2 MiB. Una aplicación que formatee fechas o números
-según el idioma del usuario tiene que quitarlo. El GC de estación de trabajo es el que .NET pone por
-defecto en una aplicación de consola; el de servidor gasta más en reposo y no se activa aquí.
+siempre de forma invariante. Una aplicación que formatee fechas o números según el idioma del
+usuario tiene que quitarlo. El GC de estación de trabajo es el que .NET pone por defecto en una
+aplicación de consola; el de servidor gasta más en reposo y no se activa aquí.
 
-Es el mismo orden que el ejemplo de Java (57 MiB) y bastante más que Python (23,5 MiB), Rust o C++
-(menos de 2 MiB), pero son mediciones de otros días: solo comparan de verdad las que se hacen en la
+Las de los otros lenguajes se midieron otros días: solo comparan de verdad las que se hacen en la
 misma corrida.
