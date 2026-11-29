@@ -8,16 +8,12 @@ use cero_http::http2::hpack::{Codificador, Decodificador};
 use cero_http::http2::trama::{DATA, FIN_CABECERAS, FIN_FLUJO, HEADERS, SETTINGS};
 use cero_http::http2::{Trama, PREAMBULO};
 use cero_http::observabilidad::{Salud, SIN_RUTA};
-use cero_http::{Almacen, Contexto, Peticion, Respuesta, Router, Servidor, Sesiones};
+use cero_http::{Almacen, Peticion, Respuesta, Servidor, Sesiones};
 
 fn servidor() -> Servidor {
-    let router = Router::nuevo()
-        .ruta("GET", "/", "hola").unwrap()
-        .ruta("GET", "/revienta/{id}", "revienta").unwrap();
-    Servidor::nuevo(router)
-        .accion("hola", |_| Respuesta::texto("hola"))
-        .accion("revienta", |_| -> Respuesta { panic!("la clave es hunter2") })
-        .direccion("127.0.0.1")
+    cero_http::servidor()
+        .get("/", |_| "hola")
+        .get("/revienta/{id}", |_| -> Respuesta { panic!("la clave es hunter2") })
 }
 
 fn peticion(destino: &str) -> Peticion {
@@ -32,7 +28,7 @@ fn peticion(destino: &str) -> Peticion {
 
 fn escuchando() -> TcpStream {
     let puerto = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    thread::spawn(move || servidor().escuchar(puerto));
+    thread::spawn(move || servidor().puerto(puerto).escuchar());
     let c = (0..100)
         .find_map(|_| TcpStream::connect(("127.0.0.1", puerto)).ok().or_else(|| {
             thread::sleep(Duration::from_millis(50));
@@ -150,16 +146,13 @@ fn rut_024_un_panico_dentro_de_al_fallar_tambien_es_un_500() {
 #[test]
 fn rut_024_un_panico_con_la_sesion_cogida_no_la_deja_envenenada() {
     let almacen = Arc::new(Almacen::nuevo(Duration::from_secs(600), None));
-    let router = Router::nuevo()
-        .ruta("GET", "/entrar", "entrar").unwrap()
-        .ruta("GET", "/rompe", "rompe").unwrap();
-    let s = Servidor::nuevo(router)
+    let s = cero_http::servidor()
         .sesiones(Arc::clone(&almacen) as Arc<dyn Sesiones>)
-        .accion("entrar", |c: &Contexto| {
+        .get("/entrar", |c| {
             c.abrir_sesion();
-            Respuesta::texto("dentro")
+            "dentro"
         })
-        .accion("rompe", |c: &Contexto| -> Respuesta {
+        .get("/rompe", |c| -> Respuesta {
             let _cogida = c.sesion().map(|s| s.lock());
             panic!("con la sesión cogida")
         });

@@ -1,3 +1,4 @@
+use cero_http::json;
 use cero_http::json::{leer, Json};
 
 #[test]
@@ -11,8 +12,8 @@ fn escribe_los_tipos_basicos() {
 
 #[test]
 fn las_claves_salen_en_orden_estable() {
-    let a = Json::objeto(vec![("z", 1i64.into()), ("a", 2i64.into())]);
-    let b = Json::objeto(vec![("a", 2i64.into()), ("z", 1i64.into())]);
+    let a = json!({"z": 1, "a": 2});
+    let b = json!({"a": 2, "z": 1});
     assert_eq!(a.escribir(), b.escribir(), "mismo objeto, mismos bytes");
     assert_eq!(a.escribir(), "{\"a\":2,\"z\":1}");
 }
@@ -39,13 +40,13 @@ fn nan_e_infinito_no_producen_un_documento_ilegible() {
 
 #[test]
 fn lee_lo_que_escribe() {
-    let v = Json::objeto(vec![
-        ("id", 7i64.into()),
-        ("nombre", "andré".into()),
-        ("activo", true.into()),
-        ("notas", Json::lista(vec![1i64.into(), 2i64.into()])),
-        ("sin", Json::Nulo),
-    ]);
+    let v = json!({
+        "id": 7,
+        "nombre": "andré",
+        "activo": true,
+        "notas": [1, 2],
+        "sin": null,
+    });
     let ida = v.escribir();
     let vuelta = leer(&ida).expect("se relee");
     assert_eq!(v, vuelta, "ida y vuelta conservan el valor");
@@ -98,4 +99,24 @@ fn los_numeros_grandes_y_negativos() {
     assert_eq!(leer("-17").unwrap().entero(), Some(-17));
     assert_eq!(leer("1e3").unwrap().numero(), Some(1000.0));
     assert_eq!(leer("0.5").unwrap().numero(), Some(0.5));
+}
+
+#[test]
+fn la_macro_anida_y_acepta_expresiones() {
+    let nombre = "ana";
+    let v = json!({
+        "saludo": format!("hola, {nombre}"),
+        "lista": [1, "dos", [3.5, false], {"x": null}, -4,],
+        "vacios": [{}, []],
+        "opcional": Some(2),
+        "ninguno": None::<i64>,
+        "de_un_vec": vec![1, 2],
+    });
+    assert_eq!(
+        v.escribir(),
+        r#"{"de_un_vec":[1,2],"lista":[1,"dos",[3.5,false],{"x":null},-4],"ninguno":null,"opcional":2,"saludo":"hola, ana","vacios":[{},[]]}"#
+    );
+    assert_eq!(json!(null), Json::Nulo);
+    assert_eq!(json!("hola").escribir(), r#""hola""#);
+    assert_eq!(json!(3).escribir(), "3");
 }

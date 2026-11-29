@@ -30,6 +30,7 @@ impl fmt::Display for Valor {
     }
 }
 
+impl From<i32> for Valor { fn from(v: i32) -> Valor { Valor::Entero(v.into()) } }
 impl From<i64> for Valor { fn from(v: i64) -> Valor { Valor::Entero(v) } }
 impl From<&str> for Valor { fn from(v: &str) -> Valor { Valor::Texto(v.into()) } }
 impl From<String> for Valor { fn from(v: String) -> Valor { Valor::Texto(v) } }
@@ -42,7 +43,7 @@ pub struct Fila {
 }
 
 impl Fila {
-    pub fn de(pares: Vec<(&str, Valor)>) -> Fila {
+    pub fn de<'c>(pares: impl IntoIterator<Item = (&'c str, Valor)>) -> Fila {
         Fila { columnas: pares.into_iter().map(|(k, v)| (k.into(), v)).collect() }
     }
 
@@ -86,6 +87,12 @@ impl fmt::Display for Fallo {
 }
 
 impl Error for Fallo {}
+
+impl From<Fallo> for cero_http::Fallo {
+    fn from(f: Fallo) -> cero_http::Fallo {
+        cero_http::Fallo::nuevo(500, &f.0)
+    }
+}
 
 pub type Resultado<T> = Result<T, Fallo>;
 

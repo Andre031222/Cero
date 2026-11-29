@@ -7,9 +7,9 @@ fn sembrada() -> EnMemoria {
     m.sembrar(
         "nota",
         vec![
-            Fila::de(vec![("id", Valor::Entero(1)), ("titulo", "primera".into())]),
-            Fila::de(vec![("id", Valor::Entero(2)), ("titulo", "segunda".into())]),
-            Fila::de(vec![("id", Valor::Entero(3)), ("titulo", "tercera".into())]),
+            Fila::de([("id", 1.into()), ("titulo", "primera".into())]),
+            Fila::de([("id", 2.into()), ("titulo", "segunda".into())]),
+            Fila::de([("id", 3.into()), ("titulo", "tercera".into())]),
         ],
     );
     m
@@ -17,7 +17,7 @@ fn sembrada() -> EnMemoria {
 
 #[test]
 fn la_fila_se_lee_por_nombre_de_columna() {
-    let f = Fila::de(vec![("id", Valor::Entero(7)), ("titulo", "hola".into())]);
+    let f = Fila::de([("id", 7.into()), ("titulo", "hola".into())]);
     assert_eq!(f.entero("id"), Some(7));
     assert_eq!(f.texto("titulo").as_deref(), Some("hola"));
     assert_eq!(f.texto("no_existe"), None);
@@ -26,7 +26,7 @@ fn la_fila_se_lee_por_nombre_de_columna() {
 
 #[test]
 fn un_nulo_no_es_una_cadena_vacia() {
-    let f = Fila::de(vec![("x", Valor::Nulo)]);
+    let f = Fila::de([("x", Valor::Nulo)]);
     assert_eq!(f.texto("x"), None, "nulo es ausencia, no cadena vacía");
 }
 
@@ -104,4 +104,23 @@ fn las_migraciones_se_aplican_en_orden_y_una_sola_vez() {
     assert_eq!(migraciones::aplicar(c.as_mut(), repetida, &[1]).unwrap(), 0,
                "una ya aplicada no se repite");
     assert_eq!(m.cuantas("nota"), 1);
+}
+
+#[test]
+fn un_fallo_de_datos_sube_con_interrogacion_y_es_un_500_que_no_cuenta_de_mas() {
+    let s = cero_http::servidor().get("/notas", |_| {
+        let m = sembrada();
+        let r = Repositorio::nuevo(&m, "nota; DROP", "id")?;
+        Ok(r.todos(10)?.len().to_string())
+    });
+    let p = cero_http::Peticion {
+        metodo: "GET".into(),
+        destino: "/notas".into(),
+        version: "HTTP/1.1".into(),
+        cabeceras: [("host".to_string(), "x".to_string())].into_iter().collect(),
+        cuerpo: Vec::new(),
+    };
+    let r = s.responder(&p, "x");
+    assert_eq!(r.estado, 500);
+    assert!(!String::from_utf8_lossy(&r.cuerpo).contains("DROP"));
 }

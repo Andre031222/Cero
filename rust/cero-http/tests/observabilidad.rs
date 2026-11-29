@@ -163,7 +163,7 @@ fn obs_010_un_error_se_registra_con_su_tipo() {
 
     let log = Log::nuevo("cero", Nivel::Info);
     log.con_error("la ruta {} no pudo responder", &["/notas"],
-                  &Fallo::interno("la conexión con la base se cayó"));
+                  &Fallo::nuevo(500, "la conexión con la base se cayó"));
     let linea = log.lineas().first().cloned().expect("OBS-010");
 
     assert!(linea.contains("/notas"), "OBS-010: y sigue interpolando: {linea}");

@@ -19,11 +19,7 @@ impl Fallo {
         Fallo { detalle: Some(detalle), ..Fallo::nuevo(estado, mensaje) }
     }
 
-    pub fn interno(mensaje: &str) -> Fallo {
-        Fallo::nuevo(500, mensaje)
-    }
-
-    pub fn contable(&self) -> bool {
+    pub(crate) fn contable(&self) -> bool {
         self.estado < 500
     }
 }
@@ -46,8 +42,32 @@ impl EnRespuesta for Respuesta {
     }
 }
 
-impl EnRespuesta for Result<Respuesta, Fallo> {
+impl EnRespuesta for Json {
     fn en_respuesta(self) -> Result<Respuesta, Fallo> {
-        self
+        Ok(Respuesta::json(self))
+    }
+}
+
+impl EnRespuesta for &str {
+    fn en_respuesta(self) -> Result<Respuesta, Fallo> {
+        Ok(Respuesta::texto(self))
+    }
+}
+
+impl EnRespuesta for String {
+    fn en_respuesta(self) -> Result<Respuesta, Fallo> {
+        Ok(Respuesta::texto(self))
+    }
+}
+
+impl EnRespuesta for () {
+    fn en_respuesta(self) -> Result<Respuesta, Fallo> {
+        Ok(Respuesta::nada())
+    }
+}
+
+impl<T: EnRespuesta> EnRespuesta for Result<T, Fallo> {
+    fn en_respuesta(self) -> Result<Respuesta, Fallo> {
+        self?.en_respuesta()
     }
 }

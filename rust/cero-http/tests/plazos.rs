@@ -12,7 +12,7 @@ use cero_http::http2::trama::{
 };
 use cero_http::http2::{self, Ajustes, Error, Trama};
 use cero_http::peticion::{self, Rechazo};
-use cero_http::{Limites, Peticion, Plazos, Respuesta, Router, Servidor};
+use cero_http::{Limites, Peticion, Plazos, Respuesta, Servidor};
 
 const GET_RAIZ: [u8; 3] = [0x82, 0x86, 0x84];
 
@@ -25,7 +25,7 @@ fn plazos(escritura: u64, inactividad: u64) -> Plazos {
 }
 
 fn h2(plazos: Plazos, cuerpo: usize, ventana_inicial: Option<u32>) -> (TcpStream, JoinHandle<()>) {
-    con_limites(plazos, Limites::default(), move |_| Respuesta::texto(&"x".repeat(cuerpo)), ventana_inicial)
+    con_limites(plazos, Limites::default(), move |_| Respuesta::texto("x".repeat(cuerpo)), ventana_inicial)
 }
 
 fn con_limites(
@@ -166,7 +166,7 @@ fn h2_054_las_respuestas_en_vuelo_tienen_presupuesto() {
 #[test]
 fn h2_054_una_respuesta_sola_pasa_aunque_supere_el_presupuesto() {
     let limites = Limites { en_vuelo: 1 << 20, ..Limites::default() };
-    let (mut c, hilo) = con_limites(plazos(30_000, 30_000), limites, |_| Respuesta::texto(&"x".repeat(4 << 20)), None);
+    let (mut c, hilo) = con_limites(plazos(30_000, 30_000), limites, |_| Respuesta::texto("x".repeat(4 << 20)), None);
     Trama::ventana(0, 0x7fff_ffff - 65_535).escribir(&mut c).unwrap();
     Trama { tipo: SETTINGS, banderas: 0, flujo: 0, carga: vec![0, 4, 0x7f, 0xff, 0xff, 0xff] }.escribir(&mut c).unwrap();
     pedir(&mut c, 1);
@@ -180,7 +180,7 @@ fn h2_054_una_respuesta_sola_pasa_aunque_supere_el_presupuesto() {
 #[test]
 fn h2_055_un_cuerpo_de_mas_recibe_413() {
     let limites = Limites { cuerpo: 100, ..Limites::default() };
-    let (mut c, hilo) = con_limites(plazos(30_000, 30_000), limites, |p| Respuesta::texto(&String::from_utf8_lossy(&p.cuerpo)), None);
+    let (mut c, hilo) = con_limites(plazos(30_000, 30_000), limites, |p| Respuesta::texto(String::from_utf8_lossy(&p.cuerpo)), None);
     let cabeceras = [(":method", "POST"), (":scheme", "http"), (":path", "/")]
         .map(|(n, v)| (n.to_string(), v.to_string()));
     Trama { tipo: HEADERS, banderas: FIN_CABECERAS, flujo: 1, carga: Codificador::codificar(&cabeceras) }
@@ -347,14 +347,13 @@ fn puerto_libre() -> u16 {
 }
 
 fn servidor(p: Plazos) -> Servidor {
-    let router = Router::nuevo().ruta("GET", "/", "hola").expect("patrón");
-    Servidor::nuevo(router).accion("hola", |_| Respuesta::texto("hola")).plazos(p).direccion("127.0.0.1")
+    cero_http::servidor().get("/", |_| "hola").plazos(p)
 }
 
 #[test]
 fn http_024_una_conexion_ociosa_entre_peticiones_se_cierra() {
     let puerto = puerto_libre();
-    thread::spawn(move || servidor(plazos(30_000, 400)).escuchar(puerto));
+    thread::spawn(move || servidor(plazos(30_000, 400)).puerto(puerto).escuchar());
     let mut c = (0..100)
         .find_map(|_| TcpStream::connect(("127.0.0.1", puerto)).ok().or_else(|| {
             thread::sleep(ms(50));
@@ -387,11 +386,11 @@ fn http_025_un_plazo_de_cero_no_arranca() {
         Plazos { inactividad: Duration::ZERO, ..Plazos::default() },
     ] {
         let puerto = puerto_libre();
-        assert!(servidor(malo).escuchar(puerto).is_err(), "HTTP-025: {malo:?} no arranca");
+        assert!(servidor(malo).puerto(puerto).escuchar().is_err(), "HTTP-025: {malo:?} no arranca");
         assert!(TcpStream::connect(("127.0.0.1", puerto)).is_err(), "HTTP-025: y nadie escucha");
     }
     for malo in [Limites { en_vuelo: 0, ..Limites::default() }, Limites { cuerpo: 0, ..Limites::default() }] {
         let puerto = puerto_libre();
-        assert!(servidor(Plazos::default()).limites(malo).escuchar(puerto).is_err(), "HTTP-025: {malo:?} no arranca");
+        assert!(servidor(Plazos::default()).limites(malo).puerto(puerto).escuchar().is_err(), "HTTP-025: {malo:?} no arranca");
     }
 }

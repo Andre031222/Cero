@@ -58,33 +58,39 @@ cargo add cero-http --git https://github.com/Andre031222/Cero
 Tres rutas en `src/main.rs`:
 
 ```rust
-use cero_http::{Json, Respuesta, Servidor};
-use std::{env, io};
+use cero_http::{json, servidor};
+use std::io;
 
 fn main() -> io::Result<()> {
-    let puerto = env::var("PUERTO").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
-    Servidor::vacio()
-        .get("/", |_| Respuesta::json(Json::objeto(vec![("hola", "mundo".into())])))
-        .get("/saludo/{nombre}", |c| {
-            let nombre = c.variable("nombre").unwrap_or("mundo");
-            Respuesta::json(Json::objeto(vec![("saludo", format!("hola, {nombre}").into())]))
-        })
-        .post("/eco", |c| Ok(Respuesta::json(c.cuerpo_json()?)))
-        .direccion("127.0.0.1")
-        .escuchar(puerto)
+    servidor()
+        .get("/", |_| json!({"hola": "mundo"}))
+        .get("/saludo/{nombre}", |c| json!({"saludo": format!("hola, {}", c.variable("nombre"))}))
+        .post("/eco", |c| c.cuerpo_json())
+        .escuchar()
 }
 ```
 
-Y `cargo run --release`. `curl 127.0.0.1:8080/saludo/ana` responde `{"saludo":"hola, ana"}`. Solo
-escucha en la propia máquina; con `.direccion("0.0.0.0")` atiende en todas las interfaces.
+Y `cargo run --release`. `curl 127.0.0.1:8080/saludo/ana` responde `{"saludo":"hola, ana"}`.
+`escuchar()` toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`; un `PUERTO` que no es
+un número de 1 a 65535 es un `Err` y no se abre nada. `.puerto(9000)` fija el puerto sin mirar el
+entorno, y `.direccion("0.0.0.0")` atiende en todas las interfaces.
 
 `get`, `post`, `put`, `delete` y `patch` registran la ruta y la acción a la vez, con un nombre
-interno que no hay que inventar. Un patrón mal escrito no obliga a un `.expect` por ruta: se anota,
-y `escuchar` devuelve `Err` nombrándolo antes de abrir el puerto. Sin socket, `responder` contesta
-500 con el mismo motivo a toda petición, así que una prueba tampoco lo pasa por alto. La forma larga,
-`Router::ruta` más `Servidor::accion`, no cambia y se puede mezclar con la corta.
+interno que no hay que inventar, y son la única forma de registrarlas. Un patrón mal escrito no
+obliga a un `.expect` por ruta: se anota, y `escuchar` devuelve `Err` nombrándolo antes de abrir el
+puerto. Sin socket, `responder` contesta 500 con el mismo motivo a toda petición, así que una prueba
+tampoco lo pasa por alto.
 
-En reposo el ejemplo ocupa 1,7 MB de memoria residente. El ejemplo, su prueba de punta a punta y
+La acción devuelve cualquier cosa que implemente `EnRespuesta`: un `Json` —`json!({...})` lo
+escribe como en el propio JSON— es JSON; `&str` y `String` son texto; `()` es 204; una `Respuesta`
+sale tal cual, y `Result<T, Fallo>` responde `T` o el estado del `Fallo`. `cuerpo_json()` devuelve
+`Result<Json, Fallo>` con un 400 si el cuerpo no es JSON, así que `|c| c.cuerpo_json()` es un eco
+completo, escalares sueltos incluidos, y dentro de una acción más larga basta un `?`. El `Fallo` de
+`cero-data` se convierte en un 500 con el mismo `?`. `c.variable("nombre")` devuelve el `&str`
+directamente, porque el patrón garantiza que está; pedir una variable que el patrón no tiene es un
+500.
+
+En reposo el ejemplo ocupa 2,0 MB de memoria residente. El ejemplo, su prueba de punta a punta y
 cómo se midió están en [`ejemplos/rust`](../ejemplos/rust).
 
 ## El hito 13: plazos, que no había
@@ -103,8 +109,8 @@ reservaba entero sin tope.
   (32 MiB) y el tope del cuerpo (10 MiB), con la misma regla: a cero no arranca. `mandar_todo` escribe en piezas de 4 KiB contra un plazo total por
   cada 16 KiB, porque el de `set_write_timeout` vuelve a empezar cada vez que el cliente lee algo.
 - **HTTP/1.1** espera la siguiente petición `inactividad` y cierra sin responder (`HTTP-024`).
-- **`Servidor::direccion`**: por defecto `0.0.0.0`. El servidor del banco y las pruebas escuchan
-  en `127.0.0.1`, porque en macOS un comodín con `SO_REUSEADDR` —que `std` pone siempre— comparte
+- **`Servidor::direccion`**: por defecto `127.0.0.1`. El servidor del banco y las pruebas escuchan
+  ahí también porque en macOS un comodín con `SO_REUSEADDR` —que `std` pone siempre— comparte
   puerto con otro proceso que escucha en la dirección concreta.
 - **HTTP/2.** La biblioteca estándar no tiene `poll`, así que la espera ociosa es un `peek` con
   plazo, y solo `HEADERS`, `CONTINUATION` y `DATA` reinician el reloj (`H2-053`). Esperar crédito
@@ -263,9 +269,9 @@ cookie, métricas y log; el log anota el estado que **sale**, no el que la acci�
 punto que emite la cookie la vea. `token_csrf()` lo pide la aplicación porque emitirlo siempre
 obligaría a abrir sesión a todo el que pase, y abre sesión porque un token sin sesión no protege.
 Un `Fallo` con estado declarado conserva su mensaje (`RUT-026`); un 5xx no (`RUT-024`). `EnRespuesta`
-tiene dos implementaciones y no tres: una para `Result<Respuesta, Respuesta>` haría ambiguo el
-error de cualquier acción con `?`. Un `panic!` en una acción o en un middleware se atrapa con
-`catch_unwind` alrededor de la cadena y sale por el mismo camino que un `Fallo::interno`: 500 con
+no se implementa para `Result<T, Respuesta>`: haría ambiguo el error de cualquier acción con `?`.
+Un `panic!` en una acción o en un middleware se atrapa con
+`catch_unwind` alrededor de la cadena y sale por el mismo camino que un `Fallo` de 500: 500 con
 la ruta y sin el mensaje, que va al registro; si hay `al_fallar`, decide él. En HTTP/1.1 la
 conexión sigue; en HTTP/2 el flujo recibe su 500 (`tests/panico.rs`). Un pánico dentro de
 `al_fallar` da un 500 con `error interno`, y una sesión envenenada por un pánico se descarta.
@@ -377,7 +383,7 @@ saberlo antes de desplegar: una conexión keep-alive ociosa se cierra a los 30 s
 ## Usarlo
 
 ```bash
-cargo run --release --bin ejemplo 8080   # una aplicación de punta a punta
+cargo run --release --bin ejemplo         # una aplicación de punta a punta, en PUERTO o 8080
 cargo run --release --bin conforme 8777  # y el servidor del banco de conformidad
 python3 ../spec/banco/ataques.py ./target/release/conforme   # los ataques, con plazos de un segundo
 ```
@@ -565,5 +571,6 @@ anteriores —no cambia el diseño, solo la redacción— y por eso es fácil qu
 
 - No hay TLS ni WebSocket.
 - Entre procesos que comparten la tabla, gana la última escritura de cada sesión.
-- No hay API de aplicación estable. Lo que hoy se llame `Servidor` puede llamarse otra cosa
-  mañana: el contrato es el comportamiento, no los nombres.
+- La API de aplicación no está publicada en crates.io y puede cambiar antes de la 1.0: el contrato
+  es el comportamiento, no los nombres. Lo que cambió en la 0.9.0 está en
+  [`docs/versiones.md`](../docs/versiones.md).

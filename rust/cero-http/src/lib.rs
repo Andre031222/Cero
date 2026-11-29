@@ -19,7 +19,7 @@ pub use json::Json;
 pub use peticion::{Peticion, Rechazo};
 pub use registro::Registro;
 pub use ruta::{Resolucion, Router};
-pub use servidor::{Servidor, Siguiente};
+pub use servidor::{servidor, Servidor, Siguiente};
 pub use sesion::{Almacen, Sesion, Sesiones};
 pub use socket::{Limites, Plazos};
 pub use validacion::{validar, Regla};

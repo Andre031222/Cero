@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cero_http::ruta::{Patron, Resolucion};
-use cero_http::{Contexto, Fallo, Json, Peticion, Respuesta, Router, Servidor};
+use cero_http::{json, Fallo, Json, Peticion, Respuesta, Router, Servidor};
 
 fn peticion(metodo: &str, destino: &str) -> Peticion {
     Peticion {
@@ -89,40 +89,25 @@ fn rut_009_a_011_no_hay_ruta_no_es_verbo_equivocado() {
 }
 
 fn servidor() -> Servidor {
-    let router = Router::nuevo()
-        .ruta("GET", "/a", "texto").unwrap()
-        .ruta("POST", "/a", "texto").unwrap()
-        .ruta("GET", "/objeto", "objeto").unwrap()
-        .ruta("GET", "/nada", "nada").unwrap()
-        .ruta("GET", "/fuera", "fuera").unwrap()
-        .ruta("GET", "/binario", "binario").unwrap()
-        .ruta("GET", "/descarga", "descarga").unwrap()
-        .ruta("GET", "/estalla", "estalla").unwrap()
-        .ruta("GET", "/no-esta", "no_esta").unwrap()
-        .ruta("GET", "/numero/{id}", "numero").unwrap()
-        .ruta("GET", "/busca", "busca").unwrap()
-        .ruta("POST", "/json", "json").unwrap()
-        .ruta("GET", "/agente", "agente").unwrap()
-        .ruta("GET", "/eco-cuerpo", "eco_cuerpo").unwrap();
-
-    Servidor::nuevo(router)
-        .accion("texto", |_| Respuesta::texto("hola"))
-        .accion("objeto", |_| Respuesta::json(Json::objeto(vec![("a", Json::Numero(1.0))])))
-        .accion("nada", |_| Respuesta::nada())
-        .accion("fuera", |_| Respuesta::redirigir("/a"))
-        .accion("binario", |_| Respuesta {
+    cero_http::servidor()
+        .get("/a", |_| "hola")
+        .post("/a", |_| "hola")
+        .get("/objeto", |_| json!({"a": 1}))
+        .get("/nada", |_| ())
+        .get("/fuera", |_| Respuesta::redirigir("/a"))
+        .get("/binario", |_| Respuesta {
             cuerpo: (0u16..=255).map(|b| b as u8).collect(),
-            ..Respuesta::estado(200, "")
+            ..Respuesta::texto("")
         })
-        .accion("descarga", |_| Respuesta::descarga(b"x".to_vec(), "a\"b\r\nSet-Cookie: robada", "application/octet-stream"))
-        .accion("estalla", |_| Err(Fallo::interno("la contraseña de la base es 'hunter2'")))
-        .accion("no_esta", |_| Err(Fallo::nuevo(404, "el artículo no existe")))
-        .accion("numero", |c| Ok(Respuesta::texto(&format!("{}", c.variable_como::<u32>("id")?))))
-        .accion("busca", |c| Respuesta::texto(&c.consulta_o("q", "")))
-        .accion("json", |c| Ok(Respuesta::texto(
+        .get("/descarga", |_| Respuesta::descarga(b"x".to_vec(), "a\"b\r\nSet-Cookie: robada", "application/octet-stream"))
+        .get("/estalla", |_| Err::<(), _>(Fallo::nuevo(500, "la contraseña de la base es 'hunter2'")))
+        .get("/no-esta", |_| Err::<(), _>(Fallo::nuevo(404, "el artículo no existe")))
+        .get("/numero/{id}", |c| Ok(c.variable_como::<u32>("id")?.to_string()))
+        .get("/busca", |c| c.consulta("q").unwrap_or_default())
+        .post("/json", |c| Ok(Respuesta::texto(
             c.cuerpo_json()?.get("nombre").and_then(Json::texto).unwrap_or("sin nombre"))))
-        .accion("agente", |c| Respuesta::texto(c.cabecera("user-agent").unwrap_or("sin agente")))
-        .accion("eco_cuerpo", |c| Respuesta { cuerpo: c.peticion.cuerpo.clone(), ..Respuesta::estado(200, "") })
+        .get("/agente", |c| c.cabecera("user-agent").unwrap_or("sin agente").to_string())
+        .get("/eco-cuerpo", |c| Respuesta { cuerpo: c.peticion.cuerpo.clone(), ..Respuesta::texto("") })
 }
 
 #[test]
@@ -219,8 +204,7 @@ fn rut_026_un_estado_declarado_se_conserva() {
 #[test]
 fn rut_027_el_manejador_de_error_decide() {
     let s = servidor().al_fallar(|_, f| {
-        let cuerpo = Json::objeto(vec![("motivo", Json::Texto(f.mensaje.clone()))]);
-        Respuesta { estado: 422, ..Respuesta::json(cuerpo) }
+        Respuesta::json(json!({"motivo": f.mensaje.clone()})).estado(422)
     });
     let r = s.responder(&peticion("GET", "/no-esta"), "x");
     assert_eq!(r.estado, 422, "RUT-027");
@@ -281,14 +265,13 @@ fn rut_030_y_031_el_manejador_por_defecto_no_se_come_el_405() {
 #[test]
 fn rut_037_el_contexto_viene_dado_y_el_contenedor_se_pide() {
     struct Saludo(&'static str);
-    let router = Router::nuevo().ruta("GET", "/{quien}", "saluda").unwrap();
-    let s = Servidor::nuevo(router)
+    let s = cero_http::servidor()
         .con(|r| {
             r.poner(Saludo("hola"));
         })
-        .accion("saluda", |c: &Contexto| {
+        .get("/{quien}", |c| {
             let saludo = c.registro().obtener::<Saludo>()?;
-            Ok(Respuesta::texto(&format!("{} {}", saludo.0, c.variable("quien").unwrap_or(""))))
+            Ok(format!("{} {}", saludo.0, c.variable("quien")))
         });
     assert_eq!(cuerpo(&s.responder(&peticion("GET", "/ana"), "x")), "hola ana", "RUT-037");
 }

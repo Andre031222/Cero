@@ -30,7 +30,7 @@ impl Estaticos {
             return self.respaldar();
         };
         if !real.starts_with(&self.raiz) {
-            return Respuesta::estado(403, "fuera de la raíz");
+            return Respuesta::texto("fuera de la raíz").estado(403);
         }
         match fs::read(&real) {
             Ok(bytes) => Respuesta {
@@ -52,7 +52,7 @@ impl Estaticos {
                 cuerpo,
                 extra: Vec::new(),
             },
-            None => Respuesta::estado(404, "no encontrado"),
+            None => Respuesta::texto("no encontrado").estado(404),
         }
     }
 }

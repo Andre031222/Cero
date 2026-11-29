@@ -324,6 +324,44 @@ La API de C++ no se había publicado, pero quien la use desde el código tiene q
   patrón no tiene da 500. El miembro público `variables` y `consulta_o` salen:
   `c.consulta("q").value_or("")` hace lo mismo.
 
+### Rust: la ley de la simplicidad
+
+Los crates de Rust no están en crates.io; quien los traiga por `git` desde el código tiene que
+cambiar esto:
+
+- **`servidor()`** crea el servidor. Salen `Servidor::vacio()`, `Servidor::nuevo(router)` y
+  `.accion(nombre, …)`: las rutas se registran solo con `get`, `post`, `put`, `delete` y `patch`.
+  `Router` sigue, como pieza de ruteo suelta.
+- **`escuchar()` sin argumentos** toma el puerto de `PUERTO`, o 8080, y devuelve `Err` si `PUERTO`
+  no es un número de 1 a 65535. Para fijarlo, `.puerto(9000)` antes de `escuchar()`. **Por defecto
+  atiende en `127.0.0.1`**, no en `0.0.0.0`: para abrir la máquina a la red,
+  `.direccion("0.0.0.0")`.
+- **La acción devuelve lo que convenga:** un `Json` es JSON; `&str` y `String` son texto; `()` es
+  204; una `Respuesta` sale tal cual, y `Result<T, Fallo>` vale para cualquiera de ellos. Antes solo
+  valían `Respuesta` y `Result<Respuesta, Fallo>`. El eco es `|c| c.cuerpo_json()`, y devuelve
+  también `"hola"`, `null` o `3` tal cual. `por_defecto` recibe el `Contexto` y acepta lo mismo que
+  `get`, en vez de un `Fn(&Peticion) -> Respuesta`.
+- **`json!`** escribe un `Json` como en el propio JSON: `json!({"hola": "mundo", "n": [1, 2]})`.
+  Salen `Json::objeto(vec![...])` y `Json::lista(...)`, que era `Json::Lista` con otro nombre.
+  `Json` gana `From` para `i32`, `u64`, `usize` y `Vec<T>`.
+- **`Respuesta::estado(estado, texto)` pasa a ser un método**, `.estado(409)`, que vale para
+  cualquier respuesta: `Respuesta::texto("no está").estado(404)`, `Respuesta::html(..).estado(201)`.
+  Antes, para un JSON con otro estado, había que escribir `Respuesta { estado: 422,
+  ..Respuesta::json(v) }`. `texto` y `html` aceptan `&str` o `String`, sin `&format!(..)`.
+  `Respuesta::json_crudo` deja de ser pública.
+- **`c.variable("x")` devuelve `&str`**, no un `Option`: el patrón garantiza que la variable está,
+  y pedir una que no tiene es un 500. El campo público `variables` y `consulta_o` salen:
+  `c.consulta("q").unwrap_or_default()` hace lo mismo.
+- **`.limite(cupo, ventana)` pasa a ser `.limitador(cupo, ventana)`**, como en PHP: al lado de
+  `.limites(Limites)` los dos nombres se confundían.
+- **`Fallo::interno(m)` sale**: era `Fallo::nuevo(500, m)`. `Fallo::contable()` deja de ser
+  pública.
+- **`cero-data`:** `Fila::de` acepta un array, `Fila::de([("id", 1.into())])`, sin `vec!`, y `Valor`
+  gana `From<i32>`. Su `Fallo` se convierte en el de `cero-http` como un 500, así que un `?` dentro
+  de una acción basta.
+
+`h2spec` sigue en 145 de 146, `correr.py` en 23 de 23 y `ataques.py` en 15 de 15.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026

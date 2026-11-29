@@ -1,4 +1,5 @@
 use crate::fallo::Fallo;
+use crate::json;
 use crate::json::Json;
 
 pub enum Regla {
@@ -40,9 +41,6 @@ pub fn validar(cuerpo: Json, reglas: &[(&str, Regla)]) -> Result<Json, Fallo> {
     if fallos.is_empty() {
         return Ok(cuerpo);
     }
-    let detalle = Json::objeto(vec![
-        ("error", Json::Texto("el cuerpo no es válido".into())),
-        ("campos", Json::Objeto(fallos.into_iter().collect())),
-    ]);
+    let detalle = json!({"error": "el cuerpo no es válido", "campos": Json::Objeto(fallos.into_iter().collect())});
     Err(Fallo::detallado(422, "el cuerpo no es válido", detalle))
 }

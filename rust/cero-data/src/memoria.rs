@@ -126,7 +126,7 @@ impl Conexion for ConexionMemoria {
                     return Err(Fallo("el INSERT no cuadra con sus parámetros".into()));
                 }
                 let pares = columnas.iter().map(String::as_str).zip(parametros.iter().cloned());
-                datos.entry(tabla).or_default().push(Fila::de(pares.collect()));
+                datos.entry(tabla).or_default().push(Fila::de(pares));
                 Ok(1)
             }
             Orden::Update { tabla, asigna, columna } => {

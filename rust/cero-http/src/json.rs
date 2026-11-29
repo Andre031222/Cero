@@ -12,14 +12,6 @@ pub enum Json {
 }
 
 impl Json {
-    pub fn objeto(pares: Vec<(&str, Json)>) -> Json {
-        Json::Objeto(pares.into_iter().map(|(k, v)| (k.into(), v)).collect())
-    }
-
-    pub fn lista(items: Vec<Json>) -> Json {
-        Json::Lista(items)
-    }
-
     pub fn get(&self, clave: &str) -> Option<&Json> {
         match self {
             Json::Objeto(m) => m.get(clave),
@@ -124,14 +116,55 @@ impl Json {
 
 impl From<&str> for Json { fn from(v: &str) -> Json { Json::Texto(v.into()) } }
 impl From<String> for Json { fn from(v: String) -> Json { Json::Texto(v) } }
+impl From<i32> for Json { fn from(v: i32) -> Json { Json::Numero(v.into()) } }
 impl From<i64> for Json { fn from(v: i64) -> Json { Json::Numero(v as f64) } }
-impl From<u32> for Json { fn from(v: u32) -> Json { Json::Numero(v as f64) } }
+impl From<u32> for Json { fn from(v: u32) -> Json { Json::Numero(v.into()) } }
+impl From<u64> for Json { fn from(v: u64) -> Json { Json::Numero(v as f64) } }
+impl From<usize> for Json { fn from(v: usize) -> Json { Json::Numero(v as f64) } }
 impl From<f64> for Json { fn from(v: f64) -> Json { Json::Numero(v) } }
 impl From<bool> for Json { fn from(v: bool) -> Json { Json::Bool(v) } }
 impl<T: Into<Json>> From<Option<T>> for Json {
     fn from(v: Option<T>) -> Json {
         v.map_or(Json::Nulo, Into::into)
     }
+}
+impl<T: Into<Json>> From<Vec<T>> for Json {
+    fn from(v: Vec<T>) -> Json {
+        Json::Lista(v.into_iter().map(Into::into).collect())
+    }
+}
+
+#[macro_export]
+macro_rules! json {
+    (@lista [$($hechos:expr),*] ()) => { vec![$($hechos),*] };
+    (@lista [$($hechos:expr),*] ($($actual:tt)+)) => { vec![$($hechos,)* $crate::json!($($actual)+)] };
+    (@lista [$($hechos:expr),*] ($($actual:tt)*) , $($resto:tt)*) => {
+        $crate::json!(@lista [$($hechos,)* $crate::json!($($actual)*)] () $($resto)*)
+    };
+    (@lista [$($hechos:expr),*] ($($actual:tt)*) $sigue:tt $($resto:tt)*) => {
+        $crate::json!(@lista [$($hechos),*] ($($actual)* $sigue) $($resto)*)
+    };
+    (@objeto [$($hechos:expr),*]) => {
+        [$($hechos),*].into_iter().collect::<::std::collections::BTreeMap<::std::string::String, $crate::Json>>()
+    };
+    (@objeto [$($hechos:expr),*] $clave:tt : $($resto:tt)*) => {
+        $crate::json!(@valor [$($hechos),*] $clave () $($resto)*)
+    };
+    (@valor [$($hechos:expr),*] $clave:tt ($($valor:tt)+)) => {
+        $crate::json!(@objeto [$($hechos,)* (::std::string::String::from($clave), $crate::json!($($valor)+))])
+    };
+    (@valor [$($hechos:expr),*] $clave:tt ($($valor:tt)+) , $($resto:tt)*) => {
+        $crate::json!(@objeto [$($hechos,)* (::std::string::String::from($clave), $crate::json!($($valor)+))] $($resto)*)
+    };
+    (@valor [$($hechos:expr),*] $clave:tt ($($valor:tt)*) $sigue:tt $($resto:tt)*) => {
+        $crate::json!(@valor [$($hechos),*] $clave ($($valor)* $sigue) $($resto)*)
+    };
+    (null) => { $crate::Json::Nulo };
+    ([]) => { $crate::Json::Lista(::std::vec::Vec::new()) };
+    ([ $($t:tt)+ ]) => { $crate::Json::Lista($crate::json!(@lista [] () $($t)+)) };
+    ({}) => { $crate::Json::Objeto(::std::collections::BTreeMap::new()) };
+    ({ $($t:tt)+ }) => { $crate::Json::Objeto($crate::json!(@objeto [] $($t)+)) };
+    ($otro:expr) => { $crate::Json::from($otro) };
 }
 
 fn escapar(t: &str, s: &mut String) {

@@ -21,20 +21,20 @@ impl Respuesta {
         Respuesta { estado, tipo: tipo.into(), cuerpo, extra: Vec::new() }
     }
 
-    pub fn texto(cuerpo: &str) -> Respuesta {
-        Respuesta::con(200, "text/plain; charset=utf-8", cuerpo.as_bytes().to_vec())
+    pub fn texto(cuerpo: impl Into<String>) -> Respuesta {
+        Respuesta::con(200, "text/plain; charset=utf-8", cuerpo.into().into_bytes())
     }
 
     pub fn json(v: Json) -> Respuesta {
         Respuesta::con(200, "application/json; charset=utf-8", v.escribir().into_bytes())
     }
 
-    pub fn json_crudo(cuerpo: &str) -> Respuesta {
+    pub(crate) fn json_crudo(cuerpo: &str) -> Respuesta {
         Respuesta::con(200, "application/json; charset=utf-8", cuerpo.as_bytes().to_vec())
     }
 
-    pub fn html(cuerpo: &str) -> Respuesta {
-        Respuesta::con(200, "text/html; charset=utf-8", cuerpo.as_bytes().to_vec())
+    pub fn html(cuerpo: impl Into<String>) -> Respuesta {
+        Respuesta::con(200, "text/html; charset=utf-8", cuerpo.into().into_bytes())
     }
 
     pub fn nada() -> Respuesta {
@@ -57,8 +57,9 @@ impl Respuesta {
         r
     }
 
-    pub fn estado(estado: u16, cuerpo: &str) -> Respuesta {
-        Respuesta::con(estado, "text/plain; charset=utf-8", cuerpo.as_bytes().to_vec())
+    pub fn estado(mut self, estado: u16) -> Respuesta {
+        self.estado = estado;
+        self
     }
 
     pub fn cabecera(mut self, nombre: &str, valor: &str) -> Respuesta {
@@ -69,7 +70,7 @@ impl Respuesta {
 
 pub struct Contexto<'p> {
     pub peticion: &'p Peticion,
-    pub variables: HashMap<String, String>,
+    variables: HashMap<String, String>,
     sesion: Option<Arc<Mutex<Sesion>>>,
     abierta: RefCell<Option<Arc<Mutex<Sesion>>>>,
     abrir: Box<dyn Fn() -> Option<Arc<Mutex<Sesion>>> + 'p>,
@@ -95,13 +96,15 @@ impl<'p> Contexto<'p> {
         self.peticion.cabecera(nombre)
     }
 
-    pub fn variable(&self, nombre: &str) -> Option<&str> {
-        self.variables.get(nombre).map(String::as_str)
+    pub fn variable(&self, nombre: &str) -> &str {
+        match self.variables.get(nombre) {
+            Some(v) => v,
+            None => panic!("la ruta no tiene la variable {nombre}"),
+        }
     }
 
     pub fn variable_como<T: FromStr>(&self, nombre: &str) -> Result<T, Fallo> {
         self.variable(nombre)
-            .ok_or_else(|| Fallo::nuevo(400, "falta la variable"))?
             .parse()
             .map_err(|_| Fallo::nuevo(400, "la variable no tiene el tipo esperado"))
     }
@@ -112,10 +115,6 @@ impl<'p> Contexto<'p> {
             let (k, v) = par.split_once('=')?;
             (k == nombre).then(|| v.replace('+', " "))
         })
-    }
-
-    pub fn consulta_o(&self, nombre: &str, defecto: &str) -> String {
-        self.consulta(nombre).unwrap_or_else(|| defecto.into())
     }
 
     pub fn cuerpo_texto(&self) -> String {

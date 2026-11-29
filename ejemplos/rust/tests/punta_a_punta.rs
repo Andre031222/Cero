@@ -52,6 +52,18 @@ fn las_tres_rutas() {
     assert_eq!(pedir(puerto, "GET", "/", ""), (200, r#"{"hola":"mundo"}"#.into()));
     assert_eq!(pedir(puerto, "GET", "/saludo/ana", ""), (200, r#"{"saludo":"hola, ana"}"#.into()));
     assert_eq!(pedir(puerto, "POST", "/eco", r#"{"a":[1,2]}"#), (200, r#"{"a":[1,2]}"#.into()));
+    for escalar in [r#""hola""#, "null", "3"] {
+        assert_eq!(pedir(puerto, "POST", "/eco", escalar), (200, escalar.into()), "{escalar}");
+    }
     assert_eq!(pedir(puerto, "POST", "/eco", "no es json").0, 400);
     assert_eq!(pedir(puerto, "HEAD", "/", ""), (200, String::new()));
+}
+
+#[test]
+fn un_puerto_invalido_no_arranca() {
+    for malo in ["abc", "0", "70000", "-1"] {
+        let salida = Command::new(env!("CARGO_BIN_EXE_ejemplo")).env("PUERTO", malo).output().unwrap();
+        assert!(!salida.status.success(), "PUERTO={malo} arrancó");
+        assert!(String::from_utf8_lossy(&salida.stderr).contains("PUERTO"), "PUERTO={malo}");
+    }
 }

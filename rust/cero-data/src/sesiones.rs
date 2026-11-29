@@ -156,7 +156,7 @@ impl Sesiones for AlmacenSql {
 }
 
 fn fila(sesion: &Sesion) -> Fila {
-    Fila::de(vec![
+    Fila::de([
         (COLUMNA_ID, Valor::Texto(sesion.id().into())),
         (COLUMNA_DATOS, Valor::Texto(a_json(sesion.atributos()))),
         (COLUMNA_CREADA, Valor::Entero(en_segundos(sesion.creada()))),
@@ -165,8 +165,7 @@ fn fila(sesion: &Sesion) -> Fila {
 }
 
 fn a_json(atributos: &HashMap<String, String>) -> String {
-    let pares = atributos.iter().map(|(k, v)| (k.as_str(), Json::Texto(v.clone())));
-    Json::objeto(pares.collect()).escribir()
+    Json::Objeto(atributos.iter().map(|(k, v)| (k.clone(), Json::Texto(v.clone()))).collect()).escribir()
 }
 
 fn de_json(texto: &str) -> HashMap<String, String> {

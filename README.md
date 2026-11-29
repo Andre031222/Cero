@@ -28,7 +28,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 
 | Lenguaje | Instalar | Arrancar | Memoria en reposo |
 |---|---|---|---|
-| [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 1,7 MiB |
+| [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 2,0 MiB |
 | [C++](ejemplos/c++/) | `FetchContent_Declare(cero GIT_REPOSITORY https://github.com/Andre031222/Cero GIT_TAG main SOURCE_SUBDIR c++)` | `cmake -S . -B build && cmake --build build && ./build/hola` | 1,6 MiB |
 | [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 5,4 MiB |
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
@@ -46,20 +46,15 @@ POST /eco              → el JSON que recibió, o 400 si no es JSON
 Así se ven en Rust:
 
 ```rust
-use cero_http::{Json, Respuesta, Servidor};
-use std::{env, io};
+use cero_http::{json, servidor};
+use std::io;
 
 fn main() -> io::Result<()> {
-    let puerto = env::var("PUERTO").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
-    Servidor::vacio()
-        .get("/", |_| Respuesta::json(Json::objeto(vec![("hola", "mundo".into())])))
-        .get("/saludo/{nombre}", |c| {
-            let nombre = c.variable("nombre").unwrap_or("mundo");
-            Respuesta::json(Json::objeto(vec![("saludo", format!("hola, {nombre}").into())]))
-        })
-        .post("/eco", |c| Ok(Respuesta::json(c.cuerpo_json()?)))
-        .direccion("127.0.0.1")
-        .escuchar(puerto)
+    servidor()
+        .get("/", |_| json!({"hola": "mundo"}))
+        .get("/saludo/{nombre}", |c| json!({"saludo": format!("hola, {}", c.variable("nombre"))}))
+        .post("/eco", |c| c.cuerpo_json())
+        .escuchar()
 }
 ```
 
@@ -82,7 +77,7 @@ Todos cumplen el mismo contrato, así que la elección depende de dónde va a co
 
 | Si tienes… | Elige | Por qué |
 |---|---|---|
-| Un VPS pequeño o un equipo con poca RAM | **Rust** o **C++** | Menos de 2 MiB en reposo y un solo binario |
+| Un VPS pequeño o un equipo con poca RAM | **Rust** o **C++** | Unos 2 MiB en reposo y un solo binario |
 | Una aplicación de escritorio en Rust (por ejemplo, con Tauri) | **Rust** | El mismo crate, sin servidor aparte |
 | Un equipo que ya programa en Python | **Python** | Sin dependencias; también se empaqueta en un solo `.pyz` |
 | Un hosting o un servidor donde ya hay PHP 8.5 en la línea de órdenes | **PHP** | Sin Composer ni más extensiones que las que trae PHP; también cabe en un solo `.phar` |

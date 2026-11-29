@@ -1,5 +1,5 @@
 use cero_http::sesion::{self, Almacen, Sesiones};
-use cero_http::{Contexto, Peticion, Respuesta, Router, Servidor};
+use cero_http::{servidor, Peticion};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -157,20 +157,17 @@ fn lee_el_identificador_de_la_cabecera_cookie() {
 fn ses_012_un_almacen_compartido_reconoce_la_sesion_en_otra_instancia() {
     let compartido: Arc<dyn Sesiones> = Arc::new(Almacen::nuevo(Duration::from_secs(600), None));
     let instancia = || {
-        let router = Router::nuevo()
-            .ruta("GET", "/entrar", "entrar").unwrap()
-            .ruta("GET", "/quien", "quien").unwrap();
-        Servidor::nuevo(router)
+        servidor()
             .sesiones(Arc::clone(&compartido))
-            .accion("entrar", |c: &Contexto| {
+            .get("/entrar", |c| {
                 let s = c.abrir_sesion().expect("sesión");
                 s.lock().unwrap().poner("usuario", "ana").unwrap();
-                Respuesta::texto("dentro")
+                "dentro"
             })
-            .accion("quien", |c: &Contexto| {
+            .get("/quien", |c| {
                 let quien = c.sesion()
                     .and_then(|s| s.lock().ok().and_then(|g| g.leer("usuario").ok().flatten().cloned()));
-                Respuesta::texto(&quien.unwrap_or_else(|| "nadie".into()))
+                quien.unwrap_or_else(|| "nadie".into())
             })
     };
     let (una, otra) = (instancia(), instancia());

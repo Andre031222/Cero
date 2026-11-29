@@ -186,17 +186,12 @@ fn seg_026_los_nombres_de_archivo() {
 
 #[test]
 fn seg_017_el_token_se_emite_y_lo_ata_una_sesion() {
-    use cero_http::{Contexto, Peticion, Respuesta, Router, Servidor};
+    use cero_http::{servidor, Peticion};
 
-    let router = Router::nuevo()
-        .ruta("GET", "/formulario", "formulario").unwrap()
-        .ruta("POST", "/guardar", "guardar").unwrap();
-    let s = Servidor::nuevo(router)
+    let s = servidor()
         .csrf(&[])
-        .accion("formulario", |c: &Contexto| {
-            Respuesta::texto(&c.token_csrf().unwrap_or_default())
-        })
-        .accion("guardar", |_: &Contexto| Respuesta::texto("guardado"));
+        .get("/formulario", |c| c.token_csrf().unwrap_or_default())
+        .post("/guardar", |_| "guardado");
 
     let pedir = |metodo: &str, destino: &str, cabeceras: Vec<(&str, &str)>| {
         let mut p = Peticion {

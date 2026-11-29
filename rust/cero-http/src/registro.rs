@@ -56,14 +56,14 @@ impl Registro {
             return Ok(ya);
         }
         let Some(receta) = self.recetas.get(&clave) else {
-            return Err(Fallo::interno(&format!("no hay nada registrado para {}", type_name::<T>())));
+            return Err(Fallo::nuevo(500, &format!("no hay nada registrado para {}", type_name::<T>())));
         };
         let _guardia = Guardia::nueva(clave, receta.nombre)?;
 
         let recien = (receta.fabrica)(self)?;
-        let mut hechos = self.hechos.lock().map_err(|_| Fallo::interno("el registro se envenenó"))?;
+        let mut hechos = self.hechos.lock().map_err(|_| Fallo::nuevo(500, "el registro se envenenó"))?;
         let caja = hechos.entry(clave).or_insert(recien);
-        descajar(caja).ok_or_else(|| Fallo::interno("el registro guardó otro tipo"))
+        descajar(caja).ok_or_else(|| Fallo::nuevo(500, "el registro guardó otro tipo"))
     }
 
     fn guardado<T: ?Sized + Send + Sync + 'static>(&self, clave: TypeId) -> Option<Arc<T>> {
@@ -84,7 +84,7 @@ impl Guardia {
             if pila.iter().any(|(t, _)| *t == clave) {
                 let mut camino: Vec<&str> = pila.iter().map(|(_, n)| *n).collect();
                 camino.push(nombre);
-                return Err(Fallo::interno(&format!("ciclo de dependencias: {}", camino.join(" → "))));
+                return Err(Fallo::nuevo(500, &format!("ciclo de dependencias: {}", camino.join(" → "))));
             }
             pila.push((clave, nombre));
             Ok(Guardia)

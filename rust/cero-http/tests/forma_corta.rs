@@ -1,6 +1,6 @@
 use std::io::ErrorKind;
 
-use cero_http::{Json, Peticion, Respuesta, Router, Servidor};
+use cero_http::{json, servidor, Fallo, Peticion, Respuesta, Servidor};
 
 fn peticion(metodo: &str, destino: &str, cuerpo: &str) -> Peticion {
     Peticion {
@@ -17,14 +17,15 @@ fn pedir(s: &Servidor, metodo: &str, destino: &str, cuerpo: &str) -> (u16, Strin
     (r.estado, String::from_utf8_lossy(&r.cuerpo).into_owned())
 }
 
+fn tipo(s: &Servidor, destino: &str) -> String {
+    s.responder(&peticion("GET", destino, ""), "x").tipo
+}
+
 fn ejemplo() -> Servidor {
-    Servidor::vacio()
-        .get("/", |_| Respuesta::json(Json::objeto(vec![("hola", "mundo".into())])))
-        .get("/saludo/{nombre}", |c| {
-            let nombre = c.variable("nombre").unwrap_or("mundo");
-            Respuesta::json(Json::objeto(vec![("saludo", format!("hola, {nombre}").into())]))
-        })
-        .post("/eco", |c| Ok(Respuesta::json(c.cuerpo_json()?)))
+    servidor()
+        .get("/", |_| json!({"hola": "mundo"}))
+        .get("/saludo/{nombre}", |c| json!({"saludo": format!("hola, {}", c.variable("nombre"))}))
+        .post("/eco", |c| c.cuerpo_json())
 }
 
 #[test]
@@ -38,35 +39,63 @@ fn una_llamada_registra_la_ruta_y_la_accion() {
 }
 
 #[test]
+fn el_eco_devuelve_los_escalares_tal_cual() {
+    let s = ejemplo();
+    for cuerpo in [r#""hola""#, "null", "3", "true", "[1,2]"] {
+        let r = s.responder(&peticion("POST", "/eco", cuerpo), "x");
+        assert_eq!((r.estado, String::from_utf8_lossy(&r.cuerpo).into_owned()), (200, cuerpo.into()));
+        assert!(r.tipo.starts_with("application/json"), "{cuerpo}: {}", r.tipo);
+    }
+}
+
+#[test]
+fn lo_que_devuelve_la_accion_decide_la_respuesta() {
+    let s = servidor()
+        .get("/json", |_| json!([1, 2]))
+        .get("/str", |_| "hola")
+        .get("/string", |c| format!("hola, {}", c.consulta("q").unwrap_or_default()))
+        .get("/nada", |_| ())
+        .get("/respuesta", |_| Respuesta::html("<p>hola</p>").estado(201))
+        .get("/bien", |_| Ok("bien"))
+        .get("/mal", |_| Err::<(), _>(Fallo::nuevo(409, "ya existe")));
+    assert_eq!(pedir(&s, "GET", "/json", ""), (200, "[1,2]".into()));
+    assert!(tipo(&s, "/json").starts_with("application/json"));
+    assert_eq!(pedir(&s, "GET", "/str", ""), (200, "hola".into()));
+    assert!(tipo(&s, "/str").starts_with("text/plain"));
+    assert_eq!(pedir(&s, "GET", "/string?q=ana", ""), (200, "hola, ana".into()));
+    assert_eq!(pedir(&s, "GET", "/nada", ""), (204, String::new()));
+    assert_eq!(pedir(&s, "GET", "/respuesta", ""), (201, "<p>hola</p>".into()));
+    assert!(tipo(&s, "/respuesta").starts_with("text/html"));
+    assert_eq!(pedir(&s, "GET", "/bien", ""), (200, "bien".into()));
+    assert_eq!(pedir(&s, "GET", "/mal", ""), (409, "ya existe".into()));
+}
+
+#[test]
+fn pedir_una_variable_que_el_patron_no_tiene_es_500() {
+    let s = servidor().get("/a/{id}", |c| c.variable("otra").to_string());
+    assert_eq!(pedir(&s, "GET", "/a/1", "").0, 500);
+}
+
+#[test]
 fn los_cinco_verbos() {
-    let s = Servidor::vacio()
-        .get("/v", |_| Respuesta::texto("get"))
-        .post("/v", |_| Respuesta::texto("post"))
-        .put("/v", |_| Respuesta::texto("put"))
-        .delete("/v", |_| Respuesta::texto("delete"))
-        .patch("/v", |_| Respuesta::texto("patch"));
+    let s = servidor()
+        .get("/v", |_| "get")
+        .post("/v", |_| "post")
+        .put("/v", |_| "put")
+        .delete("/v", |_| "delete")
+        .patch("/v", |_| "patch");
     for verbo in ["GET", "POST", "PUT", "DELETE", "PATCH"] {
         assert_eq!(pedir(&s, verbo, "/v", ""), (200, verbo.to_ascii_lowercase()));
     }
 }
 
 #[test]
-fn convive_con_ruta_y_accion() {
-    let router = Router::nuevo().ruta("GET", "/larga", "larga").unwrap();
-    let s = Servidor::nuevo(router)
-        .accion("larga", |_| Respuesta::texto("larga"))
-        .get("/corta", |_| Respuesta::texto("corta"));
-    assert_eq!(pedir(&s, "GET", "/larga", ""), (200, "larga".into()));
-    assert_eq!(pedir(&s, "GET", "/corta", ""), (200, "corta".into()));
-}
-
-#[test]
 fn un_patron_mal_formado_hace_fallar_escuchar() {
-    let error = Servidor::vacio()
-        .get("/bien", |_| Respuesta::texto("bien"))
-        .get("/mal/{abierta", |_| Respuesta::texto("mal"))
-        .direccion("127.0.0.1")
-        .escuchar(0)
+    let error = servidor()
+        .get("/bien", |_| "bien")
+        .get("/mal/{abierta", |_| "mal")
+        .puerto(0)
+        .escuchar()
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(error.to_string().contains("/mal/{abierta"), "{error}");
@@ -74,10 +103,10 @@ fn un_patron_mal_formado_hace_fallar_escuchar() {
 
 #[test]
 fn sin_socket_un_patron_mal_formado_es_500_y_lo_nombra() {
-    let s = Servidor::vacio()
-        .get("/antes", |_| Respuesta::texto("antes"))
-        .get("/mal/{abierta", |_| Respuesta::texto("mal"))
-        .post("/otro}", |_| Respuesta::texto("otro"));
+    let s = servidor()
+        .get("/antes", |_| "antes")
+        .get("/mal/{abierta", |_| "mal")
+        .post("/otro}", |_| "otro");
     for camino in ["/antes", "/mal/x", "/no-hay"] {
         let (estado, cuerpo) = pedir(&s, "GET", camino, "");
         assert_eq!(estado, 500, "{camino}");
@@ -87,6 +116,6 @@ fn sin_socket_un_patron_mal_formado_es_500_y_lo_nombra() {
 
 #[test]
 fn head_sobre_una_ruta_corta_get() {
-    let s = Servidor::vacio().get("/", |_| Respuesta::texto("hola"));
+    let s = servidor().get("/", |_| "hola");
     assert_eq!(pedir(&s, "HEAD", "/", "").0, 200);
 }

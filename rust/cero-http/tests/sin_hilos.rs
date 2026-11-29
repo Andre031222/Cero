@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cero_http::http2::trama::{FIN_CABECERAS, FIN_FLUJO, HEADERS, RST_STREAM, SETTINGS};
 use cero_http::http2::{Error, Trama};
-use cero_http::{Respuesta, Router, Servidor};
+use cero_http::servidor;
 
 #[repr(C)]
 struct Tope {
@@ -69,9 +69,8 @@ fn sin_hilos_se_rechaza_el_flujo_o_se_cierra_la_conexion_y_el_proceso_sigue() {
     let mut original = Tope { actual: 0, maximo: 0 };
     assert_eq!(unsafe { getrlimit(PROCESOS, &mut original) }, 0);
     let puerto = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let router = Router::nuevo().ruta("GET", "/", "hola").expect("patrón");
-    let servidor = Servidor::nuevo(router).accion("hola", |_| Respuesta::texto("hola")).direccion("127.0.0.1");
-    thread::spawn(move || servidor.escuchar(puerto));
+    let servidor = servidor().get("/", |_| "hola").puerto(puerto);
+    thread::spawn(move || servidor.escuchar());
 
     let mut h2 = conectar(puerto);
     h2.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").unwrap();

@@ -2,7 +2,7 @@ use crate::contexto::{Contexto, Respuesta};
 use crate::fallo::{EnRespuesta, Fallo};
 use crate::observabilidad::{self, Log, Metricas, Nivel, Salud, SIN_RUTA};
 use crate::http2;
-use crate::json::Json;
+use crate::json;
 use crate::peticion::{self, Peticion};
 use crate::registro::Registro;
 use crate::ruta::{Captura, Patron, Resolucion, Router};
@@ -11,6 +11,7 @@ use crate::sesion::{self, Almacen, Sesion, Sesiones};
 use crate::socket::{mandar_todo, Limites, Plazos};
 use std::any::Any;
 use std::collections::HashMap;
+use std::env;
 use std::io::{self, BufRead, BufReader, Cursor, ErrorKind, Read};
 use std::net::{TcpListener, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -20,7 +21,6 @@ use std::time::{Duration, Instant};
 
 type Accion = Box<dyn Fn(&Contexto) -> Result<Respuesta, Fallo> + Send + Sync>;
 type AlFallar = Box<dyn Fn(&Contexto, &Fallo) -> Respuesta + Send + Sync>;
-type PorDefecto = Box<dyn Fn(&Peticion) -> Respuesta + Send + Sync>;
 pub type Siguiente<'s> = &'s dyn Fn(&Contexto) -> Respuesta;
 type Medio = Box<dyn Fn(&Contexto, Siguiente) -> Respuesta + Send + Sync>;
 
@@ -28,7 +28,7 @@ pub struct Servidor {
     router: Router,
     acciones: HashMap<String, Accion>,
     al_fallar: Option<AlFallar>,
-    por_defecto: Option<PorDefecto>,
+    por_defecto: Option<Accion>,
     sin_registrar: Vec<String>,
     medios: Vec<Medio>,
     registro: Registro,
@@ -45,43 +45,41 @@ pub struct Servidor {
     plazos: Plazos,
     limites: Limites,
     direccion: String,
+    puerto: Option<u16>,
     mal_escritas: Vec<String>,
 }
 
+pub fn servidor() -> Servidor {
+    Servidor {
+        router: Router::nuevo(),
+        acciones: HashMap::new(),
+        al_fallar: None,
+        por_defecto: None,
+        sin_registrar: Vec::new(),
+        medios: Vec::new(),
+        registro: Registro::nuevo(),
+        sesiones: Arc::new(Almacen::nuevo(
+            Duration::from_secs(30 * 60),
+            Some(Duration::from_secs(8 * 3600)),
+        )),
+        cabeceras: Cabeceras::default(),
+        cors: None,
+        limitador: None,
+        metricas: Metricas::nuevas(),
+        log: Log::nuevo("cero", Nivel::Info),
+        salud: None,
+        csrf_exento: Vec::new(),
+        csrf_activo: false,
+        seguro: false,
+        plazos: Plazos::default(),
+        limites: Limites::default(),
+        direccion: "127.0.0.1".into(),
+        puerto: None,
+        mal_escritas: Vec::new(),
+    }
+}
+
 impl Servidor {
-    pub fn nuevo(router: Router) -> Servidor {
-        Servidor {
-            router,
-            acciones: HashMap::new(),
-            al_fallar: None,
-            por_defecto: None,
-            sin_registrar: Vec::new(),
-            medios: Vec::new(),
-            registro: Registro::nuevo(),
-            sesiones: Arc::new(Almacen::nuevo(
-                Duration::from_secs(30 * 60),
-                Some(Duration::from_secs(8 * 3600)),
-            )),
-            cabeceras: Cabeceras::default(),
-            cors: None,
-            limitador: None,
-            metricas: Metricas::nuevas(),
-            log: Log::nuevo("cero", Nivel::Info),
-            salud: None,
-            csrf_exento: Vec::new(),
-            csrf_activo: false,
-            seguro: false,
-            plazos: Plazos::default(),
-            limites: Limites::default(),
-            direccion: "0.0.0.0".into(),
-            mal_escritas: Vec::new(),
-        }
-    }
-
-    pub fn vacio() -> Servidor {
-        Servidor::nuevo(Router::nuevo())
-    }
-
     pub fn get<R: EnRespuesta>(self, patron: &str, f: impl Fn(&Contexto) -> R + Send + Sync + 'static) -> Servidor {
         self.atajo("GET", patron, f)
     }
@@ -112,7 +110,8 @@ impl Servidor {
             Ok(p) => {
                 let nombre = format!("{metodo} {patron}");
                 self.router.agregar(metodo, p, &nombre);
-                self.accion(&nombre, f)
+                self.acciones.insert(nombre, Box::new(move |c| f(c).en_respuesta()));
+                self
             }
             Err(motivo) => {
                 self.mal_escritas.push(motivo);
@@ -125,15 +124,6 @@ impl Servidor {
         (!self.mal_escritas.is_empty()).then(|| self.mal_escritas.join("; "))
     }
 
-    pub fn accion<R: EnRespuesta>(
-        mut self,
-        nombre: &str,
-        f: impl Fn(&Contexto) -> R + Send + Sync + 'static,
-    ) -> Servidor {
-        self.acciones.insert(nombre.into(), Box::new(move |c| f(c).en_respuesta()));
-        self
-    }
-
     pub fn al_fallar(
         mut self,
         f: impl Fn(&Contexto, &Fallo) -> Respuesta + Send + Sync + 'static,
@@ -142,11 +132,11 @@ impl Servidor {
         self
     }
 
-    pub fn por_defecto(
+    pub fn por_defecto<R: EnRespuesta>(
         mut self,
-        f: impl Fn(&Peticion) -> Respuesta + Send + Sync + 'static,
+        f: impl Fn(&Contexto) -> R + Send + Sync + 'static,
     ) -> Servidor {
-        self.por_defecto = Some(Box::new(f));
+        self.por_defecto = Some(Box::new(move |c| f(c).en_respuesta()));
         self
     }
 
@@ -178,7 +168,7 @@ impl Servidor {
         self
     }
 
-    pub fn limite(mut self, cupo: u32, ventana: Duration) -> Servidor {
+    pub fn limitador(mut self, cupo: u32, ventana: Duration) -> Servidor {
         self.limitador = Some(Limitador::nuevo(cupo, ventana));
         self
     }
@@ -214,6 +204,11 @@ impl Servidor {
         self
     }
 
+    pub fn puerto(mut self, p: u16) -> Servidor {
+        self.puerto = Some(p);
+        self
+    }
+
     pub fn tras_tls(mut self) -> Servidor {
         self.seguro = true;
         self
@@ -227,7 +222,11 @@ impl Servidor {
         &self.log
     }
 
-    pub fn escuchar(self, puerto: u16) -> io::Result<()> {
+    pub fn escuchar(self) -> io::Result<()> {
+        let puerto = match self.puerto {
+            Some(p) => p,
+            None => puerto_del_entorno(env::var("PUERTO").ok().as_deref())?,
+        };
         if let Some(motivo) = self.patrones_mal_escritos() {
             return Err(io::Error::new(ErrorKind::InvalidInput, motivo));
         }
@@ -282,7 +281,7 @@ impl Servidor {
                     }
                 }
                 Err(motivo) => {
-                    let _ = escribir(&mut flujo, &Respuesta::estado(motivo.estado(), ""), None, &plazos);
+                    let _ = escribir(&mut flujo, &Respuesta::texto("").estado(motivo.estado()), None, &plazos);
                     return;
                 }
             }
@@ -307,7 +306,7 @@ impl Servidor {
 
     fn filtros(&self, p: &Peticion, cliente: &str) -> Result<Vec<(String, String)>, Respuesta> {
         if let Some(motivo) = self.patrones_mal_escritos() {
-            return Err(Respuesta::estado(500, &motivo));
+            return Err(Respuesta::texto(motivo).estado(500));
         }
         if let Some(s) = &self.salud {
             let informe = match p.camino() {
@@ -320,13 +319,13 @@ impl Servidor {
             }
         }
         if let Some(v) = self.limitador.as_ref().map(|l| l.pedir(cliente)).filter(|v| !v.permitida) {
-            let mut r = Respuesta::estado(429, "demasiadas peticiones");
+            let mut r = Respuesta::texto("demasiadas peticiones").estado(429);
             r.extra.extend(seguridad::cabeceras_limite(&v));
             return Err(r);
         }
         match self.cors.as_ref().map(|c| c.decidir(&p.metodo, p.cabecera("origin"))) {
             Some(Decision::Corta(estado, h)) => {
-                let mut r = Respuesta::estado(estado, "");
+                let mut r = Respuesta::texto("").estado(estado);
                 r.extra.extend(h);
                 Err(r)
             }
@@ -353,9 +352,9 @@ impl Servidor {
         let destino = Destino { resolucion, patron };
         let mut r = catch_unwind(AssertUnwindSafe(|| self.cadena(0, &ctx, &destino)))
             .unwrap_or_else(|panico| {
-                let fallo = Fallo::interno(&motivo(&*panico));
+                let fallo = Fallo::nuevo(500, &motivo(&*panico));
                 catch_unwind(AssertUnwindSafe(|| self.del_fallo(&ctx, patron, &fallo)))
-                    .unwrap_or_else(|_| Respuesta::estado(500, "error interno"))
+                    .unwrap_or_else(|_| Respuesta::texto("error interno").estado(500))
             });
         r.extra.extend(de_cors);
         (r, ctx.sesion_final())
@@ -372,18 +371,18 @@ impl Servidor {
         let p = ctx.peticion;
         if p.destino == "*" {
             let estado = if p.metodo == "OPTIONS" { 200 } else { 400 };
-            return Respuesta::estado(estado, "");
+            return Respuesta::texto("").estado(estado);
         }
 
         let nombre = match &destino.resolucion {
             Resolucion::Encontrada(nombre, _) => nombre,
             Resolucion::VerboNoPermitido(verbos) => {
-                return Respuesta::estado(405, "").cabecera("Allow", &verbos.join(", "))
+                return Respuesta::texto("").estado(405).cabecera("Allow", &verbos.join(", "))
             }
             Resolucion::NoHay => {
                 return match &self.por_defecto {
-                    Some(f) => f(p),
-                    None => Respuesta::estado(404, "no encontrado"),
+                    Some(f) => f(ctx).unwrap_or_else(|fallo| self.del_fallo(ctx, destino.patron, &fallo)),
+                    None => Respuesta::texto("no encontrado").estado(404),
                 }
             }
         };
@@ -409,12 +408,12 @@ impl Servidor {
             .or_else(|| ctx.consulta(seguridad::CAMPO_CSRF));
         let valido = seguridad::csrf_valido(&ctx.peticion.metodo, ctx.peticion.camino(), &self.csrf_exento,
                                             token_sesion.as_deref(), token_peticion.as_deref());
-        (!valido).then(|| Respuesta::estado(403, "token CSRF ausente o inválido"))
+        (!valido).then(|| Respuesta::texto("token CSRF ausente o inválido").estado(403))
     }
 
     fn actuar(&self, ctx: &Contexto, nombre: &str, ruta: &str) -> Respuesta {
         let Some(f) = self.acciones.get(nombre) else {
-            let fallo = Fallo::interno(&format!("la ruta {nombre} no tiene acción registrada"));
+            let fallo = Fallo::nuevo(500, &format!("la ruta {nombre} no tiene acción registrada"));
             return self.del_fallo(ctx, ruta, &fallo);
         };
         match f(ctx) {
@@ -429,16 +428,12 @@ impl Servidor {
         }
         if fallo.contable() {
             return match &fallo.detalle {
-                Some(d) => Respuesta { estado: fallo.estado, ..Respuesta::json_crudo(&d.escribir()) },
-                None => Respuesta::estado(fallo.estado, &fallo.mensaje),
+                Some(d) => Respuesta::json(d.clone()).estado(fallo.estado),
+                None => Respuesta::texto(&fallo.mensaje).estado(fallo.estado),
             };
         }
         self.log.escribir(Nivel::Error, "{} falló: {}", &[ruta, &fallo.mensaje]);
-        let cuerpo = Json::objeto(vec![
-            ("error", Json::Texto("error interno".into())),
-            ("ruta", Json::Texto(ruta.into())),
-        ]);
-        Respuesta { estado: fallo.estado, ..Respuesta::json(cuerpo) }
+        Respuesta::json(json!({"error": "error interno", "ruta": ruta})).estado(fallo.estado)
     }
 
     fn rematar(
@@ -480,6 +475,15 @@ struct Destino<'p> {
 fn motivo(panico: &(dyn Any + Send)) -> String {
     let texto = panico.downcast_ref::<&str>().copied().or(panico.downcast_ref::<String>().map(String::as_str));
     format!("pánico: {}", texto.unwrap_or("sin mensaje"))
+}
+
+fn puerto_del_entorno(texto: Option<&str>) -> io::Result<u16> {
+    match texto {
+        None | Some("") => Ok(8080),
+        Some(t) => t.parse().ok().filter(|p| *p > 0).ok_or_else(|| {
+            io::Error::new(ErrorKind::InvalidInput, format!("PUERTO={t:?} no es un puerto entre 1 y 65535"))
+        }),
+    }
 }
 
 fn cierra(p: &Peticion) -> bool {
