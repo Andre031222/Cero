@@ -36,6 +36,8 @@ public sealed record Respuesta(int Estado, IReadOnlyList<(string Nombre, string 
 
     internal byte[] Cabeza(string? conexion)
     {
+        if (Estado is < 200 or > 599)
+            throw new InvalidOperationException($"estado de respuesta fuera de 200 a 599: {Estado}");
         var texto = new StringBuilder($"HTTP/1.1 {Estado} {Formato.Frases.GetValueOrDefault(Estado, "")}\r\n");
         texto.Append($"Date: {DateTime.UtcNow:r}\r\n");
         foreach (var (nombre, valor) in Cabeceras)

@@ -28,6 +28,7 @@ public sealed class Peticion
     public IReadOnlyList<(string Nombre, string Valor)> Cabeceras { get; }
     public byte[] Cuerpo { get; internal set; }
     public IReadOnlyDictionary<string, string> Variables { get; internal set; } = new Dictionary<string, string>();
+    internal string Ruta { get; set; } = "";
 
     public IEnumerable<string> Todas(string nombre)
     {

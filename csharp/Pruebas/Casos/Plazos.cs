@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Cero.Http;
 
 namespace Casos;
@@ -72,6 +73,8 @@ public static class Plazos
             Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().PlazoCabecera(malo));
             Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().PlazoCuerpo(malo));
         }
+        Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().Espera(TimeSpan.FromDays(30)));
+        Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().Inactividad(TimeSpan.MaxValue));
         foreach (var malo in new[] { 0, -1 })
         {
             Afirmar.Lanza<ArgumentOutOfRangeException>(() => Servidor.Vacio().LimiteCuerpo(malo));
@@ -101,5 +104,65 @@ public static class Plazos
         using var cliente = await Cliente.Abrir(banco.Puerto);
         await cliente.Mandar($"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3e8\r\n{new string('a', 1000)}\r\n1\r\n");
         Afirmar.Igual(413, (await cliente.Respuesta()).Estado);
+    }
+
+    static async Task<long> Crece(Func<Task> carga)
+    {
+        await Task.Delay(300);
+        var antes = GC.GetTotalMemory(true);
+        await carga();
+        await Task.Delay(300);
+        return GC.GetTotalMemory(true) - antes;
+    }
+
+    public static async Task Http_027_un_content_length_anunciado_no_reserva_memoria()
+    {
+        using var banco = Banco.Nuevo();
+        var clientes = new List<Cliente>();
+        var crece = await Crece(async () =>
+        {
+            for (var i = 0; i < 16; i++)
+            {
+                var cliente = await Cliente.Abrir(banco.Puerto);
+                clientes.Add(cliente);
+                await cliente.Mandar($"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {10 << 20}\r\n\r\nabc");
+            }
+        });
+        clientes.ForEach(c => c.Dispose());
+        Afirmar.Verdad(crece < 16 << 20, $"16 conexiones que anuncian 10 MiB hacen crecer el montón {crece >> 20} MiB");
+    }
+
+    public static async Task Http_027_un_trozo_anunciado_no_reserva_memoria()
+    {
+        using var banco = Banco.Nuevo();
+        var clientes = new List<Cliente>();
+        var crece = await Crece(async () =>
+        {
+            for (var i = 0; i < 16; i++)
+            {
+                var cliente = await Cliente.Abrir(banco.Puerto);
+                clientes.Add(cliente);
+                await cliente.Mandar("POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\na00000\r\nabc");
+            }
+        });
+        clientes.ForEach(c => c.Dispose());
+        Afirmar.Verdad(crece < 16 << 20, $"16 trozos anunciados de 10 MiB hacen crecer el montón {crece >> 20} MiB");
+    }
+
+    public static async Task Http_027_trozos_de_un_octeto_ocupan_sus_datos()
+    {
+        using var banco = Banco.Nuevo();
+        using var cliente = await Cliente.Abrir(banco.Puerto);
+        const int octetos = 256 << 10;
+        var trozos = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("1\r\na\r\n", octetos)));
+        var crece = await Crece(async () =>
+        {
+            await cliente.Mandar("POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
+            await cliente.Mandar(trozos);
+        });
+        await cliente.Mandar("0\r\n\r\n");
+        var visto = await cliente.Respuesta();
+        Afirmar.Igual(octetos, visto.Cuerpo.Length, "el cuerpo vuelve entero:");
+        Afirmar.Verdad(crece < 8 << 20, $"256 KiB en trozos de un octeto hacen crecer el montón {crece >> 20} MiB");
     }
 }

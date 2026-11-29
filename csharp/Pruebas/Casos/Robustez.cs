@@ -57,4 +57,21 @@ public static class Robustez
         for (var i = 0; i < vistos.Length; i++)
             Afirmar.Igual(i.ToString(), vistos[i].Texto);
     }
+
+    public static async Task Al_parar_el_servidor_se_cierran_sus_conexiones()
+    {
+        var banco = Banco.Nuevo();
+        using var cliente = await Cliente.Abrir(banco.Puerto);
+        await cliente.Mandar("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        await cliente.Respuesta();
+        banco.Dispose();
+        Afirmar.Verdad(await cliente.Cerrada(TimeSpan.FromSeconds(2)), "la conexión viva se cierra con el servidor");
+    }
+
+    public static async Task Un_estado_imposible_da_500()
+    {
+        using var banco = Banco.Nuevo(s => s.Get("/cien", _ => Respuesta.Vacia(100)).Get("/mil", _ => throw new Rechazo(1000, "no")));
+        Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/cien")).Estado, "100:");
+        Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/mil")).Estado, "1000:");
+    }
 }

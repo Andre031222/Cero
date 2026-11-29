@@ -1,16 +1,16 @@
 # Cero en C#
 
-Quinta implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10. Como las otras, se
+Sexta implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10. Como las otras, se
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **3 de 3 en los
-ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **47 requisitos citados** por 65
+**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **7 de 7 en los
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **48 requisitos citados** por 82
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 3 de 3 · `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 7 de 7 · `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Sesiones | por hacer |
 | 3 | Seguridad transversal | por hacer |
 | 4 | Observabilidad | por hacer |
@@ -32,6 +32,7 @@ conexión. Todo lo que llega de la red tiene tope de tamaño, de cantidad y de t
 |---|---|---|
 | Línea de petición y cada cabecera | 8 192 octetos, 431 si pasa | fijo |
 | Número de cabeceras y de trailers | 100, 431 si pasa | fijo |
+| Cabeceras o trailers en total | 32 KiB, 431 si pasa | fijo |
 | Cuerpo | 10 MiB, 413 antes de leerlo | `.LimiteCuerpo(octetos)` |
 | Espera por cada lectura o escritura | 30 s | `.Espera(plazo)` |
 | Cabeceras enteras | 10 s, 408 si no llegan | `.PlazoCabecera(plazo)` |
@@ -40,7 +41,12 @@ conexión. Todo lo que llega de la red tiene tope de tamaño, de cantidad y de t
 | Conexiones a la vez | 256, 503 a la que sobra | `.MaximoConexiones(n)` |
 
 Un plazo o un tope a 0 o negativo lanza `ArgumentOutOfRangeException` al configurarlo, así que el
-servidor no llega a escuchar (`HTTP-025`). Un fallo en una acción responde 500 sin el mensaje interno
+servidor no llega a escuchar (`HTTP-025`); también un plazo de más de 24 días, que el reloj de .NET
+no sabe contar. El cuerpo ocupa lo que llega y no lo que se anuncia (`HTTP-027`): se lee en porciones
+de 64 KiB como mucho, sobre un búfer que crece con los datos, y un trozo de un octeto no deja nada
+detrás salvo ese octeto. Al parar el servidor con `Dispose()` se cierran también las conexiones
+abiertas. Una acción que devuelve un estado fuera de 200 a 599, o una cabecera que no es un token o
+lleva un carácter de control, responde 500. Un fallo en una acción responde 500 sin el mensaje interno
 y no cierra la conexión; un cliente que corta a media respuesta no tumba nada.
 
 ## Empezar en C#
@@ -109,7 +115,10 @@ python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll
 ```
 
-Los ataques tardan unos 3,6 s en un Mac con M1 Pro, arranque de .NET incluido.
+Los ataques tardan unos 7 s en un Mac con M1 Pro, arranque de .NET incluido.
+
+El proyecto apunta a `net10.0` y lleva `RollForward=Major`, así que corre también sobre un runtime
+más nuevo si el 10 no está instalado. Compila con los avisos como errores.
 
 ## Cómo se cuentan los requisitos
 
@@ -120,7 +129,7 @@ pruebas, con el guion bajo leído como guion.
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 47: los 26 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 48: los 27 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`, que la forma corta de la API necesitaba para devolver JSON, 204, 302 y 500.
 
 ## Lo que falta

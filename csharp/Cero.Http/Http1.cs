@@ -135,6 +135,7 @@ static class Http1
             await Copiar(conexion, acumulado, forma);
             return acumulado.ToArray();
         }
+        var cierre = new byte[2];
         while (true)
         {
             var linea = await conexion.Linea(LimiteLinea, 400) ?? throw new Rechazo(400, "la conexión se cerró en un trozo");
@@ -151,7 +152,6 @@ static class Http1
             if (tamano == 0)
                 break;
             await Copiar(conexion, acumulado, tamano);
-            var cierre = new byte[2];
             await conexion.Leer(cierre);
             if (cierre is not [(byte)'\r', (byte)'\n'])
                 throw new Rechazo(400, "trozo sin CRLF al final");

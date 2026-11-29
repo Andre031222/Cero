@@ -64,6 +64,7 @@ public sealed class Servidor : IDisposable
     Servidor Fijar(ref TimeSpan campo, TimeSpan plazo, string nombre)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(plazo, TimeSpan.Zero, nombre);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(plazo, TimeSpan.FromMilliseconds(int.MaxValue), nombre);
         campo = plazo;
         return this;
     }
@@ -79,6 +80,7 @@ public sealed class Servidor : IDisposable
             return Respuesta.Texto("método no permitido", 405).Con("Allow", string.Join(", ", noPermitido.Verbos));
         var resuelto = (Resuelto)resultado;
         peticion.Variables = resuelto.Variables;
+        peticion.Ruta = resuelto.Patron;
         try
         {
             return Respuesta.De(resuelto.Accion(peticion));
@@ -165,12 +167,14 @@ public sealed class Servidor : IDisposable
 
     async Task Lleno(Socket socket)
     {
+        using var cierre = parada.Token.Register(socket.Dispose);
         using (socket)
             await new Conexion(socket, espera).Rechazar(Respuesta.Texto("demasiadas conexiones", 503), TimeSpan.FromMilliseconds(50));
     }
 
     async Task Atender(Socket socket, SemaphoreSlim cupo)
     {
+        using var cierre = parada.Token.Register(socket.Dispose);
         try
         {
             socket.NoDelay = true;
@@ -236,7 +240,7 @@ public sealed class Servidor : IDisposable
         }
         catch (InvalidOperationException fallo)
         {
-            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Camino}: respuesta imposible de enviar: {fallo.Message}");
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta imposible de enviar: {fallo.Message}");
             respuesta = Respuesta.Texto("error interno", 500);
             cabeza = respuesta.Cabeza("close");
             (seguir, sinCuerpo) = (false, false);
