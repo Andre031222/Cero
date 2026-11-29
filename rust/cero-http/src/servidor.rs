@@ -292,7 +292,12 @@ impl Servidor {
     pub fn responder(&self, p: &Peticion, cliente: &str) -> Respuesta {
         let empezo = Instant::now();
         let camino = p.camino();
-        let patron = self.router.patron_de(&p.metodo, camino).unwrap_or_else(|| SIN_RUTA.into());
+        let sonda = self.salud.is_some() && matches!(camino, "/cero/vivo" | "/cero/listo");
+        let patron = self
+            .router
+            .patron_de(&p.metodo, camino)
+            .or_else(|| sonda.then(|| camino.to_string()))
+            .unwrap_or_else(|| SIN_RUTA.into());
         let (r, sesion) = match self.filtros(p, cliente) {
             Ok(de_cors) => self.enrutar(p, &patron, de_cors),
             Err(cortada) => (cortada, None),
@@ -347,7 +352,11 @@ impl Servidor {
 
         let destino = Destino { resolucion, patron };
         let mut r = catch_unwind(AssertUnwindSafe(|| self.cadena(0, &ctx, &destino)))
-            .unwrap_or_else(|panico| self.del_fallo(&ctx, patron, &Fallo::interno(&motivo(&*panico))));
+            .unwrap_or_else(|panico| {
+                let fallo = Fallo::interno(&motivo(&*panico));
+                catch_unwind(AssertUnwindSafe(|| self.del_fallo(&ctx, patron, &fallo)))
+                    .unwrap_or_else(|_| Respuesta::estado(500, "error interno"))
+            });
         r.extra.extend(de_cors);
         (r, ctx.sesion_final())
     }

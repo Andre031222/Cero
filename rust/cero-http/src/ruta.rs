@@ -117,10 +117,9 @@ impl Router {
 
     pub fn patron_de(&self, metodo: &str, camino: &str) -> Option<String> {
         let buscado = verbo(metodo);
-        let c = self.candidatas(camino);
-        c.iter()
+        self.candidatas(camino)
+            .into_iter()
             .find(|(r, _)| r.metodo == buscado)
-            .or(c.first())
             .map(|(r, _)| r.patron.crudo.clone())
     }
 

@@ -145,10 +145,7 @@ impl Sesiones for Almacen {
     fn recuperar(&self, id: Option<&str>) -> Option<Arc<Mutex<Sesion>>> {
         let id = id?;
         let s = Arc::clone(self.sesiones.read().ok()?.get(id)?);
-        let caduca = {
-            let g = s.lock().ok()?;
-            !g.viva || g.id != id || self.caducada(g.creada, g.tocada)
-        };
+        let caduca = !s.lock().is_ok_and(|g| g.viva && g.id == id && !self.caducada(g.creada, g.tocada));
         if caduca {
             self.sesiones.write().ok()?.remove(id);
             return None;
