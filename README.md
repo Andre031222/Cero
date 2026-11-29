@@ -31,7 +31,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 | [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 2,0 MiB |
 | [C++](ejemplos/c++/) | `FetchContent_Declare(cero GIT_REPOSITORY https://github.com/Andre031222/Cero GIT_TAG main SOURCE_SUBDIR c++)` | `cmake -S . -B build && cmake --build build && ./build/hola` | 1,6 MiB |
 | [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 5,6 MiB |
-| [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
+| [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,8 MiB |
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [C#](ejemplos/csharp/) | `dotnet add reference ../Cero/csharp/Cero/Cero.csproj`, desde un clon | `dotnet run -c Release` | 44,8 MiB |
 | [Java](ejemplos/java/) | `cd java && mvn -q install -DskipTests`, la 0.9.0 sin publicar; la 0.8.0 está en Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
