@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using Cero;
 
@@ -93,6 +95,67 @@ public static class Robustez
         finally
         {
             Environment.SetEnvironmentVariable("PUERTO", antes);
+        }
+    }
+
+    public static async Task Sin_descriptores_libres_el_proceso_sigue_vivo()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var conforme = AppContext.BaseDirectory.Replace($"{Path.DirectorySeparatorChar}Pruebas{Path.DirectorySeparatorChar}", $"{Path.DirectorySeparatorChar}Conforme{Path.DirectorySeparatorChar}");
+        var libre = new TcpListener(IPAddress.Loopback, 0);
+        libre.Start();
+        var puerto = ((IPEndPoint)libre.LocalEndpoint).Port;
+        libre.Stop();
+        var arranque = new ProcessStartInfo("sh", ["-c", $"ulimit -n 256 && exec dotnet \"{Path.Combine(conforme, "Conforme.dll")}\" {puerto}"])
+        {
+            RedirectStandardError = true,
+        };
+        using var proceso = Process.Start(arranque)!;
+        var errores = proceso.StandardError.ReadToEndAsync();
+        var abiertos = new List<Cliente>();
+        try
+        {
+            for (var i = 0; i < 50 && abiertos.Count == 0; i++)
+            {
+                try
+                {
+                    abiertos.Add(await Cliente.Abrir(puerto));
+                }
+                catch (SocketException)
+                {
+                    await Task.Delay(100);
+                }
+            }
+            for (var i = 0; i < 300; i++)
+            {
+                var cliente = await Cliente.Abrir(puerto);
+                abiertos.Add(cliente);
+                await cliente.Mandar("GET / HTTP/1.1\r\n");
+            }
+            await Task.Delay(1500);
+            Afirmar.Verdad(!proceso.HasExited, $"el proceso sigue vivo: {(proceso.HasExited ? await errores : "")}");
+            abiertos.ForEach(c => c.Dispose());
+            abiertos.Clear();
+            var estado = 0;
+            for (var i = 0; i < 30 && estado != 200; i++)
+            {
+                await Task.Delay(100);
+                try
+                {
+                    estado = (await Cliente.Get(puerto, "/")).Estado;
+                }
+                catch (Exception fallo) when (fallo is SocketException or Fallo)
+                {
+                }
+            }
+            Afirmar.Igual(200, estado, "al soltarse, atiende otra vez:");
+        }
+        finally
+        {
+            abiertos.ForEach(c => c.Dispose());
+            proceso.Kill();
+            await proceso.WaitForExitAsync();
         }
     }
 }

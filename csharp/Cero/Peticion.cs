@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Cero;
 
@@ -46,12 +45,13 @@ public sealed class Peticion
 
     public string Texto() => Encoding.UTF8.GetString(Cuerpo);
 
-    public JsonNode? Json()
+    public JsonElement Json()
     {
         Finito();
         try
         {
-            return JsonNode.Parse(Cuerpo, null, Formato.Documento);
+            using var documento = JsonDocument.Parse(Cuerpo, Formato.Documento);
+            return documento.RootElement.Clone();
         }
         catch (JsonException)
         {
@@ -78,10 +78,14 @@ public sealed class Peticion
         try
         {
             while (lector.Read())
+            {
                 if (lector.TokenType == JsonTokenType.Number && (!lector.TryGetDouble(out var numero) || !double.IsFinite(numero)))
                     throw new Rechazo(400, "el cuerpo tiene un número fuera de rango");
+                if (lector.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                    lector.GetString();
+            }
         }
-        catch (JsonException)
+        catch (Exception fallo) when (fallo is JsonException or InvalidOperationException)
         {
             throw new Rechazo(400, "el cuerpo no es JSON válido");
         }

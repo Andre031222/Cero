@@ -24,7 +24,7 @@ public static class Despacho
         .Post("/campo", p => p.Json<JsonObject>()["a"]?.ToString());
 
     static Respuesta Pedir(string verbo, string destino, string? cuerpo = null) =>
-        servidor.Responder(new Peticion(verbo, destino, [], cuerpo is null ? null : Encoding.UTF8.GetBytes(cuerpo)));
+        servidor.Responder(new Peticion(verbo, destino, [], cuerpo is null ? null : Encoding.UTF8.GetBytes(cuerpo))).GetAwaiter().GetResult();
 
     static string Tipo(Respuesta respuesta) => respuesta.Cabeceras.First(c => c.Nombre == "Content-Type").Valor;
 
@@ -135,5 +135,52 @@ public static class Despacho
         Afirmar.Igual("1", Encoding.UTF8.GetString(Pedir("POST", "/campo", """{"a":1}""").Cuerpo));
         Afirmar.Igual(400, Pedir("POST", "/campo", "[1]").Estado, "una lista:");
         Afirmar.Igual(400, Pedir("POST", "/campo", "null").Estado, "null:");
+    }
+
+    public static void Con_reemplaza_la_cabecera_del_mismo_nombre()
+    {
+        var respuesta = Respuesta.Texto("x").Con("content-type", "text/html").Con("X-A", "1").Con("x-a", "2");
+        Afirmar.Igual("content-type: text/html | x-a: 2", string.Join(" | ", respuesta.Cabeceras.Select(c => $"{c.Nombre}: {c.Valor}")));
+    }
+
+    public static void Eco_de_null_y_sin_reescapar()
+    {
+        var nulo = Pedir("POST", "/eco", "null");
+        Afirmar.Igual(200, nulo.Estado, "null:");
+        Afirmar.Igual("null", Encoding.UTF8.GetString(nulo.Cuerpo));
+        Afirmar.Igual("application/json", Tipo(nulo));
+        var texto = """{"a":"ñ<&>'é"}""";
+        Afirmar.Igual(texto, Encoding.UTF8.GetString(Pedir("POST", "/eco", texto).Cuerpo));
+        Afirmar.Igual(400, Pedir("POST", "/eco", "\"\\ud800\"").Estado, "un sustituto suelto:");
+        Afirmar.Igual(400, Pedir("POST", "/alta", """{"nombre":"\ud800","edad":1}""").Estado, "un sustituto suelto en un tipo:");
+    }
+
+    public static async Task Una_accion_async_se_espera()
+    {
+        var asincrono = new Servidor()
+            .Get("/tarde", async _ =>
+            {
+                await Task.Delay(10);
+                return new { listo = true };
+            })
+            .Get("/falla", async _ =>
+            {
+                await Task.Yield();
+                throw new Rechazo(409, "ocupado");
+            })
+            .Get("/sin-await", _ => Task.FromResult("x"));
+        var tarde = await asincrono.Responder(new Peticion("GET", "/tarde"));
+        Afirmar.Igual("""{"listo":true}""", Encoding.UTF8.GetString(tarde.Cuerpo));
+        Afirmar.Igual(409, (await asincrono.Responder(new Peticion("GET", "/falla"))).Estado);
+        Afirmar.Igual(500, (await asincrono.Responder(new Peticion("GET", "/sin-await"))).Estado, "una Task sin esperar:");
+    }
+
+    public static async Task Respuesta_con_nulos_da_500()
+    {
+        using var banco = Banco.Nuevo(s => s
+            .Get("/valor", _ => Respuesta.Texto("x").Con("X-A", null!))
+            .Get("/cuerpo", _ => new Respuesta(200, [], null!)));
+        Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/valor")).Estado, "valor null:");
+        Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/cuerpo")).Estado, "cuerpo null:");
     }
 }

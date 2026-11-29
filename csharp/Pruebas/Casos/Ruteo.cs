@@ -4,7 +4,7 @@ namespace Casos;
 
 public static class Ruteo
 {
-    static Func<Peticion, object?> Accion(string nombre) => _ => nombre;
+    static Func<Peticion, Task<object?>?> Accion(string nombre) => _ => Task.FromResult<object?>(nombre);
 
     static Router DeUsuarios() => new Router()
         .Agregar("GET", "/usuarios", Accion("lista"))
@@ -15,7 +15,7 @@ public static class Ruteo
         .Agregar("DELETE", "/usuarios/{id}", Accion("borrado"));
 
     static object? Atiende(Router router, string verbo, string camino) =>
-        ((Resuelto)router.Resolver(verbo, camino)).Accion(new Peticion(verbo, camino));
+        ((Resuelto)router.Resolver(verbo, camino)).Accion(new Peticion(verbo, camino))!.Result;
 
     public static void Rut_001_mismo_numero_de_segmentos()
     {

@@ -1,6 +1,6 @@
 namespace Cero;
 
-internal sealed class Patron
+sealed class Patron
 {
     readonly string[] segmentos;
 
@@ -32,9 +32,9 @@ internal sealed class Patron
 
     public string Texto { get; }
 
-    internal int[] Peso { get; }
+    public int[] Peso { get; }
 
-    internal bool Igual(Patron otro) =>
+    public bool Igual(Patron otro) =>
         segmentos.Select(Forma).SequenceEqual(otro.segmentos.Select(Forma));
 
     static string Forma(string segmento) => segmento.StartsWith('{') ? "{}" : segmento;
@@ -72,17 +72,17 @@ internal sealed class Patron
     }
 }
 
-internal abstract record Resultado;
+abstract record Resultado;
 
-internal sealed record Resuelto(Func<Peticion, object?> Accion, IReadOnlyDictionary<string, string> Variables, string Patron) : Resultado;
+sealed record Resuelto(Func<Peticion, Task<object?>?> Accion, IReadOnlyDictionary<string, string> Variables, string Patron) : Resultado;
 
-internal sealed record NoEncontrado : Resultado;
+sealed record NoEncontrado : Resultado;
 
-internal sealed record NoPermitido(IReadOnlyList<string> Verbos) : Resultado;
+sealed record NoPermitido(IReadOnlyList<string> Verbos) : Resultado;
 
-internal sealed class Router
+sealed class Router
 {
-    readonly List<(string Verbo, Patron Patron, Func<Peticion, object?> Accion)> rutas = [];
+    readonly List<(string Verbo, Patron Patron, Func<Peticion, Task<object?>?> Accion)> rutas = [];
 
     static readonly Comparer<int[]> PorPeso = Comparer<int[]>.Create((a, b) =>
     {
@@ -92,7 +92,7 @@ internal sealed class Router
         return a.Length.CompareTo(b.Length);
     });
 
-    public Router Agregar(string verbo, string patron, Func<Peticion, object?> accion)
+    public Router Agregar(string verbo, string patron, Func<Peticion, Task<object?>?> accion)
     {
         var nuevo = new Patron(patron);
         if (rutas.Any(r => r.Verbo == verbo && r.Patron.Igual(nuevo)))

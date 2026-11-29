@@ -5,7 +5,7 @@ escribe contra los requisitos numerados y no traduciendo el código de otro leng
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **7 de 7 en los
-ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **48 requisitos citados** por 83
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **48 requisitos citados** por 92
 pruebas.
 
 | Hito | Qué cubre | Estado |
@@ -39,13 +39,21 @@ conexión. Todo lo que llega de la red tiene tope de tamaño, de cantidad y de t
 | Cuerpo entero | 60 s, 408 si no llega | `.PlazoCuerpo(plazo)` |
 | Conexión ociosa entre peticiones | 10 s, y se cierra | `.Inactividad(plazo)` |
 | Conexiones a la vez | 256, 503 a la que sobra | `.MaximoConexiones(n)` |
+| Rechazos con 503 a la vez | 16; las que pasan de ahí se cierran sin respuesta | fijo |
 
 Un plazo o un tope a 0 o negativo lanza `ArgumentOutOfRangeException` al configurarlo, así que el
 servidor no llega a escuchar (`HTTP-025`); también un plazo de más de 24 días, que el reloj de .NET
 no sabe contar. El cuerpo ocupa lo que llega y no lo que se anuncia (`HTTP-027`): se lee en porciones
 de 64 KiB como mucho, sobre un búfer que crece con los datos, y un trozo de un octeto no deja nada
 detrás salvo ese octeto. Al parar el servidor con `Dispose()` se cierran también las conexiones
-abiertas. Una acción que devuelve un estado fuera de 200 a 599, o una cabecera que no es un token o
+abiertas.
+
+El tope de conexiones nunca pasa de lo que el sistema deja abrir: al arrancar, Cero lee el límite de
+descriptores del proceso (`ulimit -n`) y, si el tope configurado más los 16 rechazos y una reserva de
+64 no caben, lo baja y lo dice por la salida de errores. Así, con `ulimit -n 256`, atiende 176
+conexiones y no se queda sin descriptores para el runtime. HTTP/1.0 con `Transfer-Encoding` se
+responde y se cierra, como pide RFC 9112 §6.1. El `Host`, y la autoridad de un destino en
+absolute-form, tienen que ser `host[:puerto]`; una autoridad con `usuario@` da 400. Una acción que devuelve un estado fuera de 200 a 599, o una cabecera que no es un token o
 lleva un carácter de control, responde 500. Un fallo en una acción responde 500 sin el mensaje interno
 y no cierra la conexión; un cliente que corta a media respuesta no tumba nada.
 
@@ -84,16 +92,21 @@ Lo que devuelve una acción decide la respuesta:
 | `null` | 204 sin cuerpo |
 | un `string` | 200, `text/plain; charset=utf-8` |
 | un `byte[]` | 200, `application/octet-stream`, sin tocar un octeto |
-| cualquier otro objeto | 200, `application/json`, con los nombres en camelCase |
+| cualquier otro objeto, también un `JsonElement` que sea `null` | 200, `application/json`, con los nombres en camelCase y sin reescapar `ñ` ni `<&>'` |
+
+Una acción puede ser `async`: `.Get("/x", async c => { await Algo(); return new { listo = true }; })`
+se espera antes de responder. Una acción que devuelve una `Task` sin esperarla responde 500 y lo dice
+en el registro.
 
 `Respuesta.Texto`, `Respuesta.Json`, `Respuesta.Bytes`, `Respuesta.Vacia` y `Respuesta.Redirigir`
-fijan el estado a mano, y `.Con(nombre, valor)` añade una cabecera. Una acción que lanza
-`new Rechazo(403, "motivo")` responde ese estado con ese texto. `c.Json()` da un `JsonNode` y
-`c.Json<T>()` un tipo propio, también `JsonObject` o `JsonArray` si se quiere esa forma; los dos
-responden 400 si el cuerpo no es JSON válido, no tiene esa forma o le falta un campo obligatorio, sin
+fijan el estado a mano, y `.Con(nombre, valor)` pone una cabecera, en lugar de la que tuviera ese
+nombre. Una acción que lanza `new Rechazo(403, "motivo")` responde ese estado con ese texto.
+`c.Json()` da un `JsonElement` y `c.Json<T>()` un tipo propio, también `JsonObject` o `JsonArray` si
+se quiere esa forma; los dos responden 400 si el cuerpo no es JSON válido, repite una clave, trae un
+número infinito o un sustituto UTF-16 suelto, no tiene esa forma o le falta un campo obligatorio, sin
 `try` en la aplicación.
 
-El pipeline se puede llamar sin socket: `servidor.Responder(new Peticion("GET", "/saludo/ana"))`
+El pipeline se puede llamar sin socket: `await servidor.Responder(new Peticion("GET", "/saludo/ana"))`
 devuelve la `Respuesta`, y así se prueban las rutas de una aplicación sin abrir un puerto.
 
 ## Pruebas, banco y ataques
@@ -141,5 +154,6 @@ Da 48: los 27 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-
 - Del ruteo: conversión de variables a tipos (`RUT-014` a `RUT-016`), cabeceras vinculadas
   (`RUT-018`), descargas con nombre (`RUT-022`), manejadores de error, middleware y manejador por
   defecto (`RUT-027` a `RUT-031`) y el contenedor de dependencias.
-- Acciones asíncronas: hoy una acción es `Func<Peticion, object?>` y corre en el hilo de la conexión.
+- Un plazo total para enviar la respuesta: hoy cuenta cada escritura de 64 KiB, no la respuesta
+  entera, y queda para un requisito del contrato.
 - TLS, y un paquete en NuGet.

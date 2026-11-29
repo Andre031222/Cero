@@ -32,11 +32,26 @@ static class Http1
             var resto = destino[(destino.IndexOf("://", StringComparison.Ordinal) + 3)..];
             var barra = resto.IndexOfAny(['/', '?']);
             autoridad = barra < 0 ? resto : resto[..barra];
-            if (autoridad.Length == 0)
-                throw new Rechazo(400, "absolute-form sin autoridad");
+            if (autoridad.Length == 0 || !EsAutoridad(autoridad))
+                throw new Rechazo(400, "absolute-form con una autoridad mal formada");
             destino = barra < 0 ? "/" : resto[barra] == '?' ? "/" + resto[barra..] : resto[barra..];
         }
         return destino.StartsWith('/') ? (destino, autoridad) : throw new Rechazo(400, "destino mal formado");
+    }
+
+    static bool EsAutoridad(string texto)
+    {
+        var host = texto;
+        var dosPuntos = texto.LastIndexOf(':');
+        if (dosPuntos >= 0 && dosPuntos > texto.LastIndexOf(']'))
+        {
+            if (!texto[(dosPuntos + 1)..].All(char.IsAsciiDigit))
+                return false;
+            host = texto[..dosPuntos];
+        }
+        if (host.StartsWith('['))
+            return host.Length > 2 && host.EndsWith(']') && host[1..^1].All(c => char.IsAsciiHexDigit(c) || c is ':' or '.');
+        return host.All(c => char.IsAsciiLetterOrDigit(c) || "-._~!$&'()*+,;=%".Contains(c));
     }
 
     static async ValueTask<List<(string, string)>> Campos(Conexion conexion)
@@ -87,17 +102,17 @@ static class Http1
             throw new Rechazo(501, "método no implementado");
         var (origen, autoridad) = Destino(verbo, destino);
         var cabeceras = await Campos(conexion);
+        var hosts = cabeceras.Where(c => c.Item1 == "host").Select(c => c.Item2).ToList();
+        if (hosts.Count > 1 || (version == "HTTP/1.1" && hosts.Count == 0))
+            throw new Rechazo(400, "Host ausente o duplicado");
+        if (hosts.Count == 1 && !EsAutoridad(hosts[0]))
+            throw new Rechazo(400, "Host mal formado");
         if (autoridad is not null)
         {
             cabeceras.RemoveAll(c => c.Item1 == "host");
             cabeceras.Add(("host", autoridad));
         }
-
-        var peticion = new Peticion(verbo, origen, cabeceras, null, version);
-        var hosts = peticion.Todas("host").Count();
-        if (hosts > 1 || (version == "HTTP/1.1" && hosts == 0))
-            throw new Rechazo(400, "Host ausente o duplicado");
-        return peticion;
+        return new Peticion(verbo, origen, cabeceras, null, version);
     }
 
     public static long Encuadre(Peticion peticion, long limite)
@@ -140,7 +155,7 @@ static class Http1
         {
             var linea = await conexion.Linea(LimiteLinea, 400) ?? throw new Rechazo(400, "la conexión se cerró en un trozo");
             var puntoYComa = linea.IndexOf(';');
-            var cifra = (puntoYComa < 0 ? linea : linea[..puntoYComa]).TrimEnd(' ', '\t');
+            var cifra = puntoYComa < 0 ? linea : linea[..puntoYComa].TrimEnd(' ', '\t');
             if (cifra.Length == 0 || !cifra.All(char.IsAsciiHexDigit) || linea.Any(EsControl))
                 throw new Rechazo(400, "línea de trozo mal formada");
             var significativa = cifra.TrimStart('0');

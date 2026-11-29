@@ -21,7 +21,8 @@ public sealed record Respuesta(int Estado, IReadOnlyList<(string Nombre, string 
 
     public static Respuesta Redirigir(string destino, int estado = 302) => new(estado, [("Location", destino)], []);
 
-    public Respuesta Con(string nombre, string valor) => this with { Cabeceras = [.. Cabeceras, (nombre, valor)] };
+    public Respuesta Con(string nombre, string valor) =>
+        this with { Cabeceras = [.. Cabeceras.Where(c => !c.Nombre.Equals(nombre, StringComparison.OrdinalIgnoreCase)), (nombre, valor)] };
 
     internal static Respuesta De(object? valor) => valor switch
     {

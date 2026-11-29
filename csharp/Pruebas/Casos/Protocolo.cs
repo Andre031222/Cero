@@ -215,4 +215,35 @@ public static class Protocolo
             Afirmar.Igual(500, (await Cliente.Get(otro.Puerto, camino)).Estado, camino);
         Afirmar.Igual(200, (await Cliente.Get(otro.Puerto, "/bien")).Estado, "/bien");
     }
+
+    public static async Task Http_013_y_014_absolute_form_cuenta_los_host_de_la_peticion()
+    {
+        await Estado(400, "GET http://x/eco HTTP/1.1\r\n\r\n");
+        await Estado(400, "GET http://x/eco HTTP/1.1\r\nHost: x\r\nHost: y\r\n\r\n");
+    }
+
+    public static async Task Host_que_no_es_host_y_puerto_da_400()
+    {
+        await Estado(400, "GET /eco HTTP/1.1\r\nHost: a b\r\n\r\n");
+        await Estado(400, "GET /eco HTTP/1.1\r\nHost: x:8o\r\n\r\n");
+        await Estado(200, "GET /eco HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n");
+        await Estado(200, "GET /eco HTTP/1.1\r\nHost: ejemplo.com:80\r\n\r\n");
+        await Estado(400, "GET http://usuario@x/eco HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+
+    public static async Task Espacio_tras_el_tamano_de_trozo_solo_antes_de_punto_y_coma()
+    {
+        await Estado(400, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2 \r\nok\r\n0\r\n\r\n");
+        var visto = await Estado(200, "POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2 ;e=1\r\nok\r\n0\r\n\r\n");
+        Afirmar.Igual("ok", visto.Texto);
+    }
+
+    public static async Task Http10_con_transfer_encoding_cierra_tras_responder()
+    {
+        using var cliente = await Cliente.Abrir(banco.Puerto);
+        await cliente.Mandar("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n");
+        var visto = await cliente.Respuesta();
+        Afirmar.Igual("close", visto.Cabecera("connection"));
+        Afirmar.Verdad(await cliente.Cerrada(TimeSpan.FromSeconds(2)), "la conexión se cierra");
+    }
 }

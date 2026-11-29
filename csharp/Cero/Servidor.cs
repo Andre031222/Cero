@@ -5,6 +5,9 @@ namespace Cero;
 
 public sealed class Servidor : IDisposable
 {
+    const int ReservaDescriptores = 64;
+    const int MaximoRechazos = 16;
+
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
     readonly Router router = new();
@@ -19,20 +22,29 @@ public sealed class Servidor : IDisposable
     Socket? oyente;
     SemaphoreSlim? cupo;
     Task bucle = Task.CompletedTask;
+    int rechazando;
 
-    public int Puerto { get; private set; }
+    internal int Puerto { get; private set; }
 
-    Servidor Ruta(string verbo, string patron, Func<Peticion, object?> accion)
+    Servidor Ruta(string verbo, string patron, Func<Peticion, Task<object?>?> accion)
     {
         router.Agregar(verbo, patron, accion);
         return this;
     }
+
+    Servidor Ruta(string verbo, string patron, Func<Peticion, object?> accion) =>
+        Ruta(verbo, patron, p => Task.FromResult(accion(p)));
 
     public Servidor Get(string patron, Func<Peticion, object?> accion) => Ruta("GET", patron, accion);
     public Servidor Post(string patron, Func<Peticion, object?> accion) => Ruta("POST", patron, accion);
     public Servidor Put(string patron, Func<Peticion, object?> accion) => Ruta("PUT", patron, accion);
     public Servidor Delete(string patron, Func<Peticion, object?> accion) => Ruta("DELETE", patron, accion);
     public Servidor Patch(string patron, Func<Peticion, object?> accion) => Ruta("PATCH", patron, accion);
+    public Servidor Get(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("GET", patron, accion);
+    public Servidor Post(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("POST", patron, accion);
+    public Servidor Put(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("PUT", patron, accion);
+    public Servidor Delete(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("DELETE", patron, accion);
+    public Servidor Patch(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("PATCH", patron, accion);
 
     public Servidor Direccion(string ip)
     {
@@ -67,7 +79,7 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
-    public Respuesta Responder(Peticion peticion)
+    public async Task<Respuesta> Responder(Peticion peticion)
     {
         if (peticion.Destino == "*")
             return Respuesta.Vacia(200).Con("Allow", string.Join(", ", Http1.Metodos));
@@ -81,7 +93,11 @@ public sealed class Servidor : IDisposable
         peticion.Ruta = resuelto.Patron;
         try
         {
-            return Respuesta.De(resuelto.Accion(peticion));
+            var tarea = resuelto.Accion(peticion);
+            var valor = tarea is null ? null : await tarea;
+            if (valor is Task)
+                throw new InvalidOperationException("la acción devolvió una Task sin esperarla: escríbela con async y await");
+            return Respuesta.De(valor);
         }
         catch (Rechazo rechazo)
         {
@@ -94,7 +110,7 @@ public sealed class Servidor : IDisposable
         }
     }
 
-    public int Arrancar(int puerto = 0)
+    internal void Arrancar(int puerto = 0)
     {
         if (oyente is not null)
             throw new InvalidOperationException("el servidor ya escucha");
@@ -115,15 +131,23 @@ public sealed class Servidor : IDisposable
             socket.Dispose();
             throw;
         }
+        var tope = Tope();
         ThreadPool.GetMinThreads(out var hilos, out var puertos);
-        var necesarios = maximoConexiones + Environment.ProcessorCount;
-        if (hilos < necesarios)
-            ThreadPool.SetMinThreads(necesarios, puertos);
+        if (hilos < tope + Environment.ProcessorCount)
+            ThreadPool.SetMinThreads(tope + Environment.ProcessorCount, puertos);
         oyente = socket;
         Puerto = ((IPEndPoint)socket.LocalEndPoint!).Port;
-        cupo = new SemaphoreSlim(maximoConexiones);
+        cupo = new SemaphoreSlim(tope);
         bucle = Aceptar(socket, cupo);
-        return Puerto;
+    }
+
+    int Tope()
+    {
+        if (Descriptores.Limite() is not { } limite || limite - ReservaDescriptores - MaximoRechazos >= maximoConexiones)
+            return maximoConexiones;
+        var tope = (int)Math.Max(1, limite - ReservaDescriptores - MaximoRechazos);
+        Console.Error.WriteLine($"cero: el tope de conexiones baja de {maximoConexiones} a {tope}, porque el proceso solo puede abrir {limite} descriptores");
+        return tope;
     }
 
     public void Escuchar(int? puerto = null)
@@ -168,16 +192,28 @@ public sealed class Servidor : IDisposable
             }
             if (cupo.Wait(0))
                 _ = Task.Run(() => Atender(conexion, cupo));
-            else
+            else if (Interlocked.Increment(ref rechazando) <= MaximoRechazos)
                 _ = Task.Run(() => Lleno(conexion));
+            else
+            {
+                Interlocked.Decrement(ref rechazando);
+                conexion.Dispose();
+            }
         }
     }
 
     async Task Lleno(Socket socket)
     {
         using var cierre = parada.Token.Register(socket.Dispose);
-        using (socket)
+        try
+        {
             await new Conexion(socket, espera).Rechazar(Respuesta.Texto("demasiadas conexiones", 503), TimeSpan.FromMilliseconds(50));
+        }
+        finally
+        {
+            socket.Dispose();
+            Interlocked.Decrement(ref rechazando);
+        }
     }
 
     async Task Atender(Socket socket, SemaphoreSlim cupo)
@@ -240,13 +276,13 @@ public sealed class Servidor : IDisposable
         var seguir = Persistente(peticion);
         var modo = !seguir ? "close" : peticion.Version == "HTTP/1.0" ? "keep-alive" : null;
         var sinCuerpo = peticion.Verbo == "HEAD";
-        var respuesta = Responder(peticion);
+        var respuesta = await Responder(peticion);
         byte[] cabeza;
         try
         {
             cabeza = respuesta.Cabeza(modo);
         }
-        catch (InvalidOperationException fallo)
+        catch (Exception fallo)
         {
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta imposible de enviar: {fallo.Message}");
             respuesta = Respuesta.Texto("error interno", 500);
@@ -262,6 +298,8 @@ public sealed class Servidor : IDisposable
     static bool Persistente(Peticion peticion)
     {
         var tokens = (peticion.Cabecera("connection") ?? "").Split(',').Select(t => t.Trim().ToLowerInvariant());
-        return peticion.Version == "HTTP/1.1" ? !tokens.Contains("close") : tokens.Contains("keep-alive");
+        if (peticion.Version == "HTTP/1.1")
+            return !tokens.Contains("close");
+        return tokens.Contains("keep-alive") && peticion.Cabecera("transfer-encoding") is null;
     }
 }
