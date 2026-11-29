@@ -519,9 +519,10 @@ HTTP/2 leían a la vez del mismo socket. Ahora el cuerpo se lee entero antes del
 del manejador, y HTTP/2 empieza por lo que el lector tenía y sigue con el socket (`H2-056`).
 
 Y hay casos en los que ya no se cambia, y la petición se atiende por HTTP/1.1 como si no llevara
-`Upgrade`: una petición HTTP/1.0 o un `Upgrade` que, juntas sus líneas, no es solo `h2c`
-(`H2-057`); un `HTTP2-Settings` repetido, que no es base64url, que lleva relleno o cuya carga no
-mide un múltiplo de seis octetos (`H2-058`); una conexión con TLS, donde h2 se acuerda por ALPN
+`Upgrade`: una petición HTTP/1.0, un `Upgrade` que, juntas sus líneas, no es solo `h2c`, o un
+`Connection` que no nombra `Upgrade` y `HTTP2-Settings` (`H2-057`); un `HTTP2-Settings` que falta,
+vacío, repetido, que no es base64url, que lleva relleno o cuya carga no mide un múltiplo de seis
+octetos (`H2-058`); una conexión con TLS, donde h2 se acuerda por ALPN
 (`H2-059`), y un cuerpo de más de 65 535 octetos, la ventana inicial de un flujo, que llega entero
 al manejador (`H2-060`). Antes se guardaban hasta 10 MiB por conexión mientras se esperaba un
 preámbulo que el cliente podía no mandar nunca. Java aceptaba casi todos; C++ ya rechazaba la
@@ -529,7 +530,7 @@ mayoría, salvo un `HTTP2-Settings` con un último grupo de un solo carácter o 
 aceptaba `h2c, websocket`, el relleno y cualquier cuerpo.
 
 Un `HTTP2-Settings` bien formado con un valor imposible, como `ENABLE_PUSH` a 2, recibe tras el
-101 los SETTINGS del servidor y GOAWAY PROTOCOL_ERROR (`H2-061`). Java cerraba la conexión sin
+101 los SETTINGS del servidor y, cuando llega el preámbulo, GOAWAY PROTOCOL_ERROR (`H2-061`). Java cerraba la conexión sin
 decir nada y la excepción salía por la salida de errores, una vez por petición; PHP no cambiaba y
 atendía la petición por HTTP/1.1. `H2-056` a `H2-061` no aplican a Rust, que no tiene el cambio
 por `Upgrade: h2c`. El contrato pasa de 183 requisitos a 189.
