@@ -164,6 +164,18 @@ Sin marca, pero con dos formas de hacer lo mismo y para decidir antes de la 1.0:
   (`usuario()`, `autenticado()`, `fallo()`) para lo mismo que `Context` llama `principal()` y
   `authenticated()`.
 
+### Java: lo que corrigió la revisión de seguridad de `cero-core` y `cero-data`
+
+Cada punto cambia un comportamiento que alguien podía estar usando:
+
+- **`OAuth` compara el emisor entero.** Antes bastaba con que empezara igual, así que
+  `https://accounts.google.com.otro.dominio` pasaba. Microsoft exige
+  `https://login.microsoftonline.com/{tid}/v2.0` con el `tid` del propio token, y
+  `OAuth.microsoft(id, secreto, vuelta, "inquilino", ...)` o `.inquilinos(...)` limitan a esos
+  inquilinos; su `sujeto()` es ahora `tid/sub`, porque `sub` solo es único dentro de un inquilino.
+  Un `id_token` sin `exp`, o con `nbf` o `iat` por venir (30 s de holgura), se rechaza.
+  `comoPrincipal()` usa el correo solo si `email_verified` es verdadero; si no, el sujeto.
+
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
 Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un

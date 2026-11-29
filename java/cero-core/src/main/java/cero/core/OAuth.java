@@ -27,6 +27,8 @@ public final class OAuth {
 
     private static final long VIDA_CLAVES_MILLIS = 10 * 60_000L;
 
+    private static final long HOLGURA_SEGUNDOS = 30;
+
     private record Claves(List<?> juego, long expira) {
     }
 
@@ -35,37 +37,43 @@ public final class OAuth {
     private final String secreto;
     private final String redireccion;
     private final List<String> alcances;
+    private final List<String> inquilinos;
 
     private OAuth(Proveedor proveedor, String idCliente, String secreto,
-                  String redireccion, List<String> alcances) {
+                  String redireccion, List<String> alcances, List<String> inquilinos) {
         this.proveedor = proveedor;
         this.idCliente = requerido(idCliente, "idCliente");
         this.secreto = requerido(secreto, "secreto");
         this.redireccion = requerido(redireccion, "redireccion");
         this.alcances = alcances;
+        this.inquilinos = inquilinos;
     }
 
     public static OAuth google(String idCliente, String secreto, String redireccion) {
         return new OAuth(Proveedor.GOOGLE, idCliente, secreto, redireccion,
-                List.of("openid", "email", "profile"));
+                List.of("openid", "email", "profile"), List.of());
     }
 
-    public static OAuth microsoft(String idCliente, String secreto, String redireccion) {
+    public static OAuth microsoft(String idCliente, String secreto, String redireccion, String... inquilinos) {
         return new OAuth(Proveedor.MICROSOFT, idCliente, secreto, redireccion,
-                List.of("openid", "email", "profile"));
+                List.of("openid", "email", "profile"), List.of(inquilinos));
     }
 
     public static OAuth github(String idCliente, String secreto, String redireccion) {
-        return new OAuth(Proveedor.GITHUB, idCliente, secreto, redireccion, List.of("read:user", "user:email"));
+        return new OAuth(Proveedor.GITHUB, idCliente, secreto, redireccion, List.of("read:user", "user:email"), List.of());
     }
 
     public static OAuth de(Proveedor proveedor, String idCliente, String secreto,
                            String redireccion, String... alcances) {
-        return new OAuth(proveedor, idCliente, secreto, redireccion, List.of(alcances));
+        return new OAuth(proveedor, idCliente, secreto, redireccion, List.of(alcances), List.of());
     }
 
     public OAuth alcances(String... valores) {
-        return new OAuth(proveedor, idCliente, secreto, redireccion, List.of(valores));
+        return new OAuth(proveedor, idCliente, secreto, redireccion, List.of(valores), inquilinos);
+    }
+
+    public OAuth inquilinos(String... valores) {
+        return new OAuth(proveedor, idCliente, secreto, redireccion, alcances, List.of(valores));
     }
 
     public Salida autorizar(Context contexto) {
@@ -195,19 +203,30 @@ public final class OAuth {
             throw new OAuthException("el id_token es para otra aplicación: " + audiencia);
         }
         String emisor = texto(cuerpo.get("iss"));
-        if (emisor == null || !proveedor.emisorValido(emisor)) {
+        String inquilino = texto(cuerpo.get("tid"));
+        if (emisor == null || !proveedor.emisorValido(emisor, inquilino)
+                || (!inquilinos.isEmpty() && !inquilinos.contains(inquilino))) {
             throw new OAuthException("emisor inesperado: " + emisor);
         }
-        Object caduca = cuerpo.get("exp");
-        if (caduca instanceof Number cuando
-                && Instant.ofEpochSecond(cuando.longValue()).isBefore(Instant.now())) {
-            throw new OAuthException("el id_token está caducado");
+        long ahora = Instant.now().getEpochSecond();
+        if (!(cuerpo.get("exp") instanceof Number caduca) || caduca.longValue() + HOLGURA_SEGUNDOS < ahora) {
+            throw new OAuthException("el id_token está caducado o no dice cuándo caduca");
+        }
+        for (String desde : List.of("nbf", "iat")) {
+            if (cuerpo.get(desde) instanceof Number cuando && cuando.longValue() - HOLGURA_SEGUNDOS > ahora) {
+                throw new OAuthException("el id_token todavía no vale: " + desde);
+            }
+        }
+        if (texto(cuerpo.get("sub")) == null) {
+            throw new OAuthException("el id_token no trae sub");
         }
     }
 
-    private static Identidad identidadDe(Map<?, ?> cuerpo) {
+    private Identidad identidadDe(Map<?, ?> cuerpo) {
+        String sujeto = texto(cuerpo.get("sub"));
+        String inquilino = texto(cuerpo.get("tid"));
         return new Identidad(
-                texto(cuerpo.get("sub")),
+                proveedor.emisor().contains("{tid}") ? inquilino + "/" + sujeto : sujeto,
                 texto(cuerpo.get("email")),
                 Boolean.TRUE.equals(cuerpo.get("email_verified")),
                 texto(cuerpo.get("name")),
@@ -315,7 +334,7 @@ public final class OAuth {
                             String nombre, String foto, String accessToken, String idToken) {
 
         public Principal comoPrincipal(String... roles) {
-            return Principal.of(correo != null ? correo : sujeto, roles);
+            return Principal.of(correo != null && correoVerificado ? correo : sujeto, roles);
         }
     }
 
@@ -339,7 +358,7 @@ public final class OAuth {
                 "https://login.microsoftonline.com/common/oauth2/v2.0/token",
                 "https://login.microsoftonline.com/common/discovery/v2.0/keys",
                 "https://graph.microsoft.com/oidc/userinfo",
-                "https://login.microsoftonline.com",
+                "https://login.microsoftonline.com/{tid}/v2.0",
                 false);
 
         public static final Proveedor GITHUB = new Proveedor("github",
@@ -350,13 +369,14 @@ public final class OAuth {
                 null,
                 false);
 
-        boolean emisorValido(String recibido) {
+        boolean emisorValido(String recibido, String inquilino) {
             if (emisor == null) {
                 return false;
             }
-            return recibido.equals(emisor)
-                    || recibido.equals(emisor.replace("https://", ""))
-                    || recibido.startsWith(emisor);
+            if (emisor.contains("{tid}")) {
+                return inquilino != null && recibido.equals(emisor.replace("{tid}", inquilino));
+            }
+            return recibido.equals(emisor) || recibido.equals(emisor.replace("https://", ""));
         }
     }
 

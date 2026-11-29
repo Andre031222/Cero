@@ -227,6 +227,58 @@ final class AutenticacionTests {
             Check.raises("firma manipulada se rechaza", OAuth.OAuthException.class,
                     () -> cliente.verificarIdToken(manipulado));
 
+            long dentroDeUnaHora = Instant.now().plusSeconds(3600).getEpochSecond();
+            String prefijoAjeno = firmar(privada, kid, Map.of(
+                    "iss", "https://accounts.google.com.malo.pe", "aud", idCliente,
+                    "sub", "1", "exp", dentroDeUnaHora));
+            Check.raises("un emisor que solo empieza igual se rechaza", OAuth.OAuthException.class,
+                    () -> cliente.verificarIdToken(prefijoAjeno));
+            String sinCaducidad = firmar(privada, kid, Map.of(
+                    "iss", "https://accounts.google.com", "aud", idCliente, "sub", "1"));
+            Check.raises("un token sin exp se rechaza", OAuth.OAuthException.class,
+                    () -> cliente.verificarIdToken(sinCaducidad));
+            String futuro = firmar(privada, kid, Map.of(
+                    "iss", "https://accounts.google.com", "aud", idCliente, "sub", "1",
+                    "exp", dentroDeUnaHora, "nbf", dentroDeUnaHora - 600));
+            Check.raises("un token con nbf por venir se rechaza", OAuth.OAuthException.class,
+                    () -> cliente.verificarIdToken(futuro));
+            String emitidoDespues = firmar(privada, kid, Map.of(
+                    "iss", "https://accounts.google.com", "aud", idCliente, "sub", "1",
+                    "exp", dentroDeUnaHora, "iat", dentroDeUnaHora - 600));
+            Check.raises("un token emitido en el futuro se rechaza", OAuth.OAuthException.class,
+                    () -> cliente.verificarIdToken(emitidoDespues));
+            String sinVerificar = firmar(privada, kid, Map.of(
+                    "iss", "https://accounts.google.com", "aud", idCliente, "sub", "77",
+                    "email", "jefe@example.org", "email_verified", false, "exp", dentroDeUnaHora));
+            Check.equal("un correo sin verificar no es el Principal",
+                    cliente.verificarIdToken(sinVerificar).comoPrincipal().id(), "77");
+
+            var microsoft = new OAuth.Proveedor("microsoft-de-prueba",
+                    base + "/auth", base + "/token", base + "/certs", base + "/userinfo",
+                    "https://login.microsoftonline.com/{tid}/v2.0", false);
+            OAuth inquilino = OAuth.de(microsoft, idCliente, "secreto", "https://miapp.pe/volver", "openid")
+                    .inquilinos("inquilino-1");
+            String delInquilino = firmar(privada, kid, Map.of(
+                    "iss", "https://login.microsoftonline.com/inquilino-1/v2.0", "tid", "inquilino-1",
+                    "aud", idCliente, "sub", "abc", "exp", dentroDeUnaHora));
+            Check.equal("Microsoft: el sujeto lleva el inquilino",
+                    inquilino.verificarIdToken(delInquilino).sujeto(), "inquilino-1/abc");
+            String otroInquilino = firmar(privada, kid, Map.of(
+                    "iss", "https://login.microsoftonline.com/inquilino-2/v2.0", "tid", "inquilino-2",
+                    "aud", idCliente, "sub", "abc", "exp", dentroDeUnaHora));
+            Check.raises("Microsoft: un inquilino fuera de la lista se rechaza", OAuth.OAuthException.class,
+                    () -> inquilino.verificarIdToken(otroInquilino));
+            String tidCambiado = firmar(privada, kid, Map.of(
+                    "iss", "https://login.microsoftonline.com/inquilino-2/v2.0", "tid", "inquilino-1",
+                    "aud", idCliente, "sub", "abc", "exp", dentroDeUnaHora));
+            Check.raises("Microsoft: el emisor tiene que ser el de su tid", OAuth.OAuthException.class,
+                    () -> inquilino.verificarIdToken(tidCambiado));
+            String colgado = firmar(privada, kid, Map.of(
+                    "iss", "https://login.microsoftonline.com/inquilino-1/v2.0/malo", "tid", "inquilino-1",
+                    "aud", idCliente, "sub", "abc", "exp", dentroDeUnaHora));
+            Check.raises("Microsoft: un emisor con algo detrás se rechaza", OAuth.OAuthException.class,
+                    () -> inquilino.verificarIdToken(colgado));
+
             estadoEnSesion(cliente);
             clavesEnCache(cliente, quien.idToken());
         } finally {
