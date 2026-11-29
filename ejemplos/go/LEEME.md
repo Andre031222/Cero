@@ -76,15 +76,15 @@ go test -v ./...
 
 ## Memoria
 
-En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **4,6 MiB de
-memoria residente** (4704, 4736 y 4848 KB en tres arranques). Tras una petición sube a 4,9 MiB
-(5008, 5040 y 5168 KB). El binario pesa 4 171 362 bytes. Medido en macOS 26.6.2
-sobre arm64, con Go 1.26.4:
+En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,4 MiB de
+memoria residente** (5632, 5440 y 5632 KB en tres arranques). Tras una petición sube a 6,0 MiB
+(6176, 5968 y 6176 KB). El binario pesa 4 927 650 bytes. Medido en macOS 27.2.1
+sobre arm64, con Go 1.27.4:
 
 ```bash
 go build -o /tmp/ejemplo .
-PUERTO=18080 /tmp/ejemplo & P=$!; sleep 1; ps -o rss= -p $P; kill $P
+PUERTO=23080 /tmp/ejemplo & P=$!; sleep 1; ps -o rss= -p $P; kill $P
 ```
 
-Es más que Rust y C++, que no llevan recolector ni planificador de goroutines, y menos que Python y
-Java.
+Es más que Rust y C++, que no llevan recolector ni planificador de goroutines, y menos que Python,
+PHP y Java.

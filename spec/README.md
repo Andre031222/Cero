@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
 **Estado: 0.2. Manda en lo que cubre.** 183 requisitos numerados. Rust los pasa todos y Java
-los 182 primeros; el último, `HTTP-027`, lo pasan también C++ y Python, y Java todavía no. En las áreas que
+los 182 primeros; el último, `HTTP-027`, lo pasan también C++, Python, PHP y Go, y Java todavía no. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -95,7 +95,7 @@ igual de ciego.
 | `c++/` | 23 de 23 | 15 de 15 | 145 de 146 | los 176 aplicables |
 | `python/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
 | `php/` | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
-| `go/` | 23 de 23 | 3 de 3, los de HTTP/1.1 | no aplica: sin HTTP/2 | 42 citados en pruebas |
+| `go/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
 
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.

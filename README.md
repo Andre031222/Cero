@@ -30,7 +30,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 |---|---|---|---|
 | [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 1,7 MiB |
 | [C++](ejemplos/c++/) | `FetchContent_Declare(cero GIT_REPOSITORY https://github.com/Andre031222/Cero GIT_TAG main SOURCE_SUBDIR c++)` | `cmake -S . -B build && cmake --build build && ./build/hola` | 1,6 MiB |
-| [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 4,6 MiB |
+| [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 5,4 MiB |
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [Java](ejemplos/java/) | `dev.ginit.cero:cero-core:0.8.0` desde Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
@@ -118,7 +118,7 @@ Tres principios:
 | [C++](c++/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 175 de 175 aplicables |
 | [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
 | [PHP](php/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 177 de 177 aplicables |
-| [Go](go/) | en marcha, hito 1 | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 42 citados en pruebas |
+| [Go](go/) | en marcha, hito 1 | 23 de 23 | 7 de 7, sin HTTP/2 | todavía no | 43 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 11 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -134,7 +134,7 @@ Tres principios:
   `RUT-037`); de ahí 177 y no 182. Lo cubren 455 pruebas propias, y se distribuye como la carpeta
   `php/` o como un solo `cero.phar` (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
-  `HTTP-001` a `HTTP-026`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
+  `HTTP-001` a `HTTP-027`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es

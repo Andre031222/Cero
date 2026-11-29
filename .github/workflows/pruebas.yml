@@ -408,8 +408,8 @@ jobs:
           N=$(grep -rhoiE --include='*_test.go' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' . \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 42 ]; then
-            echo "::error::Las pruebas de Go citan $N requisitos; eran 42."
+          if [ "$N" -lt 43 ]; then
+            echo "::error::Las pruebas de Go citan $N requisitos; eran 43."
             exit 1
           fi
 
