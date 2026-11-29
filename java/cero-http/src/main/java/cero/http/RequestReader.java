@@ -64,7 +64,7 @@ final class RequestReader {
             origen = barra < 0 ? "/" : target.substring(barra);
             headers = readHeaders();
             headers.set("Host", autoridad);
-        } else if (target.charAt(0) != '/') {
+        } else if (target.isEmpty() || target.charAt(0) != '/') {
             throw new HttpException(400, "destino inválido: " + target);
         } else {
             origen = target;

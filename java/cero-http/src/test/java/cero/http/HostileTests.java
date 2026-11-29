@@ -239,6 +239,8 @@ final class HostileTests {
 
             Check.equal("las " + entradas.length + " entradas malformadas se manejan sin excepción",
                     sinCaida, entradas.length);
+            Check.that("un destino vacío recibe 400 y no tumba el hilo de la conexión",
+                    Fixture.raw(server.port(), "GET  HTTP/1.1\r\n\r\n").startsWith("HTTP/1.1 400"));
 
             Check.that("el servidor sigue en pie después del fuzzing",
                     Fixture.raw(server.port(),
