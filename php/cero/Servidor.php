@@ -4,6 +4,8 @@ namespace Cero;
 
 use Closure;
 use InvalidArgumentException;
+use ReflectionFunction;
+use ReflectionNamedType;
 use RuntimeException;
 use Throwable;
 
@@ -13,14 +15,14 @@ const SELECT = 1000;
 
 final class Servidor
 {
-    public float $espera = 30;
-    public float $plazoCabecera = 10;
-    public float $plazoCuerpo = 60;
-    public float $inactividad = 10;
-    public int $limiteCuerpo = CUERPO;
-    public int $maximoConexiones = 256;
-    public int $respuestasEnVuelo = 32 << 20;
-    public ?int $memoria = null;
+    public private(set) float $espera = 30;
+    public private(set) float $plazoCabecera = 10;
+    public private(set) float $plazoCuerpo = 60;
+    public private(set) float $inactividad = 10;
+    public private(set) int $limiteCuerpo = CUERPO;
+    public private(set) int $maximoConexiones = 256;
+    public private(set) int $respuestasEnVuelo = 32 << 20;
+    public private(set) ?int $memoria = null;
     public int $enVuelo = 0;
     private int $recogido = 0;
     private string $direccion = '127.0.0.1';
@@ -37,8 +39,8 @@ final class Servidor
     private ?Closure $cadena = null;
     private ?Almacen $sesiones = null;
     private ?Tls $tls = null;
-    public readonly Guardia $guardia;
-    public readonly Gzip $gzip;
+    private readonly Guardia $guardia;
+    private readonly Gzip $gzip;
 
     public function __construct(private readonly Router $router = new Router())
     {
@@ -141,11 +143,12 @@ final class Servidor
         return $this;
     }
 
-    public function topes(?int $cuerpo = null, ?int $conexiones = null, ?int $memoria = null): self
+    public function topes(?int $cuerpo = null, ?int $conexiones = null, ?int $memoria = null, ?int $respuestas = null): self
     {
         $this->limiteCuerpo = $cuerpo ?? $this->limiteCuerpo;
         $this->maximoConexiones = $conexiones ?? $this->maximoConexiones;
         $this->memoria = $memoria ?? $this->memoria;
+        $this->respuestasEnVuelo = $respuestas ?? $this->respuestasEnVuelo;
         return $this;
     }
 
@@ -194,9 +197,13 @@ final class Servidor
         return $this;
     }
 
-    public function manejar(string $clase, callable $manejador): self
+    public function manejar(callable $manejador): self
     {
-        $this->manejadores[] = [$clase, $manejador(...)];
+        $tipo = ((new ReflectionFunction($manejador(...)))->getParameters()[0] ?? null)?->getType();
+        if (!$tipo instanceof ReflectionNamedType || !is_a($tipo->getName(), Throwable::class, true)) {
+            throw new InvalidArgumentException('el manejador dice qué excepción atiende con el tipo de su primer parámetro, como fn(NoEncontrado $e)');
+        }
+        $this->manejadores[] = [$tipo->getName(), $manejador(...)];
         return $this;
     }
 
@@ -397,8 +404,9 @@ final class Servidor
         $this->tls?->comprobar();
     }
 
-    public function escuchar(int $puerto): never
+    public function escuchar(?int $puerto = null): never
     {
+        $puerto ??= puerto_del_entorno();
         $this->validar();
         if ($this->tls?->expuesta()) {
             ($this->registro ??= new Registro())->escribir('AVISO', 'cero', 'la clave TLS la pueden leer otros usuarios del sistema: conviene dejarla en 600');
@@ -569,6 +577,18 @@ final class Servidor
 function servidor(): Servidor
 {
     return new Servidor();
+}
+
+function puerto_del_entorno(): int
+{
+    $valor = getenv('PUERTO');
+    if ($valor === false || $valor === '') {
+        return 8080;
+    }
+    if (!preg_match('/^[0-9]{1,5}$/', $valor) || (int) $valor > 65535) {
+        throw new InvalidArgumentException("PUERTO tiene que ser un número de 0 a 65535, y es '$valor'");
+    }
+    return (int) $valor;
 }
 
 function reloj(): float

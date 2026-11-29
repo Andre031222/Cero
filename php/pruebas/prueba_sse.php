@@ -290,7 +290,7 @@ function prueba_sse_por_http2_respeta_las_respuestas_en_vuelo_de_la_conexion(): 
 {
     $o = new Oyentes();
     $servidor = $o->servidor();
-    $servidor->respuestasEnVuelo = 1 << 20;
+    $servidor->topes(respuestas: 1 << 20);
     $par = new Par($servidor, ajuste(4, 0));
     for ($id = 1; $id < 20; $id += 2) {
         $par->mandar(cab($id, bloque('/e')));

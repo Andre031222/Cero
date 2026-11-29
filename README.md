@@ -129,7 +129,7 @@ Tres principios:
   retiran cita `SES-011` y `SES-013`, que ya probaba, y no los cinco de `RUT-`; de ahí 122.
 - **PHP** cumple los 177 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
-  `RUT-037`); de ahí 177 y no 182. Lo cubren 452 pruebas propias, y se distribuye como la carpeta
+  `RUT-037`); de ahí 177 y no 182. Lo cubren 455 pruebas propias, y se distribuye como la carpeta
   `php/` o como un solo `cero.phar` (`php -d phar.readonly=0 php/empaquetar.php`).
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le

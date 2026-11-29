@@ -2,7 +2,7 @@
 
 use Cero\Conexion;
 use Cero\Peticion;
-use function Cero\servidor;
+use function Cero\{puerto_del_entorno, servidor};
 
 function prueba_http_001_origin_form(): void
 {
@@ -169,6 +169,32 @@ function prueba_http_025_plazos_y_topes_a_cero_o_negativos_no_arrancan(): void
     lanza(InvalidArgumentException::class, fn() => eco()->topes(cuerpo: 0)->escuchar($puerto), 'tope del cuerpo');
     lanza(InvalidArgumentException::class, fn() => eco()->plazos(cabecera: -1)->escuchar($puerto), 'plazo de cabecera');
     cierto(@stream_socket_client("tcp://127.0.0.1:$puerto", $e, $m, 0.2) === false, 'nadie llegó a escuchar');
+}
+
+function prueba_http_escuchar_sin_puerto_lo_toma_de_puerto_o_usa_8080(): void
+{
+    $antes = getenv('PUERTO');
+    try {
+        putenv('PUERTO');
+        igual(8080, puerto_del_entorno(), 'sin PUERTO');
+        putenv('PUERTO=31234');
+        igual(31234, puerto_del_entorno(), 'con PUERTO');
+        foreach (['abc', '-1', '65536', '80 ', '123456'] as $malo) {
+            putenv("PUERTO=$malo");
+            lanza(InvalidArgumentException::class, fn() => eco()->escuchar(), "PUERTO=$malo");
+        }
+    } finally {
+        putenv($antes === false ? 'PUERTO' : "PUERTO=$antes");
+    }
+}
+
+function prueba_http_los_limites_solo_se_cambian_con_plazos_y_topes(): void
+{
+    $servidor = servidor()->plazos(espera: 3)->topes(cuerpo: 5, respuestas: 7);
+    igual([3.0, 5, 7], [$servidor->espera, $servidor->limiteCuerpo, $servidor->respuestasEnVuelo]);
+    lanza(Error::class, function () use ($servidor) {
+        $servidor->limiteCuerpo = 1;
+    }, 'no se asignan desde fuera');
 }
 
 function prueba_http_026_cuerpo_de_mas_recibe_413_sin_esperarlo(): void

@@ -159,11 +159,6 @@ final class Recibida
         return $nodo;
     }
 
-    public function ok(): self
-    {
-        return $this->es(200);
-    }
-
     public function es(int $estado): self
     {
         return $this->estado === $estado ? $this : throw $this->fallo("estado $estado", (string) $this->estado);

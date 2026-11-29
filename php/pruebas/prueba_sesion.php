@@ -391,7 +391,7 @@ function prueba_ses_010_cada_camino_de_salida_emite_la_cookie(): void
             $abrir($p);
             throw new Rechazo(409, 'ya existe');
         })
-        ->manejar(LengthException::class, fn() => 'manejado')
+        ->manejar(fn(LengthException $e) => 'manejado')
         ->porDefecto(function (Peticion $p) use ($abrir) {
             $abrir($p);
             return 'por defecto';

@@ -485,7 +485,7 @@ function prueba_h2_053_lo_que_no_pide_trabajo_no_reinicia_la_inactividad(): void
 function prueba_h2_054_el_presupuesto_de_respuestas_en_vuelo(): void
 {
     $servidor = servidor_h2();
-    $servidor->respuestasEnVuelo = 1000;
+    $servidor->topes(respuestas: 1000);
     $par = new Par($servidor, ajuste(4, 0));
     $par->mandar(cab(1, bloque('/grande')));
     cierto(!$par->h->cerrando, 'una sola respuesta que pasa el presupuesto se admite');
@@ -545,8 +545,7 @@ function prueba_h2_las_respuestas_cuentan_en_el_presupuesto_del_proceso(): void
     igual([200, 200, 503], [$par->respuesta(1)['estado'], $par->respuesta(3)['estado'], $par->respuesta(5)['estado']], 'la tercera ya no cabe en el proceso');
     cierto($servidor->enVuelo <= $servidor->presupuesto(), 'el proceso no pasa de su presupuesto');
     cierto(!$par->h->cerrando, 'y la conexión sigue');
-    $solo = servidor_h2()->topes(memoria: 1 << 19);
-    $solo->respuestasEnVuelo = 1000;
+    $solo = servidor_h2()->topes(memoria: 1 << 19, respuestas: 1000);
     $par = new Par($solo, ajuste(4, 0));
     $par->mandar(cab(1, bloque('/grande')));
     igual(503, $par->respuesta(1)['estado'], 'la excepción de la respuesta sola vale solo si cabe en el proceso');

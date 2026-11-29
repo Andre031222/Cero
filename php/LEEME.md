@@ -9,8 +9,8 @@ responde.
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
 **23 de 23 vectores del banco**, 11 de 11 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 452 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
-son 27 archivos y 6 268 líneas en `cero/`; las pruebas, 23 archivos y 6 920 líneas en
+TLS, 455 pruebas propias y 177 requisitos citados en ellas, todos los aplicables. El framework
+son 27 archivos y 6 280 líneas en `cero/`; las pruebas, 23 archivos y 6 954 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
@@ -50,13 +50,13 @@ php app.php
 require __DIR__ . '/../../php/cero.php';
 
 use Cero\Peticion;
-use function Cero\{json, servidor};
+use function Cero\servidor;
 
 servidor()
     ->get('/', fn() => ['hola' => 'mundo'])
-    ->get('/saludo/{nombre}', fn(Peticion $p) => ['saludo' => 'hola, ' . $p->variable('nombre')])
-    ->post('/eco', fn(Peticion $p) => json($p->json()))
-    ->escuchar((int) (getenv('PUERTO') ?: 8080));
+    ->get('/saludo/{nombre}', fn(string $nombre) => ['saludo' => "hola, $nombre"])
+    ->post('/eco', fn(Peticion $p) => $p->json())
+    ->escuchar();
 ```
 
 ```bash
@@ -74,7 +74,9 @@ $accion)` sirve para cualquier otro verbo. Un patrón mal escrito lanza `Invalid
 al registrarlo, no al resolver (`RUT-006`, `RUT-007`). El ejemplo completo, con su prueba de punta a
 punta y la memoria medida, está en [`ejemplos/php`](../ejemplos/php).
 
-Una acción recibe la `Peticion` y devuelve:
+Una acción pide lo que necesita por el nombre y el tipo de sus parámetros: `fn(string $nombre)`
+recibe la variable `{nombre}` de la ruta, y `fn(Peticion $p)`, la petición entera (ver
+[Despacho](#despacho-tipos-middleware-y-errores)). Devuelve:
 
 | Devuelve | Sale como |
 |---|---|
@@ -84,13 +86,15 @@ Una acción recibe la `Peticion` y devuelve:
 | una `Respuesta` | tal cual: `json`, `texto`, `redirigir` (`RUT-021`) o `new Respuesta($estado, $cabeceras, $cuerpo)` |
 
 `$p->json()` lee el cuerpo con los objetos como `stdClass`, para que `{}` vuelva como `{}` y no como
-`[]`; un JSON mal formado responde 400. Lanzar `new Rechazo(409, 'ya existe')` responde ese estado
+`[]`, y por eso el eco lo devuelve sin envolverlo; un JSON mal formado responde 400. Lanzar `new Rechazo(409, 'ya existe')` responde ese estado
 con ese mensaje (`RUT-026`). Cualquier otra excepción responde 500 con `error interno en GET
 /camino`, sin el mensaje de la excepción, que va al registro (`RUT-024`, `RUT-025`); el registro es
 `STDERR` salvo que se pase otro con `->registro(fn(string $linea) => ...)`.
 
-`escuchar` atiende solo en `127.0.0.1` salvo que se pida otra cosa con `->direccion('0.0.0.0')`.
-Un puerto ocupado es una `RuntimeException` que lo dice.
+`escuchar()` toma el puerto de la variable `PUERTO`, o 8080 si no está, y atiende solo en
+`127.0.0.1` salvo que se pida otra cosa con `->direccion('0.0.0.0')`. `escuchar(9000)` fija el
+puerto sin mirar el entorno. Un `PUERTO` que no es un número de 0 a 65535 es una
+`InvalidArgumentException`, y un puerto ocupado, una `RuntimeException` que lo dice.
 
 ## Despacho: tipos, middleware y errores
 
@@ -103,7 +107,7 @@ servidor()
     ->get('/usuarios/{id}', fn(int $id, int $pagina = 1) => ['id' => $id, 'pagina' => $pagina])
     ->get('/yo', fn(#[Cabecera('X-Cuenta')] ?string $cuenta) => ['cuenta' => $cuenta])
     ->post('/altas', fn(Alta $alta) => ['nombre' => $alta->nombre])
-    ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => json(['error' => $e->getMessage()], 404))
+    ->manejar(fn(NoEncontrado $e) => json(['error' => $e->getMessage()], 404))
     ->porDefecto(fn(Peticion $p) => texto('la aplicación de una sola página'));
 ```
 
@@ -127,8 +131,9 @@ servidor()
   cabecera por `Location`.
 - **Middleware:** `usar(fn(Peticion $p, callable $siguiente))` envuelve en el orden en que se
   declara, también los 404 (`RUT-028`, `RUT-029`). Un `Rechazo` lanzado ahí conserva su estado.
-- **Errores:** `manejar(Clase::class, $manejador)` fija estado y cuerpo para esa excepción y sus
-  hijas (`RUT-027`). Un manejador corre a lo sumo una vez; si falla, 500 sin su mensaje.
+- **Errores:** `manejar(fn(NoEncontrado $e) => ...)` fija estado y cuerpo para la excepción que
+  declara su primer parámetro y sus hijas (`RUT-027`); sin ese tipo no se deja registrar. Un
+  manejador corre a lo sumo una vez; si falla, 500 sin su mensaje.
 - **Por defecto:** `porDefecto` atiende lo no enrutado y pasa por el middleware, pero un verbo no
   admitido sigue siendo 405 (`RUT-030`, `RUT-031`).
 - **Dependencias:** `Dependencias` registra fábricas, da una sola instancia por tipo, resuelve
@@ -179,19 +184,23 @@ no se ha medido todavía.
 
 ## Plazos y topes
 
-| Límite | Defecto | Qué corta |
-|---|---|---|
-| `maximoConexiones` | 256 | la siguiente recibe 503 y se cierra |
-| `plazoCabecera` | 10 s | la línea de petición y las cabeceras, en total: 408. Una conexión que no manda nada se cierra sin responder |
-| `plazoCuerpo` | 60 s | el cuerpo entero, en total: 408 |
-| `espera` | 30 s | sin que el cliente acepte un solo octeto de la respuesta: se cierra |
-| `inactividad` | 10 s | keep-alive sin una petición nueva: se cierra sin responder (`HTTP-024`) |
-| `limiteCuerpo` | 10 MiB | 413 y cierre, sin que corra la acción ni se espere al cuerpo (`HTTP-026`) |
-| `memoria` | la mitad de `memory_limit`, o 512 MiB si es `-1` | 503 y cierre al cuerpo que ya no cabe en el proceso |
+| Límite | Se fija con | Defecto | Qué corta |
+|---|---|---|---|
+| `maximoConexiones` | `topes(conexiones:)` | 256 | la siguiente recibe 503 y se cierra |
+| `plazoCabecera` | `plazos(cabecera:)` | 10 s | la línea de petición y las cabeceras, en total: 408. Una conexión que no manda nada se cierra sin responder |
+| `plazoCuerpo` | `plazos(cuerpo:)` | 60 s | el cuerpo entero, en total: 408 |
+| `espera` | `plazos(espera:)` | 30 s | sin que el cliente acepte un solo octeto de la respuesta: se cierra |
+| `inactividad` | `plazos(inactividad:)` | 10 s | keep-alive sin una petición nueva: se cierra sin responder (`HTTP-024`) |
+| `limiteCuerpo` | `topes(cuerpo:)` | 10 MiB | 413 y cierre, sin que corra la acción ni se espere al cuerpo (`HTTP-026`) |
+| `memoria` | `topes(memoria:)` | la mitad de `memory_limit`, o 512 MiB si es `-1` | 503 y cierre al cuerpo que ya no cabe en el proceso |
+| `respuestasEnVuelo` | `topes(respuestas:)` | 32 MiB | en HTTP/2, lo que una conexión retiene sin enviar: ver [Topes](#topes) |
 
 ```php
 servidor()->plazos(espera: 30, inactividad: 10, cabecera: 10, cuerpo: 60)->topes(cuerpo: 10 << 20, conexiones: 256, memoria: 64 << 20);
 ```
+
+Los límites se leen como propiedades, `$servidor->limiteCuerpo`, pero solo se cambian con `plazos` y
+`topes`.
 
 Un valor de 0 o negativo en cualquiera es una `InvalidArgumentException` en `escuchar`, antes de
 abrir el puerto (`HTTP-025`). `php conforme.php <puerto> <plazo en ms>` usa ese plazo como
@@ -330,7 +339,7 @@ hace esperar a una de dos octetos pedida después—, no en la ejecución.
 Los ajustes del cliente no mueven ninguno: valen para lo que él recibe (`H2-042`). Un SETTINGS
 con el mismo ajuste repetido vale por el último y mueve las ventanas una sola vez: aplicarlos
 uno a uno dejaba a 2 730 entradas por trama recorrer 128 flujos cada una. El presupuesto
-de respuestas se cambia con `$servidor->respuestasEnVuelo = 64 << 20;` y se valida en `escuchar`
+de respuestas se cambia con `->topes(respuestas: 64 << 20)` y se valida en `escuchar`
 como los demás.
 
 ### Memoria y CPU
@@ -500,7 +509,7 @@ $servidor = servidor()->websocket('/chat', function (Socket $s) use ($sala) {
     $s->alCerrar(fn(int $codigo, string $motivo) => $sala->offsetUnset($s));
 });
 $servidor->cada(30, fn() => difundir($sala, 'sigo aquí'));
-$servidor->escuchar(8080);
+$servidor->escuchar();
 ```
 
 `websocket()` es una ruta `GET` más: pasa por la guardia, el middleware y el limitador, así que la
@@ -594,7 +603,7 @@ $reloj = $servidor->cada(60, function () use ($oyentes) {
         $e->enviar(date('c'), 'hora');
     }
 });
-$servidor->escuchar(8080);
+$servidor->escuchar();
 ```
 
 Una acción no puede quedarse escribiendo, porque bloquearía el bucle. Por eso la ruta no devuelve un
@@ -786,7 +795,7 @@ servidor()
         $db->ejecutar('UPDATE existencias SET cantidad = cantidad - 1 WHERE articulo = ?', [$pedido->articulo]);
         return ['id' => $id];
     }))
-    ->escuchar(8080);
+    ->escuchar();
 ```
 
 - **Todo va por sentencias preparadas**, sin emular (`ATTR_EMULATE_PREPARES` en falso): los valores
@@ -1568,7 +1577,7 @@ $servidor = servidor()
 
 $cliente = prueba($servidor);
 $cliente->post('/entrar', ['usuario' => 'ana'])->es(204)->fija('cero_sid');
-$cliente->get('/yo')->ok()->tipo('application/json')->vale('usuario', 'ana');
+$cliente->get('/yo')->es(200)->tipo('application/json')->vale('usuario', 'ana');
 $cliente->get('/nada')->es(404);
 echo $cliente->get('/')->json('hola');
 ```
@@ -1671,7 +1680,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 452 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 455 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php

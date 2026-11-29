@@ -29,14 +29,14 @@ function prueba_cliente_lee_estado_cabeceras_y_json(): void
     igual('mundo', $r->json('hola'));
     igual('y', $r->json('lista.2.x'));
     igual(null, $r->json('no.esta'));
-    $r->ok()->tipo('application/json')->contiene('mundo')->vale('lista.0', 1)->vale('lista.1', 2.5)->vale('lista.0', 1.0);
+    $r->es(200)->tipo('application/json')->contiene('mundo')->vale('lista.0', 1)->vale('lista.1', 2.5)->vale('lista.0', 1.0);
 }
 
 function prueba_cliente_manda_json_formulario_y_cabeceras(): void
 {
     $cliente = prueba(app_de_prueba());
     $cliente->post('/eco', ['a' => 'ñ', 'b' => [1]])->es(201)->vale('a', 'ñ')->vale('b.0', 1);
-    $cliente->formulario('/form', ['nombre' => 'ana maría'])->ok()->contiene('ana maría');
+    $cliente->formulario('/form', ['nombre' => 'ana maría'])->es(200)->contiene('ana maría');
     $cliente->cabecera('X-Quien', 'luis')->get('/cabecera')->contiene('luis');
     $cliente->get('/nada')->es(404);
     $cliente->get('/falla')->es(500)->contiene('error interno en GET /falla');
@@ -49,7 +49,7 @@ function prueba_cliente_lee_un_estatico_grande_entero(): void
     $contenido = random_bytes(300000);
     file_put_contents("$carpeta/a.bin", $contenido);
     try {
-        $r = prueba(servidor()->estaticos('/s', $carpeta))->get('/s/a.bin')->ok();
+        $r = prueba(servidor()->estaticos('/s', $carpeta))->get('/s/a.bin')->es(200);
         igual($contenido, $r->cuerpo(), 'el cuerpo llega entero');
     } finally {
         unlink("$carpeta/a.bin");
@@ -73,7 +73,7 @@ function prueba_cliente_falla_con_un_mensaje_que_dice_que_paso(): void
 {
     $r = prueba(app_de_prueba())->get('/nada');
     foreach ([
-        fn() => $r->ok(),
+        fn() => $r->es(200),
         fn() => $r->tipo('application/json'),
         fn() => $r->trae('X-No', 'si'),
         fn() => $r->contiene('mundo'),

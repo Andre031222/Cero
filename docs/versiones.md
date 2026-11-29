@@ -182,7 +182,7 @@ ahora solo se hace entre peticiones.
 `php/`, con PHP 8.5 en la línea de órdenes y lo que trae dentro: HTTP/1.1 y HTTP/2, en claro y sobre
 TLS, ruteo y despacho, sesiones, seguridad, observabilidad, estáticos, subidas y gzip, WebSocket y
 eventos del servidor, y datos sobre PDO. 23 de 23 vectores del banco, 11 de 11 ataques, h2spec 145
-de 146 y 177 requisitos citados, todos los aplicables, en 452 pruebas. Se usa como los otros:
+de 146 y 177 requisitos citados, todos los aplicables, en 455 pruebas. Se usa como los otros:
 `cero new mi-api --lenguaje php`, un solo `cero.phar` con `php -d phar.readonly=0
 php/empaquetar.php`, `Prueba` para probar una aplicación sin socket, y su trabajo en la integración
 continua y en `./cero verificar`. La aplicación se arma con funciones del espacio `Cero`, sin
@@ -283,6 +283,26 @@ Lo que sigue sin tope en Rust, igual que en C++: no hay plazo para la petición 
 lectura tiene `inactividad`, 120 s por omisión, así que un cliente que manda un octeto cada 119 s
 retiene su conexión y su hilo sin fin, y tampoco hay tope de conexiones por cliente. Arreglarlo
 pide un requisito nuevo y un campo nuevo en `Plazos`, que es público.
+
+### PHP: la ley de la simplicidad
+
+PHP no se había publicado, así que estos cambios no rompen a nadie; se anotan para quien siguiera la
+rama:
+
+- **`escuchar()` sin argumentos** toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`. Un
+  `PUERTO` que no es un número de 0 a 65535 es `InvalidArgumentException`. `escuchar(9000)` sigue
+  fijando el puerto.
+- **El ejemplo pide la variable de ruta por su nombre,** `fn(string $nombre)`, y el eco devuelve
+  `$p->json()` sin envolverlo en `json()`: un objeto o una lista ya salen como JSON.
+- **`manejar(fn(NoEncontrado $e) => ...)`** toma la excepción del tipo del primer parámetro, en vez de
+  escribirla dos veces con `manejar(NoEncontrado::class, ...)`. Un manejador sin ese tipo no se deja
+  registrar.
+- **Los límites solo se cambian con `plazos()` y `topes()`.** `$servidor->limiteCuerpo` y los demás
+  se siguen leyendo, pero ya no se asignan desde fuera; `respuestasEnVuelo`, que solo se asignaba,
+  pasa a `topes(respuestas: ...)`. `$servidor->guardia` y `$servidor->gzip` dejan de ser públicos: la
+  seguridad se configura con `cabeceras()`, `cors()`, `csrf()` y `limitador()`, y gzip con
+  `comprimir()`.
+- **`Recibida::ok()` se va:** era `es(200)` con otro nombre.
 
 ---
 

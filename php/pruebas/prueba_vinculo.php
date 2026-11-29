@@ -129,20 +129,27 @@ function prueba_rut_022_la_descarga_sanea_el_nombre(): void
 function prueba_rut_027_un_manejador_fija_estado_y_cuerpo(): void
 {
     $s = callado()->get('/u/{id}', fn(int $id) => throw new NoEncontrado("usuario $id"))
-        ->manejar(NoEncontrado::class, fn(NoEncontrado $e) => json(['error' => $e->getMessage()], 404))
+        ->manejar(fn(NoEncontrado $e) => json(['error' => $e->getMessage()], 404))
         ->get('/sub', fn() => throw new LogicException('x'))
-        ->manejar(RuntimeException::class, fn() => texto('general', 503));
+        ->manejar(fn(RuntimeException $e) => texto('general', 503));
     $r = pedir($s, 'GET', '/u/7');
     igual(404, $r->estado);
     igual(['error' => 'usuario 7'], json_de($r));
     igual(500, pedir($s, 'GET', '/sub')->estado, 'sin manejador para LogicException');
 }
 
+function prueba_un_manejador_sin_el_tipo_de_su_excepcion_no_se_registra(): void
+{
+    foreach ([fn() => 'x', fn($e) => 'x', fn(string $e) => 'x', fn(int|Throwable $e) => 'x'] as $i => $manejador) {
+        lanza(InvalidArgumentException::class, fn() => callado()->manejar($manejador), "manejador $i");
+    }
+}
+
 function prueba_un_manejador_que_falla_corre_una_sola_vez_y_da_500(): void
 {
     $veces = 0;
     $s = callado()->get('/x', fn() => intdiv(1, 0))
-        ->manejar(Throwable::class, function () use (&$veces) {
+        ->manejar(function (Throwable $e) use (&$veces) {
             $veces++;
             throw new RuntimeException('el manejador también falla');
         });
