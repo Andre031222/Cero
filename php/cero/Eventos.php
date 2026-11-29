@@ -76,7 +76,7 @@ final class Eventos extends Canal
         $this->comentario();
     }
 
-    public function meter(string $octetos, ?Difusion $difusion = null): bool
+    protected function meter(string $octetos, ?Difusion $difusion = null): bool
     {
         return $this->flujo === null ? parent::meter($octetos, $difusion) : ($this->flujo)($octetos);
     }

@@ -38,6 +38,11 @@ final class Socket extends Canal
         return difundir([$this], $mensaje, $binario) === 1;
     }
 
+    public function difusion(Difusion $difusion): bool
+    {
+        return $this->meter($difusion->marco, $difusion);
+    }
+
     public function ping(string $datos = ''): bool
     {
         if (strlen($datos) > 125) {
@@ -240,7 +245,7 @@ function difundir(iterable $sockets, string $mensaje, bool $binario = false): in
     return $sockets[0]->servidor->aparte(function () use ($sockets, $difusion) {
         $llegan = 0;
         foreach ($sockets as $socket) {
-            $llegan += (int) $socket->meter($difusion->marco, $difusion);
+            $llegan += (int) $socket->difusion($difusion);
         }
         return $llegan;
     });
