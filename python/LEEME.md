@@ -5,21 +5,22 @@ traducción del código de otro lenguaje: la referencia son los requisitos numer
 los mismos vectores de conformidad, que son bytes sobre un socket y no saben en qué lenguaje está
 escrito quien responde.
 
-**Estado: hito 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y observabilidad.
-**23 de 23 vectores del banco**, 9 de 13 ataques de HTTP/1.1, 327 pruebas propias y 122 requisitos
-citados: todos los del contrato salvo los 61 de HTTP/2, `HTTP-027`, `HTTP-028` y cinco que se retiran. Medido con
-`./cero verificar --sin-motores` en un Apple M1 Pro con Python 3.14.
+**Estado: hito 6.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
+observabilidad. **23 de 23 vectores del banco**, **15 de 15 ataques**, **h2spec 145 de 146**, 418
+pruebas propias y 177 requisitos citados: todos los del contrato salvo `HTTP-027`, que pasa en el
+banco pero ninguna prueba propia cita todavía, y cinco que se retiran. Medido en un Apple M1 Pro con
+Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1 y ruteo | 23 de 23 vectores · `HTTP-001`–`HTTP-023`, `RUT-001`–`RUT-013` |
 | 1 bis | Un solo archivo | `python3 -m cero.empaquetar` · 3 pruebas |
-| 2 | Sesiones | 13 de 13, `SES-010` sin la mitad de HTTP/2 · 51 pruebas |
+| 2 | Sesiones | 13 de 13 · 51 pruebas, y `SES-010` además sobre h2 |
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 83 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
 | 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 9 de 13 ataques de HTTP/1.1 · 10 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
-| — | HTTP/2 | pendiente · `H2-001`–`H2-055` |
+| 6 | HTTP/2 | 55 de 55 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 91 pruebas |
 
 ## Empezar en Python
 
@@ -125,12 +126,13 @@ cd python
 python3 -I -m unittest discover -s pruebas -t .   # las pruebas propias
 python3 -m cero.conforme 8777 > /dev/null         # y el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
-python3 ../spec/banco/ataques.py --solo-http1 python3 -m cero.conforme
+python3 ../spec/banco/ataques.py python3 -m cero.conforme
+h2spec -h 127.0.0.1 -p 8777 --timeout 5            # con el servidor del banco arrancado
 ```
 
-`ataques.py` arranca el servidor él mismo, con plazos de un segundo. Con `--solo-http1` corre los
-trece vectores de HTTP/1.1 (`HTTP-024` a `HTTP-032` y uno legítimo) y marca los ocho de HTTP/2 como «n/a»: esta
-implementación todavía no habla h2, y h2spec tampoco aplica.
+`ataques.py` arranca el servidor él mismo, con plazos de un segundo, y corre los quince vectores:
+siete de HTTP/1.1 y ocho de HTTP/2. h2spec da **145 de 146**; el que falla es el `3.5.2`, el mismo
+que en las otras cuatro, por lo que explica [`spec/http2.md`](../spec/http2.md).
 
 ## Usar librerías de terceros con Cero
 
@@ -239,6 +241,89 @@ trozos más el `join` que duplicaba el pico.
 Aunque se pase, el bucle de `accept` ya no muere: ante `EMFILE`, `ENFILE`, `ENOBUFS` o `ENOMEM`
 espera una décima y sigue, y si un hilo no arranca se devuelve el cupo y se cierra esa conexión.
 Hay una prueba que arranca el servidor con 40 descriptores y le abre 60 conexiones.
+
+## HTTP/2
+
+**No hay nada que escribir.** El mismo `Servidor` y el mismo puerto atienden HTTP/1.1 y HTTP/2: una
+conexión que empieza con el preámbulo de h2 (conocimiento previo, `curl --http2-prior-knowledge`) o
+una petición HTTP/1.1 con `Upgrade: h2c` y un `HTTP2-Settings` válido (`curl --http2`) pasan a h2,
+y lo demás sigue en HTTP/1.1. La acción, las capas, las sesiones, las cabeceras de seguridad y la
+observabilidad son las mismas: las dos salidas comparten `Servidor.responder` y el 500 de respaldo
+cuando una respuesta no se puede enviar. El preámbulo solo vale como primera petición de la
+conexión; más tarde es un 505, igual que un preámbulo falso.
+
+Sin TLS no hay ALPN, así que un navegador no llega a h2 directamente: lo hace detrás de un proxy con
+TLS que hable h2c hacia aquí. Es la misma situación que `Secure` en «Sesiones».
+
+### Cómo está hecho
+
+Cada conexión h2 sigue teniendo **su hilo**, como en HTTP/1.1, y ese hilo es el único que toca el
+estado del protocolo: tramas, HPACK, ventanas, flujos y plazos, en un bucle sobre `selectors` con el
+socket en modo no bloqueante. Cada petición completa corre en **un hilo propio** (`H2-029`), que solo
+llama a `responder` y deja la respuesta en una cola; un `socketpair` despierta al bucle. Así no hay
+candados sobre el protocolo, y una acción lenta no frena a las demás de la misma conexión.
+
+HPACK (`cero/hpack.py`) guarda solo los 257 largos del código de Huffman del RFC 7541: el código es
+**canónico**, así que los códigos salen de los largos, y una prueba comprueba la suma de Kraft, que
+ninguno sea prefijo de otro y los vectores del apéndice C. Se decodifica con un autómata de medio
+octeto en medio octeto, de 256 nodos por 16 entradas, que se arma la primera vez que hace falta.
+
+### Topes
+
+| Tope | Valor | Qué pasa al pasarlo |
+|---|---|---|
+| flujos concurrentes | 128, anunciado | `RST_STREAM REFUSED_STREAM`; cuentan también los que esperan respuesta (`H2-046`) |
+| lista de cabeceras | 16 KiB, anunciada | `GOAWAY ENHANCE_YOUR_CALM`, campo a campo al decodificar (`H2-051`) |
+| campos por bloque | 256 | `GOAWAY ENHANCE_YOUR_CALM`, contados antes de juntar las `cookie` (`H2-050`) |
+| bloque comprimido | 64 KiB, con sus CONTINUATION | `GOAWAY ENHANCE_YOUR_CALM` (`H2-036`) |
+| una cadena de HPACK | la lista entera | se rechaza antes de descomprimirla (`H2-039`) |
+| flujos anulados por el cliente | 200 por conexión | `GOAWAY ENHANCE_YOUR_CALM` (`H2-037`) |
+| control sin abrir flujos | 1 000 | `GOAWAY ENHANCE_YOUR_CALM` (`H2-038`) |
+| flujos cortados por el servidor | 1 000 | `GOAWAY ENHANCE_YOUR_CALM` |
+| tramas vacías | 100 | `GOAWAY ENHANCE_YOUR_CALM` |
+| `en_vuelo` | 32 MiB por conexión | respuestas: `GOAWAY ENHANCE_YOUR_CALM`, salvo la que llega sola (`H2-054`); cuerpos de subida: 503 |
+| hilos de acción | 4 × `maximo_conexiones` en todo el proceso | `RST_STREAM REFUSED_STREAM`, que el cliente puede reintentar |
+| salida sin mandar | 512 KiB | se deja de leer hasta que el cliente lea |
+
+Los plazos son los de HTTP/1.1, con su sentido en h2: `plazo_cabecera` para un bloque de cabeceras a
+medias (`GOAWAY ENHANCE_YOUR_CALM`), `plazo_cuerpo` para el cuerpo de un flujo (408), `espera` para
+que salga cada trama DATA completa (`RST_STREAM CANCEL`, `H2-052`) y cada escritura del socket, e
+`inactividad` para la conexión sin trabajo (`GOAWAY NO_ERROR`, `H2-053`). `limite_cuerpo` da el 413
+antes de que corra la acción si el `content-length` se pasa, y a mitad de la subida si no se anunció
+(`H2-055`). `en_vuelo` es el único ajuste nuevo de `Servidor` y tiene valor por defecto.
+
+### Memoria
+
+Una conexión h2 ociosa cuesta **59 KiB**, y una de HTTP/1.1, **54 KiB**: 200 conexiones de cada una,
+con la memoria residente del proceso medida por `ps` antes y 1,5 s después de abrirlas.
+
+```bash
+cd python && python3 medir/ociosas.py 26113 200
+# http/1.1: base 23.2 MiB, con 200 ociosas 33.8 MiB, 54 KiB por conexión
+# h2: base 23.4 MiB, con 200 ociosas 35.0 MiB, 59 KiB por conexión
+```
+
+Cinco de seis corridas dieron esas cifras; en la otra, la de HTTP/1.1 salió por debajo de la base, lo
+que en macOS es la compresión de memoria y no un dato. Una conexión h2 usa además **tres
+descriptores** y no uno: el socket y los dos extremos del `socketpair`.
+
+### Lo que no está, y lo que queda abierto
+
+- **TLS y ALPN**, **PUSH_PROMISE** (se anuncia deshabilitado), **prioridades** (se leen y se
+  descartan) y **trailers hacia la aplicación** (se decodifican y se descartan, `H2-035`).
+- **Los hilos de los flujos anulados siguen hasta terminar.** Python no puede interrumpir un hilo;
+  su respuesta se descarta al llegar. Los acota el tope de 200 anulados por conexión y el de hilos
+  de acción del proceso, y una acción lenta repetida desde muchas conexiones puede agotar ese
+  segundo tope: entonces los flujos nuevos reciben `REFUSED_STREAM`, igual que una conexión de más
+  recibe 503.
+- **El presupuesto de respuestas se mira cuando la respuesta ya está hecha.** Hasta 128 acciones de
+  una conexión pueden construir su cuerpo a la vez antes de que la primera que lo pase cierre la
+  conexión; el pico lo pone la aplicación, como en HTTP/1.1 con 256 conexiones.
+- **`en_vuelo` es por conexión, no por proceso.** 256 conexiones pueden retener cada una 32 MiB de
+  respuestas y otros 32 de subidas. PHP tiene un presupuesto de proceso; aquí está pendiente.
+
+El servidor del banco responde `cero, conforme` en `/`, como los otros cuatro: con `ok`, h2spec
+saltaba el `6.9.2/2`, que necesita un cuerpo de más de unos pocos octetos.
 
 ## Despacho: vincular, responder, fallar y envolver
 
@@ -414,7 +499,7 @@ que caduca sola.
   y tampoco hay manera de fiarse de un proxy de confianza que diga que delante sí había TLS. Detrás
   de un proxy con TLS, la cookie sale **sin `Secure`**.
 
-### `SES-010`: un solo sitio, y sin HTTP/2 con que probarlo
+### `SES-010`: un solo sitio, también sobre HTTP/2
 
 La cookie se guarda y se emite en `Servidor.responder`, que es la función por la que pasa toda
 petición sea cual sea el protocolo: lo que viene detrás solo serializa. La respuesta que lleva la
@@ -428,9 +513,9 @@ defecto y en una acción que lanza y recoge un manejador de error, todo detrás 
 tres casos, en HTTP/1.0 y en HTTP/1.1, la cookie sale y la petición siguiente la reconoce. Si la emisión se moviera a uno solo
 de esos caminos, la prueba falla.
 
-La otra mitad, que la cookie salga sobre h2, **sigue sin probarse**: la biblioteca estándar no habla
-HTTP/2 y el hito de HTTP/2 no ha llegado. Cuando exista esa segunda salida, la prueba tiene que
-entrar también por ella.
+La otra mitad la prueba `test_ses_010_por_http2_la_sesion_se_guarda_y_la_cookie_sale_igual`, en
+`pruebas/test_http2.py`: la sesión se abre en un flujo, la cookie sale en la respuesta h2 y el flujo
+siguiente de la misma conexión la reconoce.
 
 ### `SES-011` en Python es disciplina, como en Java
 
@@ -441,8 +526,7 @@ contando las llamadas: una por respuesta que tiene sesión, ninguna por la que n
 ### Lo que no se pudo representar
 
 Nada. Ningún requisito de sesiones necesita algo fuera de la biblioteca estándar, y ninguno es
-imposible de escribir en Python. Lo único pendiente es probar `SES-010` sobre h2, y eso depende de
-un hito, no del lenguaje.
+imposible de escribir en Python.
 
 ## Seguridad transversal
 
@@ -818,8 +902,9 @@ línea de Python.
 C++ y Java tuvieron que escribir. Y lo que ni Rust ni C++ traen es **`ssl`** y **`sqlite3`**; el
 segundo ya sostiene las sesiones en tabla. Rust y C++ dejan TLS
 fuera del proceso porque escribirlo sin dependencias no se puede comprobar desde fuera. Python
-lo trae enlazado a OpenSSL, así que TLS dentro del proceso deja de ser una dependencia nueva. Si se
-usa o no es una decisión del hito de HTTP/2, no de este.
+lo trae enlazado a OpenSSL, así que TLS dentro del proceso deja de ser una dependencia nueva. El
+hito de HTTP/2 no lo usó: h2 entra en claro, por conocimiento previo o por `Upgrade: h2c`, y TLS con
+ALPN sigue pendiente.
 
 ## El parser rechaza ante la duda
 
@@ -863,13 +948,13 @@ Por una prueba que los cite en su nombre, y solo en `pruebas/`; así cuenta `./c
 grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u
 ```
 
-Hoy son 122: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
-`SEG-001`–`SEG-028` y `OBS-001`–`OBS-023`. Los 23 de HTTP/1.1 los cubre además el banco, y
-`pruebas/test_conformidad.py` los prueba contra el analizador, sin socket. De los 194 del contrato
-faltan los 61 de HTTP/2, `HTTP-027` y `HTTP-028`, que cubre `ataques.py`, `HTTP-029` a `HTTP-032`, que Python todavía no cumple, y cinco de los siete que se retiran
-(`RUT-032` a `RUT-034`, `RUT-036` y `RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde
-el hito 2 porque aquí sí se probaron, por dentro; C++ no los cita.
-Por bloque:
+Hoy son 177: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
+`SEG-001`–`SEG-028`, `OBS-001`–`OBS-023` y `H2-001`–`H2-055`. Los 23 de HTTP/1.1 los cubre además
+el banco, y `pruebas/test_conformidad.py` los prueba contra el analizador, sin socket; los de h2, h2spec
+y `ataques.py`. De los 183 del contrato faltan `HTTP-027`, que pasa en `ataques.py` pero no lo cita
+ninguna prueba propia, y cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
+`RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde el hito 2 porque aquí sí se
+probaron, por dentro. Por bloque:
 
 ```bash
 grep -rhoiE --include='*.py' 'RUT[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 32
@@ -877,6 +962,5 @@ grep -rhoiE --include='*.py' 'SES[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u 
 grep -rhoiE --include='*.py' 'SEG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 28
 grep -rhoiE --include='*.py' 'OBS[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 23
 grep -rhoiE --include='*.py' 'HTTP[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l  # 26
+grep -rhoiE --include='*.py' 'H2[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l    # 55
 ```
-
-`SES-010` cuenta por la mitad que se puede probar sin h2: los tres caminos de salida.
