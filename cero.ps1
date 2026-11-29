@@ -101,9 +101,9 @@ function NuevoDesdeEjemplo([string] $lenguaje, [string] $destino) {
 $Implementaciones = @(
     'java|java|mvn java|mvn -B install||java::-cp cero-http/target/classes;cero-http/target/test-classes cero.http.Conforme|||h2'
     'rust|rust|cargo|cargo test --all ;; cargo clippy --all-targets -- -D warnings|cargo build --release --bin conforme|target\release\conforme.exe::|cero-http\tests cero-data\tests|167|h2'
-    'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|180|h2'
+    'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|181|h2'
     'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|122|'
-    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|183|h2'
+    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|184|h2'
     'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|48|'
     'csharp|csharp|dotnet|dotnet build -c Release -nologo -v q ;; dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet::Conforme/bin/Release/net10.0/Conforme.dll|Pruebas|53|'
     'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::conforme.ts|pruebas|52|'

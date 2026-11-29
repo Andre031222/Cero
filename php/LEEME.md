@@ -1689,7 +1689,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 457 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 458 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php

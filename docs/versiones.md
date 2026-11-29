@@ -533,7 +533,13 @@ Un `HTTP2-Settings` bien formado con un valor imposible, como `ENABLE_PUSH` a 2,
 101 los SETTINGS del servidor y, cuando llega el preámbulo, GOAWAY PROTOCOL_ERROR (`H2-061`). Java cerraba la conexión sin
 decir nada y la excepción salía por la salida de errores, una vez por petición; PHP no cambiaba y
 atendía la petición por HTTP/1.1. `H2-056` a `H2-061` no aplican a Rust, que no tiene el cambio
-por `Upgrade: h2c`. El contrato pasa de 183 requisitos a 189.
+por `Upgrade: h2c`.
+
+`Connection` es una lista de fichas, y C++ y Rust la comparaban entera con `close`: con
+`keep-alive, close`, o con dos líneas, la conexión seguía abierta después de la respuesta y el
+cliente que esperaba el cierre se quedaba hasta el plazo de inactividad. `HTTP-028` lo pide, con su
+vector en `ataques.py`; C++ ya lo cumple y Rust todavía no. El contrato pasa de 183 requisitos a
+190.
 
 ---
 
