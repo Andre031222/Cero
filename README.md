@@ -113,7 +113,7 @@ Tres principios:
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
 | [Java](java/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 182 de 182 |
-| [Rust](rust/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 182 de 182 |
+| [Rust](rust/) | completa | 23 de 23 | 15 de 15 | 145 de 146 | 183 de 183 |
 | [C++](c++/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 175 de 175 aplicables |
 | [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
 | [PHP](php/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 177 de 177 aplicables |

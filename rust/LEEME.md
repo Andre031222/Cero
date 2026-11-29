@@ -23,9 +23,9 @@ dedicado a h2c y no aplica aquí.
 | 10 | HTTP/2 · control de flujo de salida | h2spec de 130 a 145 · 18 pruebas |
 | 11 | Ruteo, fallos, dependencias y validación | 172 de los 173 requisitos · 36 pruebas |
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
-| 13 | Plazos, topes y HTTP/2 Bomb | **182 de 182** · 11 de 11 en `ataques.py` · 13 pruebas |
+| 13 | Plazos, topes y HTTP/2 Bomb | **183 de 183** · 15 de 15 en `ataques.py` · 13 pruebas |
 
-**Los 182 requisitos del contrato**: los 23 de HTTP/1.1 por los vectores del banco y los otros 159
+**Los 183 requisitos del contrato**: los 23 de HTTP/1.1 por los vectores del banco y los otros 160
 por una prueba que los cita; los nueve de octubre, además, por `spec/banco/ataques.py`. Se cuentan así:
 
 ```bash
@@ -111,7 +111,9 @@ reservaba entero sin tope.
   tiene el plazo de `escritura` por trama, y vencido sale un `RST_STREAM CANCEL` (`H2-052`). Las
   respuestas construidas y sin mandar se suman por conexión, y pasar de 32 MiB es GOAWAY
   `ENHANCE_YOUR_CALM` (`H2-054`), salvo que no haya nada más en vuelo. Un cuerpo de más de 10 MiB
-  recibe 413, en HTTP/1.1 sin leerlo (`HTTP-026`) y en h2 con `RST_STREAM NO_ERROR` (`H2-055`); lo
+  recibe 413, en HTTP/1.1 sin leerlo (`HTTP-026`) y en h2 con `RST_STREAM NO_ERROR` (`H2-055`).
+  Lo que cabe crece con los octetos que llegan y no con lo que anuncian `Content-Length` o el
+  tamaño del trozo (`HTTP-027`); lo
   que el cliente ya tenía en vuelo sobre ese flujo devuelve su ventana a la conexión, como
   cualquier DATA sobre un flujo cerrado. Un `WINDOW_UPDATE` de la conexión solo cuenta como control
   vacío (`H2-038`) cuando no hay ningún flujo vivo: contarlos todos cortaba una descarga de 8 MiB. HPACK corta en 256 campos (`H2-050`) y en el tope anunciado
@@ -267,7 +269,9 @@ error de cualquier acción con `?`.
 **`peticion.rs`.** Cada rechazo cita el requisito que lo exige. Se lee de un lector que **se
 conserva entre peticiones**: uno nuevo por petición tira la siguiente de un cliente que las
 encadena. Se acepta LF suelto pero no CR suelto, que es la vía del contrabando; los métodos
-distinguen mayúsculas (`HTTP-007`); `Content-Length` con `Transfer-Encoding` se rechaza.
+distinguen mayúsculas (`HTTP-007`); `Content-Length` con `Transfer-Encoding` se rechaza. Cada
+línea de cabecera cuenta para el tope de 100, también la que repite nombre, y los campos de cola
+tras el último trozo tienen el mismo tope; la que pasa recibe 431.
 
 **`ruta.rs`.** Un patrón inválido se rechaza al construirlo (`RUT-006`, `RUT-007`): al arrancar es un
 error, al resolver sería un 500.

@@ -76,8 +76,8 @@ Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revis
 `Content-Length` o un tamaño de trozo dentro del tope no puede reservar memoria antes de que lleguen
 los octetos, y un cuerpo en trozos de un octeto no puede ocupar más por cada trozo. `ataques.py`
 suma cuatro vectores que miden la memoria residente del servidor. Hoy los falla Java, que reserva
-el `Content-Length` anunciado y crece de más con trozos de un octeto, y Rust, que reserva el tamaño
-del trozo.
+el `Content-Length` anunciado y crece de más con trozos de un octeto. Rust reservaba el tamaño del
+trozo y ya no: pasa los 15 ataques, y lo cuenta más abajo.
 
 ### La orden y los dos instaladores hablan inglés
 
@@ -213,28 +213,30 @@ hasta que acaban.
 
 En HTTP/1.1, la línea de una cabecera que repetía nombre no contaba para el tope de 100: se
 añadía al valor de la anterior y el tope solo veía nombres distintos. Ahora cuenta cada línea,
-como en C++, y la que pasa de 100 recibe 431.
+como en C++, y la que pasa de 100 recibe 431. Los campos de cola que siguen al último trozo de
+`chunked` no tenían tope de cantidad: se leían sin fin, de 8 KB en 8 KB. Ahora tienen el mismo, 100
+líneas, y la que pasa recibe 431.
 
     macOS arm64 (M1 Pro, 10 núcleos), portátil, sin contenedor, rustc release
-    antes = b61dd46, ahora = esta versión; dos corridas de cada una, conforme en 127.0.0.1
+    antes = 8bf316c, ahora = esta versión; dos corridas de cada una, conforme en 127.0.0.1
 
     python3 rust/mediciones/flujos-cortados.py <puerto> rust/target/release/conforme 20000
     (20 000 flujos en una conexión, cada uno con 4 KB de cabeceras y cortado por H2-043)
 
                  RSS al empezar     RSS tras los 20 000 flujos
-    antes           1.8 MB              96.8-97.0 MB
-    ahora           1.8 MB               1.7-2.0 MB
+    antes           2.1-2.2 MB          95.0-95.7 MB
+    ahora           2.1 MB               2.3 MB
 
     python3 rust/mediciones/cabeceras-repetidas.py <puerto> rust/target/release/conforme 20000
     (una petición con 20 000 líneas `X-Repe` de 100 octetos)
 
                  respuesta     tiempo        RSS
-    antes          200        1.1-3.1 s    139-145 MB
-    ahora          431        0.00 s       1.9 MB
+    antes          200        1.0-1.1 s    134-136 MB
+    ahora          431        0.00 s       2.2 MB
 
 El cuerpo de HTTP/1.1 se reservaba entero con lo que anunciaba `Content-Length`, y cada trozo de
 `chunked` con lo que anunciaba su tamaño, antes de que llegara un solo octeto. Ahora crece con lo
-que llega; el tope de 10 MiB y el 413 siguen igual (`HTTP-026`). En macOS la reserva era sobre
+que llega (`HTTP-027`); el tope de 10 MiB y el 413 siguen igual (`HTTP-026`). En macOS la reserva era sobre
 todo memoria virtual: las páginas a cero no cuentan en la RSS hasta que se escriben, así que la
 RSS casi no cambia y lo que baja es la virtual.
 
@@ -243,8 +245,13 @@ RSS casi no cambia y lo que baja es la virtual.
     trozo de 10 MiB; las dos formas dan lo mismo, dos corridas)
 
                  RSS tras las 100     virtual, cuánto sube
-    antes            7 MB                 1220 MB
-    ahora            4 MB                  218 MB
+    antes            7 MB                 1232-1233 MB
+    ahora            4 MB                  218-219 MB
+
+En `spec/banco/ataques.py`, que arranca el binario él mismo y mide la RSS, Rust pasa de 14 a 15 de
+15: el vector de los 64 trozos de 10 MiB sin datos era el que fallaba.
+
+    cd rust && cargo build --release --bin conforme && python3 ../spec/banco/ataques.py ./target/release/conforme
 
 Lo que sigue sin tope en Rust, igual que en C++: no hay plazo para la petición entera. Cada
 lectura tiene `inactividad`, 120 s por omisión, así que un cliente que manda un octeto cada 119 s

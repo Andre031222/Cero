@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 183 requisitos numerados. Java y Rust pasan los 182
-primeros; el último, `HTTP-027`, lo pasan C++ y Python y todavía no ellas dos. En las áreas que
+**Estado: 0.2. Manda en lo que cubre.** 183 requisitos numerados. Rust los pasa todos y Java
+los 182 primeros; el último, `HTTP-027`, lo pasan también C++ y Python, y Java todavía no. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -73,7 +73,7 @@ que sí:
 spec/                 el contrato — manda en lo que cubre
 spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
-rust/                 segunda implementación · 182 de 183, falta HTTP-027
+rust/                 segunda implementación · 183 de 183
 c++/                  tercera implementación · 176 de 176 aplicables
 python/               cuarta implementación · en marcha, sin HTTP/2
 php/                  quinta implementación · 177 de 178 aplicables, falta citar HTTP-027
@@ -90,7 +90,7 @@ igual de ciego.
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
 | `java/` | 23 de 23 | 14 de 15 | 145 de 146 | 182 de 183, falta `HTTP-027` |
-| `rust/` | 23 de 23 | 14 de 15 | 145 de 146 | 182 de 183, falta `HTTP-027` |
+| `rust/` | 23 de 23 | 15 de 15 | 145 de 146 | 183 de 183 |
 | `c++/` | 23 de 23 | 15 de 15 | 145 de 146 | los 176 aplicables |
 | `python/` | 23 de 23 | 7 de 7, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
 | `php/` | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
