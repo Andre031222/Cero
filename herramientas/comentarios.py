@@ -282,6 +282,7 @@ ANTES_DE_REGEX = set("([{,;:=!&|?+-*%<>~^") | {
     "", "return", "typeof", "case", "do", "else", "in", "of", "new", "delete",
     "void", "throw", "yield", "await", "instanceof",
 }
+CONDICIONES_TS = {"if", "while", "for", "with"}
 
 
 def fin_de_regex(s, i):
@@ -338,6 +339,7 @@ def quitar_ts(s):
         nonlocal linea
         profundidad = 0
         previo = ""
+        parentesis = []
         while i < n:
             c = s[i]
             if c.isspace():
@@ -371,8 +373,19 @@ def quitar_ts(s):
                     continue
             if c.isalnum() or c in "_$":
                 m = PALABRA_TS.match(s, i)
-                previo = m.group()
+                previo = "a" if previo == "." else m.group()
                 i = copiar(i, m.end())
+                continue
+            if c in "+-" and s.startswith(c * 2, i):
+                previo = "a"
+                i = copiar(i, i + 2)
+                continue
+            if c == "(":
+                parentesis.append(previo)
+            if c == ")":
+                abre = parentesis.pop() if parentesis else ""
+                previo = "" if abre in CONDICIONES_TS else ")"
+                i = copiar(i, i + 1)
                 continue
             if interpolacion and c == "{":
                 profundidad += 1

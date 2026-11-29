@@ -88,6 +88,20 @@ class PruebasComentarios(unittest.TestCase):
         entrada = "const x = a / b / c; // c\nconst y = (d) / 2; // e\n"
         self.assertEqual(quitar(entrada, ".ts"), "const x = a / b / c;\nconst y = (d) / 2;\n")
 
+    def test_palabra_clave_tras_un_punto_es_propiedad_typescript(self):
+        entrada = "const x = o.delete / 2 // c\n"
+        self.assertEqual(cargar().procesar(entrada, ".ts")[1], [1])
+        self.assertEqual(quitar(entrada, ".ts"), "const x = o.delete / 2\n")
+
+    def test_incremento_cierra_un_operando_typescript(self):
+        for entrada in ["a++ / 2 // c\n", "a-- / 2 // c\n"]:
+            self.assertEqual(cargar().procesar(entrada, ".ts")[1], [1], entrada)
+
+    def test_regex_tras_la_condicion_de_un_if_typescript(self):
+        for entrada in ["if (x) /\\/\\//.test(y)\n", "while (a(b)) /\\/\\//.exec(c)\n"]:
+            self.assertEqual(quitar(entrada, ".ts"), entrada, entrada)
+        self.assertEqual(quitar("const y = f(x) / 2; // c\n", ".ts"), "const y = f(x) / 2;\n")
+
     def test_bloque_anidado_rust(self):
         self.assertEqual(quitar("/* a /* b */ c */ x", ".rs"), "x")
 
