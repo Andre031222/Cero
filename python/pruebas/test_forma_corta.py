@@ -6,6 +6,7 @@ from unittest import mock
 
 import cero
 from cero import Peticion, json, servidor
+from cero.peticion import LIMITE_JSON
 from cero.respuesta import como_respuesta
 from cero.servidor import puerto_del_entorno
 
@@ -105,6 +106,17 @@ class Json(unittest.TestCase):
         for enviado in (b'"hola"', b"null", b"3", b"true", b"[]"):
             respuesta = eco().responder(peticion("POST", "/eco", enviado))
             self.assertEqual((respuesta.estado, respuesta.cuerpo), (200, enviado))
+
+    def test_un_json_de_mas_de_1_mib_es_413_sin_analizarlo(self):
+        justo = b'"' + b"x" * (LIMITE_JSON - 2) + b'"'
+        self.assertEqual(eco().responder(peticion("POST", "/eco", justo)).estado, 200)
+        respuesta = eco().responder(peticion("POST", "/eco", b"[" + b"{}," * (LIMITE_JSON // 3) + b"{}]"))
+        self.assertEqual(respuesta.estado, 413)
+
+    def test_el_tope_del_json_se_ajusta(self):
+        app = servidor(limite_json=8).post("/eco", lambda p: json(p.json()))
+        self.assertEqual(app.responder(peticion("POST", "/eco", b"[1,2,3]")).estado, 200)
+        self.assertEqual(app.responder(peticion("POST", "/eco", b"[1,2,3,4]")).estado, 413)
 
     def test_json_malo_en_el_cuerpo_es_400(self):
         for malo in (b"{no", b"", b"NaN", b'{"a":1,"a":2}'):

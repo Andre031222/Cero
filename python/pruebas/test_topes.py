@@ -15,7 +15,7 @@ from pruebas.test_servidor import leer_respuesta, pedir
 PYTHON = pathlib.Path(__file__).resolve().parent.parent
 GET = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
 AJUSTES = ("maximo_conexiones", "espera", "plazo_cabecera", "plazo_cuerpo", "inactividad",
-           "limite_cuerpo")
+           "limite_cuerpo", "limite_json")
 
 
 class Contador:

@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import threading
 from dataclasses import dataclass, field
 
 from cero.seguridad import token_csrf
@@ -10,6 +11,8 @@ METODOS = {"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE"}
 LIMITE_LINEA = 8192
 LIMITE_CABECERAS = 100
 LIMITE_CUERPO = 10 * 1024 * 1024
+LIMITE_JSON = 1024 * 1024
+TURNOS_JSON = threading.BoundedSemaphore(4)
 PORCION = 64 * 1024
 
 TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
@@ -73,6 +76,7 @@ class Peticion:
     almacen: object = field(default=None, repr=False)
     abierta: object = field(default=None, repr=False)
     buscada: bool = field(default=False, repr=False)
+    limite_json: int = field(default=LIMITE_JSON, repr=False)
 
     def variable(self, nombre):
         return self.variables.get(nombre)
@@ -86,8 +90,11 @@ class Peticion:
         return [v for n, v in self.cabeceras if n == nombre]
 
     def json(self):
+        if len(self.cuerpo) > self.limite_json:
+            raise Rechazo(413, "el JSON es demasiado grande")
         try:
-            return leer_json(self.cuerpo)
+            with TURNOS_JSON:
+                return leer_json(self.cuerpo)
         except (ValueError, RecursionError) as fallo:
             raise Rechazo(400, "el cuerpo no es JSON válido") from fallo
 

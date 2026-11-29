@@ -2,7 +2,6 @@ import json
 import re
 from dataclasses import dataclass
 
-from cero.peticion import leer_json
 from cero.respuesta import Respuesta, texto
 
 NOMBRES = {str: "texto", int: "un entero", float: "un número", bool: "verdadero o falso",
@@ -45,10 +44,7 @@ def _leer(peticion):
     tipo = (peticion.cabecera("content-type") or "").split(";")[0].strip().lower()
     if tipo != "application/json":
         return texto(415, "el cuerpo debe ser application/json")
-    try:
-        return leer_json(peticion.cuerpo)
-    except (ValueError, RecursionError):
-        return texto(400, "el cuerpo no es JSON válido")
+    return peticion.json()
 
 
 def _invalido(campos, error="el cuerpo no es válido"):

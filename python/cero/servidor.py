@@ -8,8 +8,8 @@ import time
 
 from cero.http2 import PREAMBULO, Conexion, ascenso
 from cero.observabilidad import Registro
-from cero.peticion import (LIMITE_CUERPO, METODOS, Preambulo, Rechazo, encuadre, leer_cabecera,
-                           leer_cuerpo)
+from cero.peticion import (LIMITE_CUERPO, LIMITE_JSON, METODOS, Preambulo, Rechazo, encuadre,
+                           leer_cabecera, leer_cuerpo)
 from cero.respuesta import Respuesta, como_respuesta, serializar, texto
 from cero.ruta import NoEncontrado, NoPermitido, Router
 from cero.seguridad import Cabeceras, anadir
@@ -42,12 +42,13 @@ class _Plazo(io.RawIOBase):
 class Servidor:
 
     def __init__(self, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
-                 plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO,
+                 plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO, limite_json=LIMITE_JSON,
                  en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
                  limitador=None, registro=None, metricas=None, acceso=None):
         _positivos(maximo_conexiones=maximo_conexiones, espera=espera,
                    plazo_cabecera=plazo_cabecera, plazo_cuerpo=plazo_cuerpo,
-                   inactividad=inactividad, limite_cuerpo=limite_cuerpo, en_vuelo=en_vuelo)
+                   inactividad=inactividad, limite_cuerpo=limite_cuerpo, limite_json=limite_json,
+                   en_vuelo=en_vuelo)
         self._router = Router()
         self.sesiones = Memoria() if sesiones is None else sesiones
         self.cabeceras = Cabeceras() if cabeceras is None else cabeceras
@@ -62,6 +63,7 @@ class Servidor:
         self.plazo_cuerpo = plazo_cuerpo
         self.inactividad = inactividad
         self.limite_cuerpo = limite_cuerpo
+        self.limite_json = limite_json
         self.en_vuelo = en_vuelo
         self.listo = threading.Event()
         self.parado = threading.Event()
@@ -141,6 +143,7 @@ class Servidor:
 
     def _con_sesion(self, peticion):
         peticion.almacen = self.sesiones
+        peticion.limite_json = self.limite_json
         try:
             try:
                 respuesta = self.cadena(peticion)
