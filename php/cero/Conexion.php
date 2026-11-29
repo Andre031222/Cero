@@ -9,7 +9,6 @@ final class Conexion extends Enlace
     public ?Enlace $relevo = null;
     private int $inicio = 0;
     private bool $estrenada = false;
-    private int $reserva = 0;
     private string $entrada = '';
     private string $fase = 'espera';
     private ?Peticion $peticion = null;
@@ -78,7 +77,7 @@ final class Conexion extends Enlace
 
     public function ocupado(): int
     {
-        return $this->encolado() + max(strlen($this->entrada), $this->reserva)
+        return $this->encolado() + strlen($this->entrada)
             + ($this->trozos === null ? 0 : strlen($this->trozos->cuerpo));
     }
 
@@ -134,12 +133,8 @@ final class Conexion extends Enlace
         $this->entrada = substr($this->entrada, $usados);
         $this->forma = encuadre($this->peticion, $this->servidor->limiteCuerpo);
         $this->trozos = $this->forma === 'chunked' ? new Trozos($this->servidor->limiteCuerpo) : null;
-        $this->reserva = is_int($this->forma) ? $this->forma : 0;
         $this->fase = 'cuerpo';
         $this->limiteLectura = $ahora + $this->servidor->plazoCuerpo;
-        if ($this->forma !== 0) {
-            $this->caben();
-        }
         $expect = $this->peticion->cabecera('expect');
         if ($expect !== null) {
             if (strtolower($expect) !== '100-continue') {
@@ -165,6 +160,9 @@ final class Conexion extends Enlace
             $this->peticion->cuerpo = $this->trozos->cuerpo;
             return true;
         }
+        if ($this->forma !== 0) {
+            $this->caben();
+        }
         if (strlen($this->entrada) < $this->forma) {
             return false;
         }
@@ -177,7 +175,6 @@ final class Conexion extends Enlace
     {
         $peticion = $this->peticion;
         $this->peticion = $this->trozos = null;
-        $this->reserva = 0;
         $this->fase = 'espera';
         $ajustes = $this->pendiente() || $this->segura ? null : ascenso($peticion);
         if ($ajustes !== null) {
@@ -213,7 +210,6 @@ final class Conexion extends Enlace
         $this->poner($this->rechazada($rechazo, $this->inicio, $this->peticion)->serializar('close'), $ahora);
         $this->cerrando = true;
         $this->entrada = '';
-        $this->reserva = 0;
         $this->peticion = $this->trozos = null;
     }
 }
