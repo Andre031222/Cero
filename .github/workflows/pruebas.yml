@@ -244,7 +244,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Sin comentarios
-        run: python3 herramientas/comentarios.py --verificar java rust c++ python php go herramientas ejemplos benchmarks spec docs/imagenes
+        run: python3 herramientas/comentarios.py --verificar java rust c++ python php go csharp herramientas ejemplos benchmarks spec docs/imagenes
 
       - name: Las pruebas de la herramienta
         run: python3 -I herramientas/pruebas_comentarios.py
@@ -434,6 +434,46 @@ jobs:
       - name: HTTP/2 no aplica todavía
         run: |
           echo "::notice::Go no habla HTTP/2: h2spec y los ocho ataques de h2 no se corren."
+
+  csharp:
+    name: csharp/ · pruebas, banco y ataques de HTTP/1.1
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Requisitos citados por las pruebas
+        working-directory: csharp
+        run: |
+          N=$(grep -rhoiE --include='*.cs' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' Pruebas \
+              | tr a-z_ A-Z- | sort -u | wc -l)
+          echo "$N requisitos distintos"
+          if [ "$N" -lt 48 ]; then
+            echo "::error::Las pruebas de C# citan $N requisitos; eran 48."
+            exit 1
+          fi
+
+      - name: Compilar, con los avisos como errores, y probar
+        working-directory: csharp
+        run: |
+          dotnet build -c Release -nologo
+          dotnet Pruebas/bin/Release/net10.0/Pruebas.dll
+
+      - name: El banco de conformidad y los ataques de HTTP/1.1
+        working-directory: csharp
+        run: |
+          dotnet Conforme/bin/Release/net10.0/Conforme.dll 8777 2> /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8777/ && break || sleep 1; done
+          python3 ../spec/banco/correr.py 127.0.0.1 8777
+          python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll
+
+      - name: El ejemplo de punta a punta
+        working-directory: ejemplos/csharp
+        run: dotnet run --file pruebas/punta_a_punta.cs
 
   ejemplos:
     name: ejemplos/ y cero new en los cinco lenguajes
