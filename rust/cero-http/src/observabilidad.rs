@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+pub const SIN_RUTA: &str = "(sin ruta)";
+const MUESTRAS: usize = 1024;
+
 pub enum Veredicto {
     Bien,
     Mal(String),
@@ -174,7 +177,12 @@ impl Metricas {
         if estado >= 400 {
             c.errores += 1;
         }
-        c.micros.push(tardo.as_micros() as u64);
+        let micros = tardo.as_micros() as u64;
+        if c.micros.len() < MUESTRAS {
+            c.micros.push(micros);
+        } else {
+            c.micros[(c.peticiones as usize - 1) % MUESTRAS] = micros;
+        }
     }
 
     pub fn total(&self) -> u64 {
@@ -198,6 +206,10 @@ impl Metricas {
         v.sort_unstable();
         let i = ((v.len() as f64 - 1.0) * p).round() as usize;
         Some(v[i])
+    }
+
+    pub fn muestras(&self, patron: &str) -> usize {
+        self.por_patron.read().map_or(0, |m| m.get(patron).map_or(0, |c| c.micros.len()))
     }
 
     pub fn patrones(&self) -> usize {

@@ -1,6 +1,6 @@
 use crate::contexto::{Contexto, Respuesta};
 use crate::fallo::{EnRespuesta, Fallo};
-use crate::observabilidad::{self, Log, Metricas, Nivel, Salud};
+use crate::observabilidad::{self, Log, Metricas, Nivel, Salud, SIN_RUTA};
 use crate::http2;
 use crate::json::Json;
 use crate::peticion::{self, Peticion};
@@ -9,9 +9,11 @@ use crate::ruta::{Captura, Patron, Resolucion, Router};
 use crate::seguridad::{self, Cabeceras, Cors, Decision, Limitador};
 use crate::sesion::{self, Almacen, Sesion, Sesiones};
 use crate::socket::{mandar_todo, Limites, Plazos};
+use std::any::Any;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Cursor, ErrorKind, Read};
 use std::net::{TcpListener, TcpStream};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -290,7 +292,7 @@ impl Servidor {
     pub fn responder(&self, p: &Peticion, cliente: &str) -> Respuesta {
         let empezo = Instant::now();
         let camino = p.camino();
-        let patron = self.router.patron_de(&p.metodo, camino).unwrap_or_else(|| camino.to_string());
+        let patron = self.router.patron_de(&p.metodo, camino).unwrap_or_else(|| SIN_RUTA.into());
         let (r, sesion) = match self.filtros(p, cliente) {
             Ok(de_cors) => self.enrutar(p, &patron, de_cors),
             Err(cortada) => (cortada, None),
@@ -344,7 +346,8 @@ impl Servidor {
         let ctx = Contexto::nuevo(p, variables, sesion, abrir, &self.registro);
 
         let destino = Destino { resolucion, patron };
-        let mut r = self.cadena(0, &ctx, &destino);
+        let mut r = catch_unwind(AssertUnwindSafe(|| self.cadena(0, &ctx, &destino)))
+            .unwrap_or_else(|panico| self.del_fallo(&ctx, patron, &Fallo::interno(&motivo(&*panico))));
         r.extra.extend(de_cors);
         (r, ctx.sesion_final())
     }
@@ -463,6 +466,11 @@ impl Servidor {
 struct Destino<'p> {
     resolucion: Resolucion,
     patron: &'p str,
+}
+
+fn motivo(panico: &(dyn Any + Send)) -> String {
+    let texto = panico.downcast_ref::<&str>().copied().or(panico.downcast_ref::<String>().map(String::as_str));
+    format!("pánico: {}", texto.unwrap_or("sin mensaje"))
 }
 
 fn cierra(p: &Peticion) -> bool {
