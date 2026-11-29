@@ -160,6 +160,16 @@ function prueba_http_024_inactividad_cierra_la_conexion(): void
     cierto($c->vencida(3.9), 'pasado el plazo se cierra');
 }
 
+function prueba_http_028_close_entre_otras_fichas_cierra_la_conexion(): void
+{
+    foreach (["Connection: keep-alive, Close\r\n", "Connection: keep-alive\r\nConnection: close\r\n"] as $cabeceras) {
+        $c = new Conexion(eco(), 0.0);
+        $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n$cabeceras\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+        igual([200], estados(vaciar($c)), "$cabeceras: se responde la primera y no la que sigue");
+        cierto($c->cerrando, "$cabeceras: y la conexión se cierra");
+    }
+}
+
 function prueba_http_025_plazos_y_topes_a_cero_o_negativos_no_arrancan(): void
 {
     $puerto = puerto_libre();
