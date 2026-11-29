@@ -292,8 +292,8 @@ rama:
 - **`escuchar()` sin argumentos** toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`. Un
   `PUERTO` que no es un número de 0 a 65535 es `InvalidArgumentException`. `escuchar(9000)` sigue
   fijando el puerto.
-- **El ejemplo pide la variable de ruta por su nombre,** `fn(string $nombre)`, y el eco devuelve
-  `$p->json()` sin envolverlo en `json()`: un objeto o una lista ya salen como JSON.
+- **El ejemplo pide la variable de ruta por su nombre,** `fn(string $nombre)`. El eco sigue con
+  `json($p->json())`, para que también `"hola"` y `null` vuelvan como JSON.
 - **`manejar(fn(NoEncontrado $e) => ...)`** toma la excepción del tipo del primer parámetro, en vez de
   escribirla dos veces con `manejar(NoEncontrado::class, ...)`. Un manejador sin ese tipo no se deja
   registrar.

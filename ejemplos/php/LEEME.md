@@ -10,12 +10,12 @@ Tres rutas, con PHP 8.5 en la línea de órdenes y nada más: ni Composer, ni ph
 
 ```php
 use Cero\Peticion;
-use function Cero\servidor;
+use function Cero\{json, servidor};
 
 servidor()
     ->get('/', fn() => ['hola' => 'mundo'])
     ->get('/saludo/{nombre}', fn(string $nombre) => ['saludo' => "hola, $nombre"])
-    ->post('/eco', fn(Peticion $p) => $p->json())
+    ->post('/eco', fn(Peticion $p) => json($p->json()))
     ->escuchar();
 ```
 
@@ -41,8 +41,9 @@ a ser `require __DIR__ . '/cero.phar';`.
 php prueba_punta_a_punta.php
 ```
 
-Arranca `app.php` en un puerto libre de 127.0.0.1 y comprueba las tres rutas, un objeto vacío que
-vuelve como objeto vacío en el eco y el 400 de un JSON mal formado.
+Arranca `app.php` en un puerto libre de 127.0.0.1 y comprueba las tres rutas con su `Content-Type`,
+un objeto vacío que vuelve como objeto vacío en el eco, `"hola"`, `null` y `3` que vuelven como
+JSON, y el 400 de un JSON mal formado.
 
 ## Memoria en reposo
 

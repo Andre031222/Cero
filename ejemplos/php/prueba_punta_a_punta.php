@@ -16,7 +16,8 @@ function pedir(int $puerto, string $verbo, string $camino, string $cuerpo = ''):
     fwrite($s, "$verbo $camino HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: $largo\r\n\r\n$cuerpo");
     [$cabeza, $resto] = explode("\r\n\r\n", stream_get_contents($s), 2);
     fclose($s);
-    return [(int) substr($cabeza, 9, 3), $resto];
+    $tipo = preg_match('/^Content-Type: *(.*)$/mi', $cabeza, $m) ? trim($m[1]) : '';
+    return [(int) substr($cabeza, 9, 3), $tipo, $resto];
 }
 
 $puerto = puerto_libre();
@@ -35,10 +36,13 @@ fclose($s);
 
 $enviado = '{"a":[1,2],"b":{"c":"ñ"},"d":{}}';
 $casos = [
-    'raíz' => [pedir($puerto, 'GET', '/'), [200, '{"hola":"mundo"}']],
-    'saludo' => [pedir($puerto, 'GET', '/saludo/ana'), [200, '{"saludo":"hola, ana"}']],
-    'eco' => [pedir($puerto, 'POST', '/eco', $enviado), [200, $enviado]],
-    'eco mal formado' => [pedir($puerto, 'POST', '/eco', '{"a":'), [400, 'el cuerpo no es JSON válido']],
+    'raíz' => [pedir($puerto, 'GET', '/'), [200, 'application/json', '{"hola":"mundo"}']],
+    'saludo' => [pedir($puerto, 'GET', '/saludo/ana'), [200, 'application/json', '{"saludo":"hola, ana"}']],
+    'eco' => [pedir($puerto, 'POST', '/eco', $enviado), [200, 'application/json', $enviado]],
+    'eco de un texto' => [pedir($puerto, 'POST', '/eco', '"hola"'), [200, 'application/json', '"hola"']],
+    'eco de null' => [pedir($puerto, 'POST', '/eco', 'null'), [200, 'application/json', 'null']],
+    'eco de un número' => [pedir($puerto, 'POST', '/eco', '3'), [200, 'application/json', '3']],
+    'eco mal formado' => [pedir($puerto, 'POST', '/eco', '{"a":'), [400, 'text/plain; charset=utf-8', 'el cuerpo no es JSON válido']],
 ];
 proc_terminate($proceso);
 proc_close($proceso);

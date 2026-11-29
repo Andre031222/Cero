@@ -50,12 +50,12 @@ php app.php
 require __DIR__ . '/../../php/cero.php';
 
 use Cero\Peticion;
-use function Cero\servidor;
+use function Cero\{json, servidor};
 
 servidor()
     ->get('/', fn() => ['hola' => 'mundo'])
     ->get('/saludo/{nombre}', fn(string $nombre) => ['saludo' => "hola, $nombre"])
-    ->post('/eco', fn(Peticion $p) => $p->json())
+    ->post('/eco', fn(Peticion $p) => json($p->json()))
     ->escuchar();
 ```
 
@@ -86,8 +86,9 @@ recibe la variable `{nombre}` de la ruta, y `fn(Peticion $p)`, la petición ente
 | una `Respuesta` | tal cual: `json`, `texto`, `redirigir` (`RUT-021`) o `new Respuesta($estado, $cabeceras, $cuerpo)` |
 
 `$p->json()` lee el cuerpo con los objetos como `stdClass`, para que `{}` vuelva como `{}` y no como
-`[]`, y por eso el eco lo devuelve sin envolverlo; un JSON mal formado responde 400. Lanzar `new Rechazo(409, 'ya existe')` responde ese estado
-con ese mensaje (`RUT-026`). Cualquier otra excepción responde 500 con `error interno en GET
+`[]`; un JSON mal formado responde 400. El eco lo envuelve en `json()` porque devuelve cualquier JSON,
+también `"hola"` o `null`, que sueltos saldrían como texto y como 204. Lanzar `new Rechazo(409, 'ya
+existe')` responde ese estado con ese mensaje (`RUT-026`). Cualquier otra excepción responde 500 con `error interno en GET
 /camino`, sin el mensaje de la excepción, que va al registro (`RUT-024`, `RUT-025`); el registro es
 `STDERR` salvo que se pase otro con `->registro(fn(string $linea) => ...)`.
 

@@ -41,7 +41,7 @@ y se revisa antes que las demás: un cambio que funciona pero obliga a escribir 
    - Python: `from cero import servidor, json`, sin rutas de submódulos en la aplicación.
    - PHP: sin `::`. Lo que no necesita un objeto es una función o una `const` del espacio `Cero`,
      no un método estático ni una constante de clase; se trae con `use function` y `use const`. Se
-     quedan `::class`, `parent::` y las constantes de PDO.
+     quedan `::class`, `parent::`, `Attribute::` y las constantes de PDO.
    - Go, TypeScript y C#: lo idiomático de cada uno, con la misma forma de la regla 1.
 6. **Simple no es incompleto.** Menos líneas no justifica quitar una validación, un límite o un
    plazo.
