@@ -40,33 +40,17 @@ cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_CERO=<ruta-al-repositorio-de-Cero>
 [`main.cpp`](main.cpp) entero, una ruta por línea:
 
 ```cpp
-#include <charconv>
-#include <cstdlib>
-#include <string>
-#include <string_view>
-#include <system_error>
-
 #include "cero/servidor.hpp"
 
-using namespace std;
 using namespace cero;
-
-unsigned short puerto() {
-    const string_view texto = getenv("PUERTO") ? getenv("PUERTO") : "";
-    unsigned short valor = 0;
-    const auto [fin, error] = from_chars(texto.data(), texto.data() + texto.size(), valor);
-    return error == errc{} && fin == texto.data() + texto.size() && valor > 0 ? valor : 8080;
-}
 
 int main() {
     return Servidor{}
-        .get("/", [](const Contexto&) { return Json::objeto({{"hola", "mundo"}}); })
-        .get("/saludo/{nombre}", [](const Contexto& c) {
-            return Json::objeto({{"saludo", "hola, " + string{*c.variable("nombre")}}});
-        })
+        .get("/", [](const Contexto&) { return Objeto{{"hola", "mundo"}}; })
+        .get("/saludo/{nombre}",
+             [](const Contexto& c) { return Objeto{{"saludo", "hola, " + c.variable("nombre")}}; })
         .post("/eco", [](const Contexto& c) { return c.cuerpo_json(); })
-        .direccion("127.0.0.1")
-        .escuchar(puerto());
+        .escuchar();
 }
 ```
 
@@ -76,9 +60,12 @@ int main() {
 | `GET /saludo/{nombre}` | `{"saludo":"hola, <nombre>"}` |
 | `POST /eco` | el JSON recibido; si no es JSON, 400 |
 
-Escucha en el puerto 8080, o en el de `PUERTO` si es un número de 1 a 65535; cualquier otro valor
-vuelve a 8080. Por omisión solo atiende en `127.0.0.1`, la propia máquina. Para atender en todas
-las interfaces —otra máquina, un contenedor—, cambiar la línea por `.direccion("0.0.0.0")`.
+Devolver un `Objeto` es JSON, sin escribir ni el tipo ni el estado. El 400 del JSON mal formado lo
+pone `cuerpo_json()`: la aplicación no lleva `try`.
+
+`escuchar()` atiende en el puerto de `PUERTO` si es un número de 1 a 65535, y si no en el 8080. Por
+omisión solo atiende en `127.0.0.1`, la propia máquina. Para atender en todas las interfaces —otra
+máquina, un contenedor—, se añade `.direccion("0.0.0.0")` antes de `.escuchar()`.
 
 ## Arrancarlo
 
@@ -99,7 +86,8 @@ curl.exe http://127.0.0.1:9000/saludo/ana
 ```
 
 `ctest` corre [`pruebas/punta_a_punta.cpp`](pruebas/punta_a_punta.cpp): arranca `hola` en un puerto
-libre de 127.0.0.1 y comprueba las tres rutas.
+libre de 127.0.0.1 y comprueba las tres rutas: `/eco` devuelve tal cual un objeto y un escalar
+suelto (`"hola"`, `null`, `3`), y un JSON roto da 400.
 
 Dentro de este repositorio, para probar contra el código de aquí al lado y no contra GitHub:
 

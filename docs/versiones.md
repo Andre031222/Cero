@@ -304,6 +304,26 @@ rama:
   `comprimir()`.
 - **`Recibida::ok()` se va:** era `es(200)` con otro nombre.
 
+### C++: una sola forma, y lo repetido lo hace Cero
+
+La API de C++ no se había publicado, pero quien la use desde el código tiene que cambiar esto:
+
+- **`escuchar()` sin argumentos** toma el puerto de `PUERTO`, o 8080; `escuchar(9000)` sigue
+  valiendo. **Por defecto atiende en `127.0.0.1`**, no en `0.0.0.0`: para abrir la máquina a la
+  red, `.direccion("0.0.0.0")`.
+- **Fuera la forma larga**: `Servidor(Router)` y `.accion(nombre, …)` ya no son públicos. Las rutas
+  se registran solo con `get`, `post`, `put`, `delete_` y `patch`. `Router` sigue, como pieza de
+  ruteo.
+- **`Objeto` y `Lista` viven en `cero`**, no dentro de `Json`, y sale `Json::objeto(...)`: se
+  escribe `Objeto{{"hola", "mundo"}}`. `Json::como_objeto()` pasa a ser `Json::objeto()`.
+- **Una acción que devuelve algo que es `Json`** —un `Objeto`, una `Lista`, un número— responde
+  JSON; antes solo valía un `Json`. `por_defecto` acepta lo mismo que `get`.
+- **`Respuesta::json` recibe un `Json` y un estado**, `Respuesta::json(valor, 409)`, en vez del
+  texto ya formado: antes había que llamar a `escribir()` y poner el estado aparte.
+- **`c.variable("x")` devuelve la variable como `string`**, no un `optional`; pedir una que el
+  patrón no tiene da 500. El miembro público `variables` y `consulta_o` salen:
+  `c.consulta("q").value_or("")` hace lo mismo.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026

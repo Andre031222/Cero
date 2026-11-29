@@ -50,22 +50,17 @@ sin descargar nada.
 Y una ruta es una línea:
 
 ```cpp
-#include <string>
-
 #include "cero/servidor.hpp"
 
-using namespace std;
 using namespace cero;
 
 int main() {
     return Servidor{}
-        .get("/", [](const Contexto&) { return Json::objeto({{"hola", "mundo"}}); })
-        .get("/saludo/{nombre}", [](const Contexto& c) {
-            return Json::objeto({{"saludo", "hola, " + string{*c.variable("nombre")}}});
-        })
+        .get("/", [](const Contexto&) { return Objeto{{"hola", "mundo"}}; })
+        .get("/saludo/{nombre}",
+             [](const Contexto& c) { return Objeto{{"saludo", "hola, " + c.variable("nombre")}}; })
         .post("/eco", [](const Contexto& c) { return c.cuerpo_json(); })
-        .direccion("127.0.0.1")
-        .escuchar(8080);
+        .escuchar();
 }
 ```
 
@@ -73,17 +68,21 @@ int main() {
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ./build/app
 ```
 
-Escucha solo en `127.0.0.1`; para todas las interfaces, `.direccion("0.0.0.0")`. Es solo POSIX
-(Linux, macOS, los BSD): en Windows no compila todavía, el soporte está previsto y mientras sirve
-WSL.
+`escuchar()` toma el puerto de `PUERTO`, o 8080, y atiende solo en `127.0.0.1`; `escuchar(9000)`
+fija otro puerto y `.direccion("0.0.0.0")` abre todas las interfaces. Es solo POSIX (Linux, macOS,
+los BSD): en Windows no compila todavía, el soporte está previsto y mientras sirve WSL.
 
-El proyecto entero, que además lee el puerto de `PUERTO`, con su prueba de punta a punta y la
-memoria medida (1 632 KiB en reposo), está en [`ejemplos/c++`](../ejemplos/c++). `get`, `post`,
-`put`, `delete_` y `patch` registran la ruta y la acción de una vez; `delete_` lleva guion bajo
-porque `delete` es palabra reservada. La forma larga, `Router::ruta` y `.accion(nombre, …)`, sigue
-igual y las dos se mezclan. Un patrón mal formado en la forma corta no lanza al registrarse:
-`escuchar` lo dice en stderr y devuelve 1 sin abrir el puerto, y `responder` contesta 500 con los
-patrones malos en el cuerpo, para que tampoco pase en silencio sin socket.
+Lo que devuelve la acción decide la respuesta: un `Objeto` o una `Lista` (o un `Json`) es JSON,
+el texto es texto, nada es 204 y una `Respuesta` sale tal cual. `c.variable("nombre")` es la
+variable del patrón, ya como `string`; `c.cuerpo_json()` responde 400 por su cuenta si el cuerpo no
+es JSON, sin `try` en la aplicación.
+
+El proyecto entero, con su prueba de punta a punta y la memoria medida (1 632 KiB en reposo), está
+en [`ejemplos/c++`](../ejemplos/c++). `get`, `post`, `put`, `delete_` y `patch` son la única forma
+de registrar una ruta; `delete_` lleva guion bajo porque `delete` es palabra reservada. Un patrón
+mal formado no lanza al registrarse: `escuchar` lo dice en stderr y devuelve 1 sin abrir el puerto,
+y `responder` contesta 500 con los patrones malos en el cuerpo, para que tampoco pase en silencio
+sin socket.
 
 ## Cuántos requisitos citan las pruebas
 
@@ -248,8 +247,10 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   sale de la fuente del sistema operativo (`SES-002`). `Sesiones` es una interfaz, y hay dos: el
   `Almacen` en memoria y `AlmacenEnDisco` en `cero-data`. `Caducidad` es la regla que comparten, y
   `Sesion::nueva` y `renovar_id` lo que los dos necesitan para crear y rotar.
-- **`fallo.hpp` y `servidor.hpp`.** Una acción devuelve `Respuesta`, texto, `Json` o nada, y
-  `accion` lo convierte (`RUT-019`, `RUT-020`); devolver nada es 204. Para fallar **lanza**: es lo
+- **`fallo.hpp` y `servidor.hpp`.** Una acción devuelve `Respuesta`, texto, nada o cualquier cosa
+  que sea `Json` —un `Objeto`, una `Lista`—, y `en_respuesta` lo convierte (`RUT-019`,
+  `RUT-020`); devolver nada es 204. `c.variable` devuelve la variable del patrón; pedir una que el
+  patrón no tiene es un error del programa, y da 500. Para fallar **lanza**: es lo
   que C++ tiene, y `Fallo` es el tipo hecho para eso. Su estado va de 400 a 599: construir uno
   fuera de ese rango lanza `invalid_argument`, que acaba en 500, porque un «fallo» con 200 es un
   error del programa. Un `Fallo` 4xx conserva estado y mensaje, y su `detalle` sale como cuerpo
@@ -387,8 +388,8 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   para que ninguna llamada a `send` pueda durar más que eso. En macOS el plazo de `send` se reinicia
   dentro de la misma llamada con cada avance; un `send` grande no vencería nunca. Si no se puede
   crear el hilo de una conexión, se cierra esa conexión y el servidor sigue.
-- **`Servidor::direccion`.** Por defecto se escucha en `0.0.0.0`; el servidor del banco y las
-  pruebas escuchan en `127.0.0.1`, porque en macOS `SO_REUSEADDR` deja que un socket comodín
+- **`Servidor::direccion`.** Por defecto se escucha en `127.0.0.1`: abrir la máquina a la red es
+  una decisión, no un descuido. Además, en macOS `SO_REUSEADDR` deja que un socket comodín
   comparta puerto con otro proceso que escucha en la dirección concreta. Admite lo mismo que
   Rust: un literal IPv4 o IPv6 (`::1`) o un nombre (`localhost`), resuelto con `getaddrinfo`, y
   escucha en la primera dirección que se deja. Si no vale o el puerto está ocupado, `escuchar`

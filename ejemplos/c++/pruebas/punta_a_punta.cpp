@@ -61,10 +61,12 @@ string pedir(unsigned short puerto, string_view metodo, string_view camino, stri
 
 int fallos = 0;
 
-void comprueba(const string& respuesta, string_view cuerpo, string_view que) {
+void comprueba(const string& respuesta, string_view cuerpo, string_view que,
+               string_view estado = "200") {
     const auto corte = respuesta.find("\r\n\r\n");
-    const bool bien = respuesta.starts_with("HTTP/1.1 200") && corte != string::npos &&
-                      string_view{respuesta}.substr(corte + 4) == cuerpo;
+    const bool bien = respuesta.starts_with(format("HTTP/1.1 {}", estado)) &&
+                      corte != string::npos &&
+                      (cuerpo.empty() || string_view{respuesta}.substr(corte + 4) == cuerpo);
     puts(format("  {} {}", bien ? "ok" : "x", que).c_str());
     if (!bien) ++fallos;
 }
@@ -90,6 +92,10 @@ int main(int argc, char** argv) {
     comprueba(pedir(puerto, "GET", "/"), R"({"hola":"mundo"})", "GET /");
     comprueba(pedir(puerto, "GET", "/saludo/ana"), R"({"saludo":"hola, ana"})", "GET /saludo/ana");
     comprueba(pedir(puerto, "POST", "/eco", R"({"a":[1,"b"]})"), R"({"a":[1,"b"]})", "POST /eco");
+    for (const string_view escalar : {R"("hola")", "null", "3", "true", "-2.5"}) {
+        comprueba(pedir(puerto, "POST", "/eco", escalar), escalar, format("POST /eco {}", escalar));
+    }
+    comprueba(pedir(puerto, "POST", "/eco", "{no"), "", "POST /eco con JSON roto da 400", "400");
     kill(hijo, SIGTERM);
     waitpid(hijo, nullptr, 0);
     return fallos == 0 ? 0 : 1;
