@@ -120,7 +120,7 @@ function prueba_tls_alpn_lleva_a_http2_o_a_http11(): void
     }
 }
 
-function prueba_tls_sin_upgrade_h2c_ni_conocimiento_previo(): void
+function prueba_tls_h2_059_sin_upgrade_h2c_ni_conocimiento_previo(): void
 {
     $servidor = servidor_tls();
     try {

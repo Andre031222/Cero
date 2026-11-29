@@ -70,7 +70,7 @@ function prueba_h2c_los_ajustes_del_ascenso_son_del_cliente(): void
     igual(20, strlen(del_flujo($resto, 1, DATA)), 'y el crédito siguiente completa la respuesta');
 }
 
-function prueba_h2c_el_cuerpo_se_lee_entero_antes_de_ascender(): void
+function prueba_h2c_h2_056_el_cuerpo_se_lee_entero_antes_de_ascender(): void
 {
     [$h, , $tramas] = ascender(pide_h2c('POST', '/eco', cuerpo: 'hola'));
     cierto($h !== null, 'se asciende con cuerpo');
@@ -79,12 +79,15 @@ function prueba_h2c_el_cuerpo_se_lee_entero_antes_de_ascender(): void
     igual('hola', del_flujo($tramas, 1, DATA), 'también por trozos');
 }
 
-function prueba_h2c_lo_que_sigue_al_ascenso_es_http2(): void
+function prueba_h2c_h2_056_lo_que_sigue_al_ascenso_es_http2(): void
 {
     $despues = PREAMBULO . trama(SETTINGS, 0, 0)
         . trama(HEADERS, FIN_FLUJO | FIN_CABECERAS, 3, hpack_codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/']]));
     [$h, , $tramas] = ascender(pide_h2c(), $despues);
     igual('ok', del_flujo($tramas, 3, DATA), 'el preámbulo y el flujo 3 en el mismo paquete');
+    [, , $tramas] = ascender(pide_h2c('POST', '/eco', cuerpo: 'hola'), $despues);
+    igual('hola', del_flujo($tramas, 1, DATA), 'el cuerpo, el preámbulo y el flujo 3 en una sola escritura');
+    igual('ok', del_flujo($tramas, 3, DATA));
     $h->recibir(trama(HEADERS, FIN_FLUJO | FIN_CABECERAS, 1, hpack_codificar([[':method', 'GET'], [':scheme', 'http'], [':path', '/']])), 0.0);
     cierto($h->cerrando, 'el flujo 1 ya está usado');
 }
@@ -96,20 +99,52 @@ function sin_ascenso(string $peticion, string $que): void
     cierto(str_starts_with($salida, 'HTTP/1.1 200 OK'), "$que: se responde en HTTP/1.1");
 }
 
-function prueba_h2c_solo_se_asciende_desde_http11(): void
+function prueba_h2c_h2_057_solo_se_asciende_desde_http11_y_con_upgrade_h2c_y_nada_mas(): void
 {
     sin_ascenso(pide_h2c(version: 'HTTP/1.0'), 'HTTP/1.0');
     sin_ascenso(str_replace('Upgrade: h2c', 'Upgrade: websocket', pide_h2c()), 'otro protocolo');
     sin_ascenso(str_replace('Upgrade, HTTP2-Settings', 'Upgrade', pide_h2c()), 'sin HTTP2-Settings en Connection');
+    sin_ascenso(str_replace('Upgrade: h2c', 'Upgrade: h2c, websocket', pide_h2c()), 'h2c y otro protocolo');
+    sin_ascenso(pide_h2c(extra: ['Upgrade: websocket']), 'dos líneas de Upgrade se juntan en una lista');
 }
 
-function prueba_h2c_hace_falta_un_solo_http2_settings_valido(): void
+function prueba_h2c_h2_058_hace_falta_un_solo_http2_settings_valido(): void
 {
     sin_ascenso(pide_h2c(extra: ['HTTP2-Settings: AAMAAABk']), 'dos HTTP2-Settings');
     sin_ascenso(str_replace('HTTP2-Settings: ', 'HTTP2-Settings: ***', pide_h2c()), 'HTTP2-Settings que no es base64url');
     sin_ascenso(pide_h2c(ajustes: 'abcd'), 'HTTP2-Settings que no es múltiplo de seis');
-    sin_ascenso(pide_h2c(ajustes: pack('nN', 2, 7)), 'HTTP2-Settings con un ajuste imposible');
+    sin_ascenso(str_replace('HTTP2-Settings: AAMAAABk', 'HTTP2-Settings: AAMAAABk=', pide_h2c(ajustes: pack('nN', 3, 100))), 'HTTP2-Settings con relleno');
+    sin_ascenso(str_replace('HTTP2-Settings: AAMAAABk', 'HTTP2-Settings: AAMAAABkA', pide_h2c(ajustes: pack('nN', 3, 100))), 'un último grupo de un solo carácter');
     sin_ascenso(preg_replace('/HTTP2-Settings: [^\r]*\r\n/', '', pide_h2c()), 'sin HTTP2-Settings');
     [$h] = ascender(pide_h2c(ajustes: ''));
     cierto($h !== null, 'unos ajustes vacíos sí valen');
+}
+
+function prueba_h2c_h2_060_un_cuerpo_de_mas_de_una_ventana_no_asciende(): void
+{
+    $justo = str_repeat('x', 65535);
+    [$h, , $tramas] = ascender(pide_h2c('POST', '/eco', cuerpo: $justo));
+    cierto($h !== null, 'con 65 535 octetos todavía se asciende');
+    igual($justo, del_flujo($tramas, 1, DATA));
+    $grande = str_repeat('x', 65536);
+    [$h, $salida] = ascender(pide_h2c('POST', '/eco', cuerpo: $grande));
+    igual(null, $h, 'con 65 536 declarados no');
+    cierto(str_starts_with($salida, 'HTTP/1.1 200 OK') && str_ends_with($salida, $grande), 'y se responde en HTTP/1.1 con el cuerpo entero');
+    $troceada = str_replace("Content-Length: 65536\r\n\r\n$grande", "Transfer-Encoding: chunked\r\n\r\n10000\r\n$grande\r\n0\r\n\r\n", pide_h2c('POST', '/eco', cuerpo: $grande));
+    [$h, $salida] = ascender($troceada);
+    igual(null, $h, 'ni por trozos');
+    cierto(str_starts_with($salida, 'HTTP/1.1 200 OK') && str_ends_with($salida, $grande), 'por trozos también llega entero');
+}
+
+function prueba_h2c_h2_061_unos_ajustes_imposibles_cierran_con_protocol_error(): void
+{
+    foreach ([pack('nN', 2, 7), pack('nN', 4, 0x80000000), pack('nN', 5, 100)] as $ajustes) {
+        [$h, $cabeza, $tramas] = ascender(pide_h2c(ajustes: $ajustes));
+        $que = bin2hex($ajustes);
+        cierto($h !== null && str_starts_with($cabeza, 'HTTP/1.1 101'), "$que: se asciende");
+        igual(SETTINGS, $tramas[0]['tipo'] ?? null, "$que: primero los SETTINGS del servidor");
+        igual(0x1, adios($tramas), "$que: después GOAWAY PROTOCOL_ERROR");
+        igual(0, cuantos($tramas, HEADERS), "$que: y la acción no corre");
+        cierto($h->cerrando, "$que: y se cierra");
+    }
 }

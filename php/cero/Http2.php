@@ -127,7 +127,13 @@ final class Http2 extends Enlace
         }
         $this->poner(trama(SETTINGS, 0, 0, pack('nNnNnNnNnN', 2, 0, 3, FLUJOS, 4, VENTANA, 5, TRAMA, 6, LISTA)));
         if ($primera !== null) {
-            $this->aplicar($ajustes);
+            try {
+                $this->aplicar($ajustes);
+            } catch (FalloH2) {
+                $this->romper(PROTOCOLO);
+            }
+        }
+        if ($primera !== null && !$this->cerrando) {
             $flujo = new Flujo(VENTANA, $this->inicial);
             $flujo->remoto = $flujo->cabeceras = true;
             $this->flujos[1] = $flujo;
@@ -884,24 +890,13 @@ function con_preambulo(string $entrada): bool
 function ascenso(Peticion $peticion): ?string
 {
     $ajustes = $peticion->todas('http2-settings');
-    if ($peticion->version !== 'HTTP/1.1' || count($ajustes) !== 1 || !in_array('h2c', fichas($peticion->cabecera('upgrade')), true)
-        || array_diff(['upgrade', 'http2-settings'], fichas($peticion->cabecera('connection')))) {
+    if ($peticion->version !== 'HTTP/1.1' || count($ajustes) !== 1 || fichas($peticion->cabecera('upgrade')) !== ['h2c']
+        || array_diff(['upgrade', 'http2-settings'], fichas($peticion->cabecera('connection')))
+        || strlen($peticion->cuerpo) > VENTANA || !preg_match('/^[A-Za-z0-9_-]*$/D', $ajustes[0]) || strlen($ajustes[0]) % 4 === 1) {
         return null;
     }
-    $texto = preg_replace('/={1,2}$/D', '', $ajustes[0]);
-    if (!preg_match('/^[A-Za-z0-9_-]*$/D', $texto) || strlen($texto) % 4 === 1) {
-        return null;
-    }
-    $crudo = base64_decode(strtr($texto, '-_', '+/'), true);
-    if ($crudo === false || strlen($crudo) % 6 !== 0) {
-        return null;
-    }
-    try {
-        valores($crudo);
-    } catch (FalloH2) {
-        return null;
-    }
-    return $crudo;
+    $crudo = base64_decode(strtr($ajustes[0], '-_', '+/'), true);
+    return $crudo === false || strlen($crudo) % 6 !== 0 ? null : $crudo;
 }
 
 function ascendida(Peticion $p): Peticion
