@@ -888,8 +888,8 @@ function ascenso(Peticion $peticion): ?string
         || array_diff(['upgrade', 'http2-settings'], fichas($peticion->cabecera('connection')))) {
         return null;
     }
-    $texto = preg_replace('/={1,2}$/', '', $ajustes[0]);
-    if (!preg_match('/^[A-Za-z0-9_-]*$/', $texto) || strlen($texto) % 4 === 1) {
+    $texto = preg_replace('/={1,2}$/D', '', $ajustes[0]);
+    if (!preg_match('/^[A-Za-z0-9_-]*$/D', $texto) || strlen($texto) % 4 === 1) {
         return null;
     }
     $crudo = base64_decode(strtr($texto, '-_', '+/'), true);

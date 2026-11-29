@@ -62,7 +62,7 @@ function partes(Peticion $peticion): array
 function frontera(string $tipo): string
 {
     $frontera = parametros(strstr($tipo, ';') ?: '')['boundary'] ?? throw new Rechazo(400, 'multipart sin boundary');
-    if (strlen($frontera) > 70 || !preg_match("/^[0-9A-Za-z'()+_,.\/:=? -]*[0-9A-Za-z'()+_,.\/:=?-]$/", $frontera)) {
+    if (strlen($frontera) > 70 || !preg_match("/^[0-9A-Za-z'()+_,.\/:=? -]*[0-9A-Za-z'()+_,.\/:=?-]$/D", $frontera)) {
         throw new Rechazo(400, 'boundary mal formado');
     }
     return $frontera;

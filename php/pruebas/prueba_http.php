@@ -240,6 +240,8 @@ function prueba_http10_cierra_salvo_keep_alive(): void
     cierto($c->cerrando, 'HTTP/1.1 con close cierra');
     [$salida, $c] = conversar("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n");
     cierto(str_contains($salida, "Connection: close\r\n") && $c->cerrando, 'HTTP/1.0 con Transfer-Encoding cierra al responder, RFC 9112 §6.1');
+    [$salida, $c] = conversar("GET / HTTP/1.0\r\nConnection: keep-alive, close\r\n\r\n");
+    cierto(str_contains($salida, "Connection: close\r\n") && $c->cerrando, 'HTTP/1.0 con keep-alive y close cierra');
 }
 
 function prueba_cabecera_a_medias_vence_con_408(): void

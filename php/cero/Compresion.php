@@ -83,7 +83,7 @@ function acepta_gzip(?string $cabecera): bool
         $partes = array_map('trim', explode(';', $ficha));
         $peso = 1.0;
         foreach (array_slice($partes, 1) as $parametro) {
-            if (preg_match('/^q\s*=\s*([01](\.\d{0,3})?)$/', $parametro, $m)) {
+            if (preg_match('/^q\s*=\s*([01](\.\d{0,3})?)$/D', $parametro, $m)) {
                 $peso = (float) $m[1];
             }
         }

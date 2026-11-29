@@ -42,6 +42,9 @@ function prueba_rut_015_una_variable_que_no_convierte_es_400(): void
     foreach (['/n/abc', '/n/1.5', '/n/99999999999999999999', '/n/%EF%BC%91', '/f/1e999', '/f/nan', '/f/0x10', '/b/yes'] as $camino) {
         igual(400, pedir($s, 'GET', $camino)->estado, $camino);
     }
+    $q = callado()->get('/n', fn(int $n) => $n)->get('/f', fn(float $x) => $x);
+    igual(400, pedir($q, 'GET', '/n?n=5%0A')->estado, 'un salto de línea detrás del entero');
+    igual(400, pedir($q, 'GET', '/f?x=1.5%0A')->estado, 'un salto de línea detrás del real');
 }
 
 function prueba_rut_016_defecto_y_cadena_vacia_se_distinguen(): void

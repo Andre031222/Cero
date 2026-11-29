@@ -45,7 +45,7 @@ function linea(string $linea): array
         throw new Rechazo(400, 'línea de petición mal formada');
     }
     token($partes[0]);
-    if (!preg_match('/^HTTP\/[0-9]\.[0-9]$/', $partes[2])) {
+    if (!preg_match('/^HTTP\/[0-9]\.[0-9]$/D', $partes[2])) {
         throw new Rechazo(400, 'versión mal formada');
     }
     if ($partes[2] !== 'HTTP/1.1' && $partes[2] !== 'HTTP/1.0') {
@@ -98,7 +98,7 @@ function destino(string $verbo, string $destino): array
         }
         return ['*', ''];
     }
-    if (!preg_match('/^[\x21-\x7e]+$/', $destino)) {
+    if (!preg_match('/^[\x21-\x7e]+$/D', $destino)) {
         throw new Rechazo(400, 'destino con caracteres no admitidos');
     }
     if (preg_match('/^https?:\/\/[^\/?#]*(.*)$/i', $destino, $m)) {
@@ -113,7 +113,7 @@ function destino(string $verbo, string $destino): array
 function longitud(array $valores): ?string
 {
     $distintos = array_unique(array_map(fn($v) => trim($v, " \t"), explode(',', implode(',', $valores))));
-    return count($distintos) === 1 && preg_match('/^[0-9]+$/', $distintos[0]) ? $distintos[0] : null;
+    return count($distintos) === 1 && preg_match('/^[0-9]+$/D', $distintos[0]) ? $distintos[0] : null;
 }
 
 function tamano(string $cifras, int $base, int $limite): int
@@ -196,7 +196,7 @@ final class Trozos
             }
             [$tamano, $extension] = array_pad(explode(';', $linea, 2), 2, '');
             $tamano = rtrim($tamano, " \t");
-            if (!preg_match('/^[0-9A-Fa-f]+$/', $tamano) || preg_match(CONTROL, $extension)) {
+            if (!preg_match('/^[0-9A-Fa-f]+$/D', $tamano) || preg_match(CONTROL, $extension)) {
                 throw new Rechazo(400, 'línea de trozo mal formada');
             }
             $this->resta = tamano($tamano, 16, $this->limite - strlen($this->cuerpo));

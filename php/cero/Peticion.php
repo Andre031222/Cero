@@ -117,10 +117,10 @@ final class Peticion
     public function persistente(): bool
     {
         $conexion = fichas($this->cabecera('connection'));
-        if ($this->version === 'HTTP/1.1') {
-            return !in_array('close', $conexion, true);
+        if (in_array('close', $conexion, true)) {
+            return false;
         }
-        return in_array('keep-alive', $conexion, true) && !$this->todas('transfer-encoding');
+        return $this->version === 'HTTP/1.1' || (in_array('keep-alive', $conexion, true) && !$this->todas('transfer-encoding'));
     }
 }
 

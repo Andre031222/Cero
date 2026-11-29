@@ -91,8 +91,8 @@ function convertir(string $valor, string $clase, string $nombre): int|float|bool
 {
     $malo = fn() => throw new Rechazo(400, "$nombre no es un $clase válido");
     return match ($clase) {
-        'int' => preg_match('/^-?[0-9]{1,19}$/', $valor) && ($n = filter_var($valor, FILTER_VALIDATE_INT)) !== false ? $n : $malo(),
-        'float' => preg_match('/^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$/', $valor) && is_finite((float) $valor) ? (float) $valor : $malo(),
+        'int' => preg_match('/^-?[0-9]{1,19}$/D', $valor) && ($n = filter_var($valor, FILTER_VALIDATE_INT)) !== false ? $n : $malo(),
+        'float' => preg_match('/^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$/D', $valor) && is_finite((float) $valor) ? (float) $valor : $malo(),
         'bool' => match (strtolower($valor)) {
             'true', '1' => true,
             'false', '0' => false,

@@ -181,7 +181,7 @@ function fresca(Peticion $peticion, string $etiqueta, int $modificado): bool
 
 function rango(?string $pedido, int $tamano): array|false|null
 {
-    if ($pedido === null || $tamano === 0 || !preg_match('/^bytes=[ \t]*(\d*)[ \t]*-[ \t]*(\d*)[ \t]*$/i', $pedido, $m) || $m[1] . $m[2] === '') {
+    if ($pedido === null || $tamano === 0 || !preg_match('/^bytes=[ \t]*(\d*)[ \t]*-[ \t]*(\d*)[ \t]*$/iD', $pedido, $m) || $m[1] . $m[2] === '') {
         return null;
     }
     [, $desde, $hasta] = $m;
