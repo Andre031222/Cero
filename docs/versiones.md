@@ -206,7 +206,11 @@ podía abrir y cortar flujos sin parar en una sola conexión y hacer crecer la m
 mismo pasaba con un flujo que se desbordaba de crédito (`H2-041`): recibía `RST_STREAM` y se
 quedaba guardado. Y la ventana de cada flujo contestado no se soltaba nunca, aunque eso es una
 entrada de un mapa por flujo y con 100 000 peticiones en una conexión no se distingue en la RSS.
-Ahora los tres casos olvidan el flujo como lo hace C++. Los hilos de los flujos se cuentan con un
+Ahora los tres casos olvidan el flujo como lo hace C++. Un flujo que ya tiene su respuesta en marcha
+conserva su hueco en el tope de 128 flujos hasta que la respuesta acaba, aunque se desborde: si lo
+soltara, `HEADERS` con fin de flujo seguido de un `WINDOW_UPDATE` desbordado, en bucle, lanzaba
+respuestas sin tope. Y cada `RST_STREAM` que el servidor manda por un desborde cuenta para el tope
+de 200 anulados, como los que manda el cliente. Los hilos de los flujos se cuentan con un
 contador y una condvar en lugar de guardar cada `JoinHandle`; la lista ya se podaba al lanzar cada
 hilo, así que eso no cambia la memoria, solo quita el recorrido. La conexión sigue sin cerrarse
 hasta que acaban.
@@ -258,12 +262,22 @@ Dos cambios de comportamiento en Rust, de la misma revisión:
 - **Un `panic!` en una acción o en un middleware es un 500.** Antes no se atrapaba: en HTTP/1.1
   moría el hilo de la conexión y el cliente veía un cierre sin respuesta, y en HTTP/2 el flujo se
   quedaba sin contestar. Ahora sale como cualquier `Fallo::interno`, con la ruta en el cuerpo, sin
-  el mensaje (`RUT-024`, `RUT-025`) y pasando por `al_fallar`; la conexión sigue.
+  el mensaje (`RUT-024`, `RUT-025`) y pasando por `al_fallar`; la conexión sigue. Si el propio
+  `al_fallar` entra en pánico, sale un 500 con `error interno`. Una sesión que estaba cogida
+  cuando saltó el pánico queda envenenada y se descarta del almacén en la siguiente petición: el
+  cliente recibe una sesión nueva.
 - **Las peticiones que no casan con ninguna ruta van a una sola serie de `Metricas`,
   `(sin ruta)`**, como en Java. Antes cada 404 abría una serie con su camino, y quien mandara
-  caminos al azar hacía crecer las series sin tope (`OBS-014`). Y cada serie guardaba todas sus
+  caminos al azar hacía crecer las series sin tope (`OBS-014`). Un 405 contaba en la serie del
+  patrón cuyo camino casaba, y ahora va también a `(sin ruta)`. Las sondas `/cero/vivo` y
+  `/cero/listo` siguen con su camino, así que `metricas().ignorar("/cero/vivo")` las sigue
+  quitando (`OBS-017`). Y cada serie guardaba todas sus
   latencias; ahora guarda las últimas 1024, de donde salen los percentiles (`OBS-015`). Quien
   leía `m.peticiones("/lo/que/sea")` de un 404 tiene que leer `m.peticiones(SIN_RUTA)`.
+- **`Content-Length: +3` y un trozo `+3` se rechazan con 400**, y en HTTP/2 un `content-length`
+  con signo es malformado. El analizador de enteros admitía el signo delante, y un intermediario
+  que no lo admite lee otro largo: es una vía de contrabando de peticiones (`HTTP-019`,
+  `HTTP-021`).
 
 Lo que sigue sin tope en Rust, igual que en C++: no hay plazo para la petición entera. Cada
 lectura tiene `inactividad`, 120 s por omisión, así que un cliente que manda un octeto cada 119 s

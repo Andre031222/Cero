@@ -103,10 +103,10 @@ Los 176 de C++ son los 183 menos siete que se retiran por no poderse observar de
 `SES-011` y `SES-013`. `RUT-035`, el ciclo de dependencias, se queda. Java y Rust los cumplen
 también, y por eso su columna cuenta sobre 183.
 
-`HTTP-027` llegó de una revisión y los dos lo fallan hoy. Java reserva el `Content-Length`
-anunciado (64 conexiones de 10 MiB sin cuerpo: +365 MiB) y crece de 30 a 145 MiB con 2 MiB en
-trozos de un octeto, según lo caliente que esté la JVM; Rust reserva el tamaño del trozo anunciado
-(+620 MiB).
+`HTTP-027` llegó de una revisión y Java lo falla hoy. Reserva el `Content-Length` anunciado (64
+conexiones de 10 MiB sin cuerpo: +365 MiB) y crece de 30 a 145 MiB con 2 MiB en trozos de un
+octeto, según lo caliente que esté la JVM. Rust reservaba el tamaño del trozo anunciado (+620 MiB);
+ahora el cuerpo crece con lo que llega y pasa los 15 ataques.
 
 Rust pasó 22 de los 23 vectores a la primera. El que falló —`Content-Length` y `Transfer-Encoding`
 juntos, RFC 9112 §6.3— es una precondición de contrabando de peticiones, y lo encontró el contrato
