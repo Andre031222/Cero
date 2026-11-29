@@ -124,7 +124,7 @@ function prueba_tls_h2_059_sin_upgrade_h2c_ni_conocimiento_previo(): void
 {
     $servidor = servidor_tls();
     try {
-        $respuesta = hablar_tls($servidor[1], "GET /version HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings, close\r\nUpgrade: h2c\r\nHTTP2-Settings: \r\n\r\n");
+        $respuesta = hablar_tls($servidor[1], "GET /version HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings, close\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABk\r\n\r\n");
         cierto(str_starts_with($respuesta, 'HTTP/1.1 200') && str_ends_with($respuesta, 'HTTP/1.1'), 'Upgrade: h2c se ignora sobre TLS');
         $previo = hablar_tls($servidor[1], "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
         cierto(str_starts_with($previo, 'HTTP/1.1 '), 'el preámbulo sin ALPN h2 es una petición HTTP/1.1 más');

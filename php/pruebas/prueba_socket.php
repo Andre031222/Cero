@@ -202,7 +202,7 @@ function prueba_h2_por_el_socket_con_conocimiento_previo_y_con_ascenso(): void
         igual('x=7', leer_h2($s, 1), 'conocimiento previo');
         fclose($s);
         $s = conectar($servidor[1]);
-        fwrite($s, "GET /rut/a/8 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: \r\n\r\n");
+        fwrite($s, "GET /rut/a/8 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABk\r\n\r\n");
         fwrite($s, PREAMBULO . trama(SETTINGS, 0, 0));
         $cabeza = fread($s, 71);
         cierto(str_starts_with($cabeza, 'HTTP/1.1 101 Switching Protocols'), $cabeza);

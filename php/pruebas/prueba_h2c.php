@@ -40,7 +40,7 @@ function del_flujo(array $tramas, int $flujo, int $tipo): string
     return implode('', array_map(fn($t) => $t['carga'], array_filter($tramas, fn($t) => $t['tipo'] === $tipo && $t['flujo'] === $flujo)));
 }
 
-function pide_h2c(string $verbo = 'GET', string $camino = '/version', string $ajustes = '', array $extra = [], string $cuerpo = '', string $version = 'HTTP/1.1'): string
+function pide_h2c(string $verbo = 'GET', string $camino = '/version', string $ajustes = "\0\3\0\0\0d", array $extra = [], string $cuerpo = '', string $version = 'HTTP/1.1'): string
 {
     $lineas = ["$verbo $camino $version", 'Host: x', 'Connection: Upgrade, HTTP2-Settings', 'Upgrade: h2c', 'HTTP2-Settings: ' . base64url($ajustes), ...$extra];
     if ($cuerpo !== '') {
@@ -106,6 +106,9 @@ function prueba_h2c_h2_057_solo_se_asciende_desde_http11_y_con_upgrade_h2c_y_nad
     sin_ascenso(str_replace('Upgrade, HTTP2-Settings', 'Upgrade', pide_h2c()), 'sin HTTP2-Settings en Connection');
     sin_ascenso(str_replace('Upgrade: h2c', 'Upgrade: h2c, websocket', pide_h2c()), 'h2c y otro protocolo');
     sin_ascenso(pide_h2c(extra: ['Upgrade: websocket']), 'dos líneas de Upgrade se juntan en una lista');
+    sin_ascenso(str_replace('Upgrade, HTTP2-Settings', 'HTTP2-Settings', pide_h2c()), 'sin Upgrade en Connection');
+    [$h] = ascender(str_replace('Upgrade: h2c', 'Upgrade: H2C', pide_h2c()));
+    cierto($h !== null, 'H2C en mayúsculas también asciende');
 }
 
 function prueba_h2c_h2_058_hace_falta_un_solo_http2_settings_valido(): void
@@ -116,8 +119,7 @@ function prueba_h2c_h2_058_hace_falta_un_solo_http2_settings_valido(): void
     sin_ascenso(str_replace('HTTP2-Settings: AAMAAABk', 'HTTP2-Settings: AAMAAABk=', pide_h2c(ajustes: pack('nN', 3, 100))), 'HTTP2-Settings con relleno');
     sin_ascenso(str_replace('HTTP2-Settings: AAMAAABk', 'HTTP2-Settings: AAMAAABkA', pide_h2c(ajustes: pack('nN', 3, 100))), 'un último grupo de un solo carácter');
     sin_ascenso(preg_replace('/HTTP2-Settings: [^\r]*\r\n/', '', pide_h2c()), 'sin HTTP2-Settings');
-    [$h] = ascender(pide_h2c(ajustes: ''));
-    cierto($h !== null, 'unos ajustes vacíos sí valen');
+    sin_ascenso(pide_h2c(ajustes: ''), 'HTTP2-Settings vacío');
 }
 
 function prueba_h2c_h2_060_un_cuerpo_de_mas_de_una_ventana_no_asciende(): void
@@ -143,8 +145,10 @@ function prueba_h2c_h2_061_unos_ajustes_imposibles_cierran_con_protocol_error():
         $que = bin2hex($ajustes);
         cierto($h !== null && str_starts_with($cabeza, 'HTTP/1.1 101'), "$que: se asciende");
         igual(SETTINGS, $tramas[0]['tipo'] ?? null, "$que: primero los SETTINGS del servidor");
-        igual(0x1, adios($tramas), "$que: después GOAWAY PROTOCOL_ERROR");
-        igual(0, cuantos($tramas, HEADERS), "$que: y la acción no corre");
+        igual([null, 0], [adios($tramas), cuantos($tramas, HEADERS)], "$que: sin GOAWAY antes del preámbulo, y la acción no corre");
+        $h->recibir(PREAMBULO, 0.0);
+        $resto = vaciar($h);
+        igual(0x1, adios(desarmar($resto)), "$que: tras el preámbulo, GOAWAY PROTOCOL_ERROR");
         cierto($h->cerrando, "$que: y se cierra");
     }
 }

@@ -99,6 +99,7 @@ final class Http2 extends Enlace
     private string $entrada = '';
     private int $leido = 0;
     private bool $preambulo = true;
+    private bool $imposibles = false;
     private Hpack $hpack;
     private array $flujos = [];
     private array $cerrados = [];
@@ -130,10 +131,10 @@ final class Http2 extends Enlace
             try {
                 $this->aplicar($ajustes);
             } catch (FalloH2) {
-                $this->romper(PROTOCOLO);
+                $this->imposibles = true;
             }
         }
-        if ($primera !== null && !$this->cerrando) {
+        if ($primera !== null && !$this->imposibles) {
             $flujo = new Flujo(VENTANA, $this->inicial);
             $flujo->remoto = $flujo->cabeceras = true;
             $this->flujos[1] = $flujo;
@@ -295,6 +296,9 @@ final class Http2 extends Enlace
             }
             $this->entrada = substr($this->entrada, strlen(PREAMBULO));
             $this->preambulo = false;
+            if ($this->imposibles) {
+                throw new FalloH2(PROTOCOLO, 'HTTP2-Settings con un ajuste imposible');
+            }
         }
         $this->leido = 0;
         $largo = strlen($this->entrada);
@@ -892,7 +896,7 @@ function ascenso(Peticion $peticion): ?string
     $ajustes = $peticion->todas('http2-settings');
     if ($peticion->version !== 'HTTP/1.1' || count($ajustes) !== 1 || fichas($peticion->cabecera('upgrade')) !== ['h2c']
         || array_diff(['upgrade', 'http2-settings'], fichas($peticion->cabecera('connection')))
-        || strlen($peticion->cuerpo) > VENTANA || !preg_match('/^[A-Za-z0-9_-]*$/D', $ajustes[0]) || strlen($ajustes[0]) % 4 === 1) {
+        || strlen($peticion->cuerpo) > VENTANA || !preg_match('/^[A-Za-z0-9_-]+$/D', $ajustes[0]) || strlen($ajustes[0]) % 4 === 1) {
         return null;
     }
     $crudo = base64_decode(strtr($ajustes[0], '-_', '+/'), true);

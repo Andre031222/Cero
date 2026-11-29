@@ -283,9 +283,9 @@ curl --http2 127.0.0.1:8777/rut/a/7                     # x=7, tras un 101
   principio del preámbulo, espera al resto, porque `PRI * HTTP/2.0` también es una línea de
   petición HTTP/1.1 bien escrita; si se apartan, sigue en HTTP/1.1 (`H2-001`).
 - **`Upgrade: h2c`.** Solo desde `HTTP/1.1` (`H2-057`), con un `Upgrade` que, juntas todas sus
-  líneas, es `h2c` y nada más (`h2c, websocket` no vale), `Connection` con `Upgrade` y
-  `HTTP2-Settings`, y **un solo** `HTTP2-Settings` en base64url sin relleno que decodifica a un
-  múltiplo de seis (`H2-058`). Si falta algo, la cabecera se repite, lleva `=` o un último grupo de
+  líneas, es `h2c` y nada más, sin distinguir mayúsculas (`h2c, websocket` no vale), `Connection`
+  con `Upgrade` y `HTTP2-Settings`, y **un solo** `HTTP2-Settings`, no vacío, en base64url sin
+  relleno que decodifica a un múltiplo de seis (`H2-058`). Si falta algo, la cabecera se repite, lleva `=` o un último grupo de
   un solo carácter, o el cuerpo pasa de 65 535 octetos, la ventana inicial de un flujo (`H2-060`),
   no hay ascenso: la petición se atiende en HTTP/1.1, con su cuerpo entero. El cuerpo se lee entero
   en HTTP/1.1, con `Content-Length` o por trozos, antes de cambiar, y la petición pasa a ser el
@@ -295,7 +295,8 @@ curl --http2 127.0.0.1:8777/rut/a/7                     # x=7, tras un 101
   se espera el preámbulo, y uno malo recibe GOAWAY `PROTOCOL_ERROR`. Un `HTTP2-Settings` bien
   formado con un ajuste imposible (`ENABLE_PUSH` 2, una ventana inicial de más de 2^31-1, un
   `MAX_FRAME_SIZE` fuera de rango) sí asciende, como si fuera una trama SETTINGS: `101`, los
-  `SETTINGS` del servidor y GOAWAY `PROTOCOL_ERROR`, sin correr la acción (`H2-061`).
+  `SETTINGS` del servidor y, cuando llega el preámbulo, GOAWAY `PROTOCOL_ERROR`, sin correr la
+  acción (`H2-061`).
   Tampoco hay ascenso si la conexión tiene algo pendiente de mandar, que solo pasa con un
   `100 Continue` que el cliente aún no ha leído.
 - **ALPN sobre TLS**, en [TLS](#tls). Sobre TLS no hay ni conocimiento previo ni `Upgrade: h2c`
