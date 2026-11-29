@@ -388,6 +388,25 @@ def http_024(puerto: int):
                     f"tras {tardo:.1f} s ociosa (inactividad {INACTIVIDAD:.0f} s)")
 
 
+def http_028(puerto: int):
+    vistos = []
+    for cabeceras in (b"Connection: keep-alive, Close\r\n", b"Connection: keep-alive\r\nConnection: close\r\n"):
+        with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+            s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n" + cabeceras + b"\r\n")
+            cabeza, _ = leer_respuesta(s)
+            s.settimeout(INACTIVIDAD / 2)
+            try:
+                cerro = s.recv(1) == b""
+            except socket.timeout:
+                cerro = False
+            except OSError:
+                cerro = True
+            if not cabeza.startswith(b"HTTP/1.1 200") or not cerro:
+                return False, f"{cabeceras!r}: {cabeza[:40]!r}, {'cerró' if cerro else 'sigue abierta'}"
+            vistos.append(cabeceras.decode().strip().replace("\r\n", " + "))
+    return True, "cierra tras la respuesta con " + " y con ".join(vistos)
+
+
 def http_026(puerto: int):
     with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
         s.sendall(f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {CUERPO_DE_MAS}\r\n\r\n".encode())
@@ -598,6 +617,7 @@ VECTORES = [
     ("H2-054", "legítimo: anular una descarga y pedir otra por la misma conexión", anular_y_volver),
     ("HTTP-024", "keep-alive ocioso: la conexión se cierra", http_024),
     ("HTTP-026", "un cuerpo de más de 10 MiB recibe 413", http_026),
+    ("HTTP-028", "close entre otras fichas de Connection cierra tras la respuesta", http_028),
     ("HTTP-027", "64 Content-Length de 10 MiB sin cuerpo no reservan memoria", http_027_declarado),
     ("HTTP-027", "64 trozos de 10 MiB sin datos no reservan memoria", http_027_trozo),
     ("HTTP-027", "2 MiB en trozos de un octeto no multiplican la memoria", http_027_menudos),

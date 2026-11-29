@@ -7,11 +7,13 @@ que es la parte donde una implementación descuidada se convierte en un agujero.
 `java/cero-http/src/test/java/cero/http/ConformidadTests.java`. Ninguno está inventado: el orden y
 la redacción se han pasado a forma normativa, pero lo que exigen es exactamente lo que la
 implementación en Java hace hoy y verifica en cada compilación. Los cuatro de plazos y topes (`HTTP-024` a
-`HTTP-027`) son posteriores y nacieron de un vector del banco, como los de HTTP/2 Bomb.
+`HTTP-027`) y el de persistencia (`HTTP-028`) son posteriores y nacieron de un vector del banco o
+de una revisión, como los de HTTP/2 Bomb.
 
 **Cómo leerlo.** `DEBE` y `NO DEBE` en el sentido del RFC 2119. La columna «RFC» cita el apartado
-que lo obliga. Una implementación conforme cumple los 27: veintitrés se comprueban con
-los vectores de `banco/conformidad-http1.json` y los cuatro de plazos y topes con `banco/ataques.py`.
+que lo obliga. Una implementación conforme cumple los 28: veintitrés se comprueban con
+los vectores de `banco/conformidad-http1.json`, y los cuatro de plazos y topes y el de persistencia,
+con `banco/ataques.py`.
 
 ## Forma de la petición
 
@@ -99,6 +101,17 @@ que anunciaban 10 MiB y mandaban un octeto dejaban sin sitio a cualquier otra su
 503, mientras durara su plazo del cuerpo. El banco mide la memoria desde fuera, con la memoria
 residente del proceso que arranca; una reserva que el sistema todavía no respalda con páginas no se
 ve ahí, y no por eso deja de estar mal. El presupuesto lo mide pidiendo con esas conexiones colgadas.
+
+## Persistencia
+
+| # | Requisito | RFC |
+|---|---|---|
+| `HTTP-028` | Una petición cuyo `Connection` nombre `close` entre sus fichas, en cualquier posición, sin distinguir mayúsculas y juntando todas sus líneas, DEBE recibir su respuesta y después ver la conexión cerrada. | 9112 §9.6 |
+
+`Connection` es una lista de fichas, no un valor: `keep-alive, close` y dos líneas, una con
+`keep-alive` y otra con `close`, piden lo mismo que `close` solo. Una implementación que compara el
+valor entero deja abierta una conexión que el cliente da por cerrada, y el cliente que espera el
+cierre para saber dónde acaba la respuesta se queda esperando hasta el plazo de inactividad.
 
 ## Lo que falta en este bloque
 
