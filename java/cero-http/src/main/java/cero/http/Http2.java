@@ -9,7 +9,6 @@ import java.io.PushbackInputStream;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -1052,11 +1051,13 @@ final class Http2 implements Watchdog.Vigilada {
 
     static final class Tuberia extends InputStream {
 
-        private final ArrayList<byte[]> trozos = new ArrayList<>();
+        private static final byte[] VACIO = new byte[0];
+
         private final long max;
+        private byte[] datos = VACIO;
+        private int desde;
+        private int hasta;
         private long recibidos;
-        private int indice;
-        private int desplazamiento;
         private boolean cerrada;
         private boolean desbordada;
 
@@ -1068,22 +1069,33 @@ final class Http2 implements Watchdog.Vigilada {
             return desbordada;
         }
 
-        synchronized void aportar(byte[] datos, int desde, int largo) {
+        synchronized void aportar(byte[] trozo, int inicio, int largo) {
             if (largo <= 0 || desbordada) {
                 return;
             }
             recibidos += largo;
             if (recibidos > max) {
                 desbordada = true;
-                trozos.clear();
-                indice = 0;
-                desplazamiento = 0;
+                datos = VACIO;
+                desde = 0;
+                hasta = 0;
                 return;
             }
             if (cerrada) {
                 return;
             }
-            trozos.add(Arrays.copyOfRange(datos, desde, desde + largo));
+            int pendientes = hasta - desde;
+            if (hasta + largo > datos.length) {
+                byte[] destino = pendientes + largo > datos.length
+                        ? new byte[Math.max(pendientes + largo, Math.min(datos.length * 2, (int) Math.min(max, Integer.MAX_VALUE)))]
+                        : datos;
+                System.arraycopy(datos, desde, destino, 0, pendientes);
+                datos = destino;
+                desde = 0;
+                hasta = pendientes;
+            }
+            System.arraycopy(trozo, inicio, datos, hasta, largo);
+            hasta += largo;
             notifyAll();
         }
 
@@ -1100,8 +1112,8 @@ final class Http2 implements Watchdog.Vigilada {
         }
 
         @Override
-        public synchronized int read(byte[] destino, int desde, int largo) throws IOException {
-            while (indice >= trozos.size()) {
+        public synchronized int read(byte[] destino, int inicio, int largo) throws IOException {
+            while (desde == hasta) {
                 if (cerrada) {
                     if (desbordada) {
                         throw new HttpException(413, "cuerpo demasiado grande");
@@ -1115,14 +1127,12 @@ final class Http2 implements Watchdog.Vigilada {
                     throw new IOException("interrumpido leyendo el cuerpo");
                 }
             }
-            byte[] trozo = trozos.get(indice);
-            int copiado = Math.min(largo, trozo.length - desplazamiento);
-            System.arraycopy(trozo, desplazamiento, destino, desde, copiado);
-            desplazamiento += copiado;
-            if (desplazamiento >= trozo.length) {
-                trozos.set(indice, null);
-                indice++;
-                desplazamiento = 0;
+            int copiado = Math.min(largo, hasta - desde);
+            System.arraycopy(datos, desde, destino, inicio, copiado);
+            desde += copiado;
+            if (desde == hasta) {
+                desde = 0;
+                hasta = 0;
             }
             return copiado;
         }

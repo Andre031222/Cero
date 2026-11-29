@@ -80,7 +80,13 @@ Decisiones de dentro:
   quien escriba byte a byte no genere una trama por byte, y `flush()` lo suelta enseguida. Las
   cabeceras salen en la primera escritura: quien espera el primer byte necesita el `:status`.
 - **El cuerpo de la petición es un `InputStream`** que se llena por DATA mientras el manejador ya
-  corre. Así multipart, JSON y formularios funcionan sin saber que debajo hay tramas.
+  corre. Así multipart, JSON y formularios funcionan sin saber que debajo hay tramas. Las DATA se
+  copian a un solo búfer que crece con lo que llega, como mucho al doble de lo pendiente, y no a un
+  arreglo por trama (`HTTP-027`).
+- **El cuerpo ocupa lo que llega**, en los dos protocolos (`HTTP-027`). `bodyBytes()` lee el
+  `InputStream` por tandas y nunca reserva el `Content-Length` ni el tamaño de trozo anunciados,
+  `available()` ya no devuelve lo anunciado, y la línea de cada trozo se lee sobre el búfer, sin
+  crear una cadena por trozo.
 
 ### Los topes contra inundaciones
 

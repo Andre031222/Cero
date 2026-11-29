@@ -1,6 +1,5 @@
 package cero.http;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -212,7 +211,7 @@ final class IncomingRequest implements Request {
     public byte[] bodyBytes() {
         if (cachedBody == null) {
             try {
-                cachedBody = readAll();
+                cachedBody = body.readAllBytes();
             } catch (IOException cause) {
                 throw new HttpException(400, "no se pudo leer el cuerpo", cause);
             }
@@ -305,15 +304,5 @@ final class IncomingRequest implements Request {
         } catch (IllegalCharsetNameException | UnsupportedCharsetException cause) {
             return StandardCharsets.UTF_8;
         }
-    }
-
-    private byte[] readAll() throws IOException {
-        var collected = new ByteArrayOutputStream(Math.max(64, body.available()));
-        byte[] scratch = new byte[8_192];
-        int read;
-        while ((read = body.read(scratch, 0, scratch.length)) >= 0) {
-            collected.write(scratch, 0, read);
-        }
-        return collected.toByteArray();
     }
 }

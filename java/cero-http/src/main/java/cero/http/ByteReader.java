@@ -2,7 +2,6 @@ package cero.http;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 final class ByteReader {
@@ -100,15 +99,6 @@ final class ByteReader {
         System.arraycopy(buffer, position, target, offset, available);
         position += available;
         return available;
-    }
-
-    synchronized String readLine(int maxBytes) throws IOException {
-        if (!leerLinea(maxBytes)) {
-            return null;
-        }
-        String leida = new String(linea, inicio, largo, StandardCharsets.ISO_8859_1);
-        linea = null;
-        return leida;
     }
 
     synchronized byte[] linea() {

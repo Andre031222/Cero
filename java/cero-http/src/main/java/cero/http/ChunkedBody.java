@@ -2,6 +2,7 @@ package cero.http;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 final class ChunkedBody extends InputStream {
 
@@ -80,36 +81,46 @@ final class ChunkedBody extends InputStream {
     }
 
     private long readChunkSize() throws IOException {
-        String line = reader.readLine(maxLineBytes);
-        if (line == null) {
+        if (!reader.leerLinea(maxLineBytes)) {
             throw new HttpException(400, "cuerpo chunked truncado");
         }
-        int end = line.indexOf(';');
-        String digits = (end < 0 ? line : line.substring(0, end)).trim();
-        if (digits.isEmpty()) {
+        byte[] linea = reader.linea();
+        int desde = reader.inicio();
+        int hasta = desde + reader.largo();
+        for (int i = desde; i < hasta; i++) {
+            if (linea[i] == ';') {
+                hasta = i;
+            }
+        }
+        while (desde < hasta && (linea[desde] & 0xFF) <= ' ') {
+            desde++;
+        }
+        while (hasta > desde && (linea[hasta - 1] & 0xFF) <= ' ') {
+            hasta--;
+        }
+        if (desde == hasta) {
             throw new HttpException(400, "tamaño de chunk vacío");
         }
-        try {
-            long size = Long.parseLong(digits, 16);
-            if (size < 0) {
-                throw new HttpException(400, "tamaño de chunk negativo");
+        long size = 0;
+        for (int i = desde; i < hasta; i++) {
+            int cifra = Character.digit(linea[i], 16);
+            if (cifra < 0 || size > Long.MAX_VALUE >> 4) {
+                throw new HttpException(400, "tamaño de chunk inválido: "
+                        + new String(linea, desde, hasta - desde, StandardCharsets.ISO_8859_1));
             }
-            return size;
-        } catch (NumberFormatException cause) {
-            throw new HttpException(400, "tamaño de chunk inválido: " + digits);
+            size = size << 4 | cifra;
         }
+        return size;
     }
 
     private void expectEmptyLine() throws IOException {
-        String line = reader.readLine(maxLineBytes);
-        if (line == null || !line.isEmpty()) {
+        if (!reader.leerLinea(maxLineBytes) || reader.largo() != 0) {
             throw new HttpException(400, "separador de chunk inválido");
         }
     }
 
     private void skipTrailer() throws IOException {
-        String line;
-        while ((line = reader.readLine(maxLineBytes)) != null && !line.isEmpty()) {
+        while (reader.leerLinea(maxLineBytes) && reader.largo() > 0) {
             continue;
         }
     }

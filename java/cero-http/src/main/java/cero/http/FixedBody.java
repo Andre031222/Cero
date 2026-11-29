@@ -40,11 +40,6 @@ final class FixedBody extends InputStream {
         return read;
     }
 
-    @Override
-    public int available() {
-        return (int) Math.min(remaining, Integer.MAX_VALUE);
-    }
-
     boolean drained() {
         return remaining == 0;
     }
