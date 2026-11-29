@@ -62,7 +62,7 @@ conformidad escuchan solo ahí. En macOS, un socket que escucha en `0.0.0.0` con
 comparte el puerto con otro proceso que ya escucha en `127.0.0.1`, y entonces contesta el otro. El servidor de conformidad tiene que usar ese plazo
 para esperar crédito y para escribir, y el doble para la inactividad; con 0 o con un número
 negativo tiene que terminar con un código distinto de cero sin llegar a escuchar. **Sin argumentos**, tiene que llamar a `escuchar()` sin puerto, que es lo que comprueba `HTTP-031`. El banco usa un
-segundo, y tarda unos doce con C++ o Rust; algo más con Java, por el arranque de la JVM.
+segundo, y tarda unos veinte con C++ o Rust en un Mac con Apple Silicon; algo más con Java, por el arranque de la JVM.
 
 Tres de los de `HTTP-027` miden la memoria residente del proceso que arrancan, y de sus hijos, con
 `ps -A -o pid=,ppid=,rss=`, que vale igual en macOS y en Linux. La comparan con la de justo antes
