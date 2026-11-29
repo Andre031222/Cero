@@ -116,7 +116,7 @@ Todo lo que lleva el espacio de nombres anterior pasa al actual:
 | | Queda como |
 |---|---|
 | Paquetes | `import cero.core.Route` |
-| Clase de arranque | `Cero.run(8080, …)` |
+| Clase de arranque | `Cero.run(8080, …)`, que en la 0.9.0 compila pero está en desuso; a mano, `Cero.app().controllers(…).listen()` |
 | Servlet | `CeroServlet` |
 | groupId | `dev.ginit.cero` |
 | Artefactos | `cero-core`, `cero-data`… |

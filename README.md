@@ -194,7 +194,8 @@ Cero.app().controllers(ApiController.class).listen();
 
 `listen()` arranca y espera, en el puerto de `PUERTO` o en el 8080 y en `127.0.0.1`. Es de la 0.9.0,
 igual que las rutas encadenadas en `Cero.app()`, `c.json()` y `c.variable(...)`; con la 0.8.0 se
-escribe `Cero.app().port(8080).controllers(ApiController.class).start().await()`.
+escribe `Cero.app().controllers(ApiController.class).start().await()`, que escucha en `0.0.0.0` y en
+el 8080.
 
 De dónde sale cada argumento se decide al registrar la ruta, no en cada petición, así que el camino
 caliente no usa reflexión.

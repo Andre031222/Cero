@@ -27,7 +27,7 @@ void main(String[] args) throws Exception {
         comprueba(pedir(puerto, "GET", "/saludo/ana", null), 200, "{\"saludo\":\"hola, ana\"}", "GET /saludo/ana");
         String json = "{\"a\":[1,2],\"b\":{\"c\":\"ñ\"}}";
         comprueba(pedir(puerto, "POST", "/eco", json), 200, json, "POST /eco");
-        for (String suelto : List.of("\"hola\"", "null", "3", "true", "[]")) {
+        for (String suelto : List.of("\"hola\"", "null", "3", "true", "[]", "12345678901234567890", "1e400")) {
             comprueba(pedir(puerto, "POST", "/eco", suelto), 200, suelto, "POST /eco con " + suelto);
         }
         var mala = pedir(puerto, "POST", "/eco", "no es json");

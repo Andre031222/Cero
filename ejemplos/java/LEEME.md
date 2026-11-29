@@ -46,8 +46,10 @@ Cero.app()
         .await();
 ```
 
-En la `0.9.0` esa forma sigue compilando, marcada como `@Deprecated`; sale en la 1.0
-([`docs/versiones.md`](../../docs/versiones.md)).
+En la `0.9.0`, `routes(...)` y `pathVariable(...)` siguen compilando, marcados `@Deprecated`, y
+salen en la 1.0 ([`docs/versiones.md`](../../docs/versiones.md)). `start()` se queda, igual que en la
+`0.8.0`: arranca sin esperar, en `0.0.0.0` y en el 8080 si no se le dice otra cosa, y no lee
+`PUERTO`.
 
 ## El ejemplo
 
@@ -68,8 +70,9 @@ void main() {
 ```
 
 - Las rutas van encadenadas en `Cero.app()`, sin armar un enrutador aparte.
-- `listen()` arranca y espera: toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`. Si la
-  aplicación da el puerto con `.port(...)`, `.options(...)` o `server.port`, manda ese.
+- `listen()` arranca y espera: toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`. Lo
+  que la aplicación diga con `.port(...)`, `.host(...)`, `.options(...)`, `server.port` o
+  `server.host` manda sobre eso.
 - Una acción que devuelve un `Map` sale como JSON.
 - `c.json()` lee el cuerpo como JSON. Si no lo es, la petición recibe 400 sin que la aplicación
   escriba un `try`. `Result.json` hace falta en `/eco` porque el cuerpo puede ser un escalar: una
@@ -106,7 +109,8 @@ java pruebas/PuntaAPunta.java
 ```
 
 Arranca `target/ejemplo.jar` en un puerto libre de 127.0.0.1 y comprueba las tres rutas, el 400 de
-`/eco` y el eco exacto de un JSON que no es un objeto: `"hola"`, `null`, `3`, `true` y `[]`. Solo
+`/eco` y el eco exacto de un JSON que no es un objeto: `"hola"`, `null`, `3`, `true`, `[]`, un entero que no cabe en un `long`
+(`12345678901234567890`) y un número que no cabe en un `double` (`1e400`). Solo
 usa el JDK.
 
 ## Memoria

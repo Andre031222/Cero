@@ -26,12 +26,11 @@ import cero.core.Cero;
 import cero.core.Result;
 
 public class Sostenido {
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         Cero.app().port(Integer.parseInt(args[0])).quiet()
-           .routes(r -> r
-               .get("/plaintext", ctx -> Result.text("OK"))
-               .get("/json", ctx -> Result.raw("{\"mensaje\":\"hola\"}")))
-           .start().await();
+           .get("/plaintext", ctx -> Result.text("OK"))
+           .get("/json", ctx -> Result.raw("{\"mensaje\":\"hola\"}"))
+           .listen();
     }
 }
 JAVA

@@ -20,35 +20,45 @@ void main() {
 }
 ```
 
-- **Las rutas van en `Cero`:** `get`, `post`, `put`, `patch`, `delete` y `on(verbo, …)`, encadenadas
-  con el resto de la configuración.
-- **`listen()` arranca y espera.** Sin `.port(...)`, `.options(...)` ni `server.port`, el puerto
-  sale de `PUERTO`, o es 8080; un `PUERTO` que no es número no arranca. `start()` sigue la misma
-  regla y devuelve el `Server` sin esperar, para las pruebas. Si el hilo que espera se interrumpe,
-  `listen()` para el servidor y vuelve.
-- **`Cero.app()` escucha en `127.0.0.1`** salvo que se pida otra cosa con `.host("0.0.0.0")`. El
-  `0.0.0.0` por defecto de `ServerOptions` se queda en `cero-http`.
+- **Las rutas van en `Cero`:** `get`, `post`, `put`, `patch` y `delete`, encadenadas con el resto
+  de la configuración. Para otro verbo, `router().on(verbo, …)`.
+- **`listen()` es la forma corta: arranca y espera.** Sin puerto dado, lo toma de `PUERTO`, o usa el
+  8080; sin dirección dada, atiende en `127.0.0.1`. `PUERTO` tiene que ser solo cifras ASCII, de 1 a
+  65535, sin signo ni espacios; si no, no arranca, y el error nombra `PUERTO`. Si el hilo que espera
+  se interrumpe, `listen()` para el servidor —las peticiones en curso terminan— y vuelve.
+- **Lo que dice la aplicación manda sobre eso:** `.port(...)`, `.host(...)`, `server.port`,
+  `server.host` y **`.options(...)`**, que trae puerto y dirección a la vez. Con `.options(...)`,
+  `listen()` no lee `PUERTO` ni cambia la dirección.
+- **`start()` se queda como en la 0.8.0:** devuelve el `Server` sin esperar, en `0.0.0.0` y en el
+  8080 si no se le dice otra cosa, y no lee `PUERTO`. Es para las pruebas y para quien quiere el
+  `Server` en la mano.
 - **`c.json()`** es el cuerpo leído como JSON. Uno mal formado o vacío es 400 con el motivo, sin
-  `try` en la aplicación. **`c.body(Tipo.class)`** hace lo mismo y además liga el resultado: un
-  JSON que no encaja en el tipo también es 400. Antes los dos casos eran 500.
+  `try` en la aplicación. Los números que no caben en un `long` o en un `double` salen como
+  `BigInteger` o `BigDecimal`, así que el eco no los pierde.
+- **`c.body(Tipo.class)`** lee y además liga. Lo que es culpa del cliente es 400: JSON mal formado,
+  un valor que no encaja en el campo, una fecha mal escrita, lo que rechaza el constructor de un
+  `record` con `IllegalArgumentException`. El 400 no nombra tipos de Java, y lleva la excepción
+  original como causa. Lo que es culpa del servidor es 500: un tipo que `Json` no sabe ligar
+  (`Optional`, `Duration`, `URI`, `LocalTime`, una interfaz…). `List`, `Set` y `Collection` sí se
+  ligan, con el tipo de sus elementos.
 - **`c.variable("id")`** y **`c.variables()`** son las variables de la ruta; en un `Controller`,
   `variable("id")`.
 
-### La forma larga
+### Lo que sale en la 1.0
 
-Sigue compilando en la 0.9.0, marcada `@Deprecated`, y sale en la 1.0
+Sigue compilando en la 0.9.0, marcado `@Deprecated`
 ([`docs/versiones.md`](../../docs/versiones.md)):
 
-| Forma larga | Forma corta |
+| Sale | En su lugar |
 |---|---|
 | `.routes(r -> r.get(…))` | `.get(…)` |
-| `.start().await()` | `.listen()` |
 | `Cero.run(8080, Api.class)` | `Cero.app().controllers(Api.class).listen()` |
 | `c.pathVariable("id")`, `c.pathVariables()` | `c.variable("id")`, `c.variables()` |
 | `param("id")` en un `Controller` | `variable("id")` |
-| `Json.read(c.bodyText())` dentro de un `try` | `c.json()` |
 
-`router()` se queda: es lo que lee `OpenApi.describing(app.router())`.
+No salen, porque hacen otra cosa: `start()`, que no espera, y `Json.read(texto)`, que lee cualquier
+texto y lanza `IllegalArgumentException`; dentro de una ruta, `c.json()` lo hace con el 400 puesto.
+`router()` se queda también: es lo que lee `OpenApi.describing(app.router())`.
 
 ## Lo que se decide al registrar y no en cada petición
 

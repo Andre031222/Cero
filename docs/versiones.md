@@ -94,23 +94,47 @@ Cero.app()
 
 Lo nuevo, todo en `cero-core`:
 
-- `Cero.get`, `post`, `put`, `patch`, `delete` y `on`: las rutas en la misma cadena. `Router.patch`,
-  que faltaba.
+- `Cero.get`, `post`, `put`, `patch` y `delete`: las rutas en la misma cadena. `Router.patch`, que
+  faltaba.
 - `Cero.listen()`: arranca y espera, sin excepción comprobada. Si el hilo se interrumpe, para el
-  servidor y vuelve.
+  servidor dejando terminar las peticiones en curso, y vuelve.
 - `Context.json()`: el cuerpo leído como JSON; mal formado o vacío es 400.
 - `Context.variable(nombre)`, `Context.variables()` y `Controller.variable(nombre)`.
 
-Lo que cambia de comportamiento:
+**La regla: solo `listen()` hace cosas nuevas.** `start()`, `Cero.run(...)` y `routes(...)` se
+comportan exactamente como en la 0.8.0:
 
-- **`Cero.app()` escucha en `127.0.0.1`**, no en `0.0.0.0`. Quien atendía desde fuera de la
-  máquina sin decir nada —un contenedor— tiene que poner `.host("0.0.0.0")` o `server.host`.
-  `ServerOptions` y `Server.start` de `cero-http` no cambian.
-- **Sin puerto dado, `start()` y `listen()` toman `PUERTO`**, o 8080 como antes. El puerto dado con
-  `.port(...)`, `.options(...)` o `server.port` manda sobre `PUERTO`. Un `PUERTO` que no es número
-  no arranca.
-- **`Context.body(Tipo.class)` y `@Body` responden 400**, no 500, a un cuerpo que no es JSON o que
-  no encaja en el tipo. Un fallo al construir el tipo que viene de la reflexión sigue siendo 500.
+|  | `listen()` | `start()` y `Cero.run(...)` |
+|---|---|---|
+| dirección sin `.host`, `.options` ni `server.host` | `127.0.0.1` | `0.0.0.0`, como en la 0.8.0 |
+| puerto sin `.port`, `.options` ni `server.port` | `PUERTO`, o 8080 | 8080, como en la 0.8.0; no lee `PUERTO` |
+
+Quien pase de `.start().await()` a `.listen()` en un contenedor tiene que poner `.host("0.0.0.0")`
+o `server.host`: si no, nadie de fuera llega. `PUERTO` tiene que ser solo cifras ASCII, de 1 a
+65535, sin signo ni espacios, como en Go, PHP y C#; si no, `listen()` no arranca y el error nombra
+`PUERTO`. Vacío es como no tenerlo.
+
+Lo que cambia de comportamiento, también para la forma larga:
+
+- **`Context.body(Tipo.class)` y `@Body` separan la culpa.** Es 400, y antes era 500, un cuerpo que
+  no es JSON, un valor que no encaja en el campo, una fecha mal escrita (`DateTimeParseException`)
+  o lo que el constructor de un `record` rechaza con `IllegalArgumentException`. El 400 no nombra
+  tipos de Java. Sigue siendo 500 lo que es del servidor: un tipo que `Json` no sabe ligar
+  (`Optional`, `Duration`, `URI`, `LocalTime`, una interfaz o una clase abstracta) o un fallo de
+  reflexión al construir.
+- **Un `@OnError(IllegalArgumentException.class)` ya no ve el cuerpo mal formado.** Antes le
+  llegaba la `IllegalArgumentException` de `Json`; ahora llega una `HttpException` con estado 400 y
+  esa `IllegalArgumentException` como causa (`getCause()`). Quien la atrapaba para responder 400
+  ya no lo necesita; quien hacía otra cosa tiene que atrapar `HttpException` y mirar la causa.
+- **`Json.read(texto, Tipo.class)` y `Json.bind`** lanzan `IllegalStateException`, no
+  `IllegalArgumentException`, para un tipo que no saben ligar. Ahora ligan `Set` y `Collection`
+  además de `List`.
+- **Un parámetro de ruta, de consulta o de cabecera** de un tipo que `Json` no sabe ligar es 500,
+  no 400; un valor mal escrito sigue siendo 400.
+- **Los números que no caben** ya no se pierden: un entero de más de 64 bits era un 400 y ahora es
+  un `BigInteger`; un decimal fuera del `double`, como `1e400`, salía `null` y ahora es un
+  `BigDecimal`. `Json.write` escribe un `BigDecimal` con `e` minúscula y sin `+` (`1e400`). `-0`
+  sigue saliendo `0`.
 - **`ejemplos/java` depende de la `0.9.0-SNAPSHOT`**: la forma corta no existe en la 0.8.0. La
   integración continua ya no lo compila contra la 0.8.0.
 
@@ -125,6 +149,9 @@ Siguen en la 0.9.0, marcados `@Deprecated(since = "0.9.0")`, porque la 0.8.0 est
 | `Context.pathVariable(String)` | `Context.variable(String)` |
 | `Context.pathVariables()` | `Context.variables()` |
 | `Controller.param(String)` | `Controller.variable(String)` |
+
+`Router.Match.pathVariables()` también debería llamarse `variables()` en la 1.0. Es un componente
+de un `record` público, así que no se puede marcar sin cambiar el `record`; queda anotado aquí.
 
 Sin marca, pero con dos formas de hacer lo mismo y para decidir antes de la 1.0:
 

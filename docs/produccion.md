@@ -186,6 +186,9 @@ Se han ido de esta lista, y con prueba cada uno: log de acceso, métricas, WebSo
 de eventos, **rangos en estáticos**, **recarga de certificado TLS sin reiniciar** y **almacén de
 sesiones compartido** para varias instancias.
 
+En un contenedor, `listen()` atiende solo en `127.0.0.1` y nadie de fuera llega: hay que poner
+`.host("0.0.0.0")` o `server.host = 0.0.0.0`.
+
 ## Cuánta memoria darle
 
 **Ponle un tope de montón.** Sin él la JVM toma el 25 % de la memoria de la máquina y no la

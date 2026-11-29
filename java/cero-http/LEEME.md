@@ -126,8 +126,8 @@ Un flujo rechazado por el tope de flujos decodifica su bloque igual: la tabla di
 de la conexión, y saltárselo descolocaba las cabeceras de las peticiones siguientes (`H2-035`).
 
 Las pruebas y el servidor del banco escuchan en `127.0.0.1` (`.host(...)`), no en el `0.0.0.0` por
-defecto de `ServerOptions` (`Cero.app()`, en `cero-core`, ya empieza en `127.0.0.1`): en macOS, un `ServerSocket` comodín con `SO_REUSEADDR` —que el JDK pone por defecto en
-Unix— comparte el puerto con otro proceso que ya escucha en `127.0.0.1`, y el que contesta es el
+defecto de `ServerOptions`; `listen()`, en `cero-core`, ya atiende en `127.0.0.1`. En macOS, un
+`ServerSocket` comodín con `SO_REUSEADDR` —que el JDK pone por defecto en Unix— comparte el puerto con otro proceso que ya escucha en `127.0.0.1`, y el que contesta es el
 otro. De ahí venían los fallos sueltos de la suite cuando corrían otras a la vez.
 
 El servidor del banco es `Conforme`, entre las pruebas:
