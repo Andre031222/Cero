@@ -201,8 +201,8 @@ ahora solo se hace entre peticiones.
 
 `php/`, con PHP 8.5 en la línea de órdenes y lo que trae dentro: HTTP/1.1 y HTTP/2, en claro y sobre
 TLS, ruteo y despacho, sesiones, seguridad, observabilidad, estáticos, subidas y gzip, WebSocket y
-eventos del servidor, y datos sobre PDO. 23 de 23 vectores del banco, 11 de 11 ataques, h2spec 145
-de 146 y 177 requisitos citados, todos los aplicables, en 455 pruebas. Se usa como los otros:
+eventos del servidor, y datos sobre PDO. 23 de 23 vectores del banco, 16 de 16 ataques, h2spec 145
+de 146 y 178 requisitos citados, todos los aplicables, en 459 pruebas. Se usa como los otros:
 `cero new mi-api --lenguaje php`, un solo `cero.phar` con `php -d phar.readonly=0
 php/empaquetar.php`, `Prueba` para probar una aplicación sin socket, y su trabajo en la integración
 continua y en `./cero verificar`. La aplicación se arma con funciones del espacio `Cero`, sin

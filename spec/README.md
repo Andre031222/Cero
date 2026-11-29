@@ -91,11 +91,11 @@ igual de ciego.
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
 | `java/` | 23 de 23 | 16 de 16 | 145 de 146 | los 183 |
-| `rust/` | 23 de 23 | RUST | 145 de 146 | 183 de 183 |
-| `c++/` | 23 de 23 | CPP | 145 de 146 | los 176 aplicables |
-| `python/` | 23 de 23 | PY, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
+| `rust/` | 23 de 23 | 16 de 16 | 145 de 146 | 183 de 183 |
+| `c++/` | 23 de 23 | 16 de 16 | 145 de 146 | los 176 aplicables |
+| `python/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
 | `php/` | 23 de 23 | 16 de 16 | 145 de 146 | los 178 aplicables |
-| `go/` | 23 de 23 | GO, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
+| `go/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
 
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.

@@ -108,15 +108,15 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 182 de 182 |
-| [Rust](rust/) | completa | 23 de 23 | 15 de 15 | 145 de 146 | 183 de 183 |
-| [C++](c++/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 175 de 175 aplicables |
-| [Python](python/) | en marcha | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
-| [PHP](php/) | completa | 23 de 23 | 11 de 11 | 145 de 146 | 177 de 177 aplicables |
-| [Go](go/) | en marcha, hito 1 | 23 de 23 | 7 de 7, sin HTTP/2 | todavía no | 43 citados en pruebas |
+| [Java](java/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 183 de 183 |
+| [Rust](rust/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 183 de 183 |
+| [C++](c++/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 175 de 175 aplicables |
+| [Python](python/) | en marcha | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
+| [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
+| [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 43 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
-- **Ataques:** 11 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
+- **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
 - **h2spec:** el único fallo es el mismo en las cuatro, porque la prueba asume un puerto dedicado a h2c.
 - **C++** no cita siete requisitos que se retiran por no poderse observar desde fuera (`RUT-032` a

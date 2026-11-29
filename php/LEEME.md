@@ -9,8 +9,8 @@ responde.
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
 **23 de 23 vectores del banco**, 16 de 16 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 456 pruebas propias y 178 requisitos citados en ellas, todos los aplicables. El framework
-son 27 archivos y 6 269 líneas en `cero/`; las pruebas, 23 archivos y 6 973 líneas en
+TLS, 459 pruebas propias y 178 requisitos citados en ellas, todos los aplicables. El framework
+son 27 archivos y 6 284 líneas en `cero/`; las pruebas, 23 archivos y 7 010 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
