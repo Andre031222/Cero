@@ -336,6 +336,28 @@ continua y en `./cero verificar`. La aplicación se arma con funciones del espac
 
 Pasa los 21 ataques y cita 189 requisitos, en 469 pruebas.
 
+### Cambio incompatible en Python: todo sale de `cero`, una sola forma de cada cosa
+
+Python nunca se publicó en PyPI; se instalaba solo desde el repositorio. La API se arma como en PHP
+y C++:
+
+```python
+from cero import json, servidor
+
+servidor().get("/", lambda p: {"hola": "mundo"}).escuchar()
+```
+
+- `servidor(**ajustes)` crea el servidor, y `get`, `post`, `put`, `delete`, `patch` y
+  `ruta(verbo, patrón, acción)` registran en él y lo devuelven. `Servidor` ya no recibe un `Router`
+  y `Router` deja de ser público: `Router().get(...)` y `router.agregar(...)` salen.
+- `en_json` pasa a llamarse `json`.
+- `escuchar()` sin puerto lee `PUERTO` (de 1 a 65535, en cifras ASCII; si no, `ValueError` que lo
+  nombra) o usa 8080, en `127.0.0.1`.
+- `peticion.variable(nombre)` lee una variable del patrón, o `None`.
+- `python3 -m cero.empaquetar carpeta app.pyz app` acepta un módulo como entrada, además de
+  `modulo:funcion`.
+- `import cero` carga toda la API: el ejemplo pasa de 23,5 a 23,8 MiB en reposo.
+
 ### PHP: el registro tiene formato propio
 
 `$servidor->registro(fn(string $linea) => ...)` sigue aceptando una función, pero la línea que

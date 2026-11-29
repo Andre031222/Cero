@@ -6,7 +6,7 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 6.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad. **23 de 23 vectores del banco**, **15 de 15 ataques**, **h2spec 145 de 146**, 418
+observabilidad. **23 de 23 vectores del banco**, **15 de 15 ataques**, **h2spec 145 de 146**, 429
 pruebas propias y 177 requisitos citados: todos los del contrato salvo `HTTP-027`, que pasa en el
 banco pero ninguna prueba propia cita todavía, y cinco que se retiran. Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
@@ -14,7 +14,7 @@ Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --t
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1 y ruteo | 23 de 23 vectores · `HTTP-001`–`HTTP-023`, `RUT-001`–`RUT-013` |
-| 1 bis | Un solo archivo | `python3 -m cero.empaquetar` · 3 pruebas |
+| 1 bis | Un solo archivo | `python3 -m cero.empaquetar` · 5 pruebas |
 | 2 | Sesiones | 13 de 13 · 51 pruebas, y `SES-010` además sobre h2 |
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 83 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
@@ -41,30 +41,20 @@ de Cero.
 en un archivo que se arranca con `python3` (ver «Usarlo»):
 
 ```bash
-python3 -m cero.empaquetar miapp/ app.pyz app:main
+python3 -m cero.empaquetar miapp/ app.pyz app
 python3 app.pyz
 ```
 
 Tres rutas, `app.py`:
 
 ```python
-import os
+from cero import json, servidor
 
-from cero.respuesta import en_json
-from cero.ruta import Router
-from cero.servidor import Servidor
-
-
-def main():
-    router = Router()
-    router.get("/", lambda p: {"hola": "mundo"})
-    router.get("/saludo/{nombre}", lambda p: {"saludo": "hola, " + p.variables["nombre"]})
-    router.post("/eco", lambda p: en_json(p.json()))
-    Servidor(router).escuchar(int(os.environ.get("PUERTO", 8080)))
-
-
-if __name__ == "__main__":
-    main()
+servidor() \
+    .get("/", lambda p: {"hola": "mundo"}) \
+    .get("/saludo/{nombre}", lambda p: {"saludo": "hola, " + p.variable("nombre")}) \
+    .post("/eco", lambda p: json(p.json())) \
+    .escuchar()
 ```
 
 ```bash
@@ -72,10 +62,16 @@ python3 app.py
 curl 127.0.0.1:8080/saludo/ana     # {"saludo":"hola, ana"}
 ```
 
-`router.get`, `post`, `put`, `delete` y `patch` registran la ruta en una línea, y sin la acción
-sirven de decorador (`@router.get("/x")`). `router.agregar(verbo, patrón, acción)` sigue igual. Una
-acción puede devolver un `dict` o una `list`, que salen como JSON, y `peticion.json()` lee el
-cuerpo (un JSON mal formado responde 400). El ejemplo completo, con su prueba de punta a punta y la
+Todo lo público se importa de `cero`. `servidor()` crea el servidor; `get`, `post`, `put`, `delete`
+y `patch` registran una ruta y devuelven el mismo servidor, para encadenar, y `ruta(verbo, patrón,
+acción)` registra cualquier otro verbo. Sin la acción, los seis sirven de decorador
+(`@app.get("/x")`). `peticion.variable("nombre")` lee una variable del patrón, o `None`. Una acción
+puede devolver un `dict` o una `list`, que salen como JSON, una cadena, que sale como texto, o
+`None`, que es 204; `json(valor, estado=200)` hace JSON de cualquier valor, también de un escalar.
+`peticion.json()` lee el cuerpo, y un JSON mal formado lo responde Cero con 400, sin `try` en la
+aplicación. `escuchar()` atiende en `127.0.0.1`, en el puerto de la variable `PUERTO` o en el
+8080; un `PUERTO` que no sea un número de 1 a 65535, en cifras ASCII, es un `ValueError` que lo
+nombra, antes de abrir nada. El ejemplo completo, con su prueba de punta a punta y la
 memoria medida, está en [`ejemplos/python`](../ejemplos/python).
 
 ## Usarlo
@@ -85,32 +81,25 @@ posterior, así que no hay nada que instalar ni que aislar. Una aplicación y el
 solo archivo, el equivalente de `java -jar app.jar`:
 
 ```bash
-python3 -m cero.empaquetar miapp/ app.pyz app:main
-python3 app.pyz 8080
+python3 -m cero.empaquetar miapp/ app.pyz app
+python3 app.pyz
 ```
 
 `cero.empaquetar` está hecho sobre `zipapp`: copia la carpeta de la aplicación y el paquete `cero` y
-los cierra en un `.pyz`. La entrada es `modulo:funcion`; si se omite, la carpeta tiene que traer su
-`__main__.py`. Deja fuera `__pycache__`, los `.pyz` viejos y los archivos ocultos, para que un
+los cierra en un `.pyz`. La entrada es un módulo, que se ejecuta como `python3 app.py`, o
+`modulo:funcion`; si se omite, la carpeta tiene que traer su `__main__.py`. Deja fuera `__pycache__`, los `.pyz` viejos y los archivos ocultos, para que un
 `.env` no viaje dentro, y del framework solo lleva lo que se ejecuta: ni `empaquetar.py` ni
 `conforme.py`. Se niega a seguir enlaces simbólicos (uno a `~/.ssh` acabaría dentro) y a escribir la
 salida dentro de la carpeta que empaqueta. Lo que no sea oculto viaja: un `secrets.json` o una base
 SQLite junto al código se empaquetan, así que no se dejan ahí. La prueba lo arranca con
 `python3 -I`, que no mira ni `site-packages` ni un venv: si funciona así, no depende de nada instalado.
 
-`miapp/app.py` registra sus rutas a mano y arranca el servidor:
+`miapp/app.py` registra sus rutas y arranca el servidor:
 
 ```python
-import sys
+from cero import servidor
 
-from cero.ruta import Router
-from cero.servidor import Servidor
-
-
-def main():
-    router = Router()
-    router.agregar("GET", "/usuarios/{id}", lambda peticion: "usuario " + peticion.variables["id"])
-    Servidor(router).escuchar(int(sys.argv[1]))
+servidor().get("/usuarios/{id}", lambda peticion: "usuario " + peticion.variable("id")).escuchar()
 ```
 
 Una acción devuelve una cadena (texto plano), unos bytes (`application/octet-stream`), `None`
@@ -149,24 +138,18 @@ Para que viaje dentro del `.pyz`, se instala en la carpeta de la aplicación con
 
 ```bash
 python3 -m pip install --target miapp humanize
-python3 -m cero.empaquetar miapp/ app.pyz app:main
-python3 app.pyz 8080
+python3 -m cero.empaquetar miapp/ app.pyz app
+python3 app.pyz
 ```
 
 ```python
-import sys
-
 import humanize
 
-from cero.ruta import Router
-from cero.servidor import Servidor
+from cero import servidor
 
-
-def main():
-    router = Router()
-    router.agregar("GET", "/tamano/{bytes}",
-                   lambda peticion: humanize.naturalsize(int(peticion.variables["bytes"])))
-    Servidor(router).escuchar(int(sys.argv[1]))
+servidor() \
+    .get("/tamano/{bytes}", lambda p: humanize.naturalsize(int(p.variable("bytes")))) \
+    .escuchar()
 ```
 
 `GET /tamano/3000000` responde `3.0 MB`. Eso vale para las librerías de Python puro. Las que traen
@@ -195,8 +178,8 @@ Un hilo por conexión significa que un cliente lento retiene un hilo, así que l
 de la decisión y no un detalle. Todos se ajustan al construir el servidor:
 
 ```python
-Servidor(router, maximo_conexiones=256, espera=30, plazo_cabecera=10, plazo_cuerpo=60,
-         inactividad=10, limite_cuerpo=10 * 1024 * 1024)
+servidor(maximo_conexiones=256, espera=30, plazo_cabecera=10, plazo_cuerpo=60, inactividad=10,
+         limite_cuerpo=10 * 1024 * 1024)
 ```
 
 | Límite | Defecto | Qué corta |
@@ -335,7 +318,7 @@ sigue siendo una función que recibe la petición.
 ```python
 from dataclasses import dataclass
 
-from cero.vinculo import Cabecera, vincular
+from cero import Cabecera, servidor, vincular
 
 
 @dataclass
@@ -356,9 +339,11 @@ def alta(datos: Alta):
     return datos
 
 
-router.get("/usuarios/{id}", vincular(uno))
-router.get("/busca", vincular(busca))
-router.post("/alta", vincular(alta))
+servidor() \
+    .get("/usuarios/{id}", vincular(uno)) \
+    .get("/busca", vincular(busca)) \
+    .post("/alta", vincular(alta)) \
+    .escuchar()
 ```
 
 - Un parámetro con el nombre de una variable del patrón la recibe convertida al tipo anotado:
@@ -380,7 +365,7 @@ router.post("/alta", vincular(alta))
 - El JSON del cuerpo se lee igual en todo Cero, con `vincular`, con `peticion.json()` y con
   `validado`: UTF-8, sin `NaN` ni `Infinity`, sin números que se salgan de un decimal (`1e999`), sin
   claves repetidas y con el límite de anidamiento del intérprete; lo que no cumple es 400. Y
-  `en_json` nunca escribe `NaN`: si una acción lo devuelve, es un 500, que es un fallo del programa.
+  `json()` nunca escribe `NaN`: si una acción lo devuelve, es un 500, que es un fallo del programa.
 - `Cabecera("X-Token")` como defecto vincula una cabecera; ausente queda en `None` (`RUT-018`).
 - Un parámetro llamado `peticion`, o anotado `Peticion`, recibe la petición.
 - Lo que no se puede vincular (`list`, `*args`, solo posicional) falla con `TypeError` al
@@ -397,13 +382,13 @@ socket con los 256 valores).
 
 **Fallar.** Una excepción sin manejar es 500 con `error interno en GET /camino` y el detalle solo
 en el registro (`RUT-024`, `RUT-025`). Un `Rechazo(403, "motivo")` conserva estado y mensaje
-(`RUT-026`). `servidor.manejar(PermissionError, lambda peticion, fallo: texto(451, ...))` atiende
+(`RUT-026`). `app.manejar(PermissionError, lambda peticion, fallo: texto(451, ...))` atiende
 esa excepción y sus subclases, y lo que devuelva se convierte como el valor de una acción
 (`RUT-027`). Si el manejador también falla, 500.
 
-**Envolver.** `servidor.usar(capa)` añade una capa `capa(peticion, siguiente)`; la primera que se
+**Envolver.** `app.usar(capa)` añade una capa `capa(peticion, siguiente)`; la primera que se
 declara es la de fuera (`RUT-028`). Envuelven también el 404 y el 405 (`RUT-029`), y una capa puede
-cortar sin llamar a `siguiente`. `servidor.por_defecto(accion)` atiende lo que no tiene ruta, y su
+cortar sin llamar a `siguiente`. `app.por_defecto(accion)` atiende lo que no tiene ruta, y su
 respuesta pasa por las mismas capas (`RUT-030`), pero un verbo no admitido sigue siendo 405
 (`RUT-031`). El CSRF vale también para el manejador por defecto: un `POST` sin token a una ruta que
 no existe no se cuela por ahí.
@@ -447,8 +432,8 @@ Rust y C++ no traen ninguna base de datos, y para `SES-012` y `SES-013` tuvieron
 propia capa de datos (`cero-data`) y esperar al hito 12. Aquí son dos clases en el mismo archivo:
 
 ```python
-Servidor(router)                                              # en memoria, el defecto
-Servidor(router, sesiones=Tabla("app.db", "sesiones_app"))   # en una tabla, compartida
+servidor()                                              # en memoria, el defecto
+servidor(sesiones=Tabla("app.db", "sesiones_app"))     # en una tabla, compartida
 ```
 
 `Tabla` no tiene nombre de tabla por omisión (`SES-013`) y lo valida, porque un identificador no
@@ -536,10 +521,9 @@ rechazos del parser y el 503 por falta de cupo, que no pasan por `responder` y s
 Lo demás se enciende al construir el servidor:
 
 ```python
-from cero.seguridad import Cabeceras, Cors, Csrf, Limitador
+from cero import Cabeceras, Cors, Csrf, Limitador, servidor
 
-Servidor(router,
-         cabeceras=Cabeceras(enmarcado="SAMEORIGIN", csp="default-src 'self'"),
+servidor(cabeceras=Cabeceras(enmarcado="SAMEORIGIN", csp="default-src 'self'"),
          cors=Cors(["https://app.pe"], credenciales=True),
          csrf=Csrf(exentas=["/webhooks"]),
          limitador=Limitador(cupo=100, ventana=60))
@@ -656,10 +640,10 @@ devuelve vacío: devuelve `archivo`.
 **Validación.** `validado(esquema, accion)` envuelve una acción:
 
 ```python
-from cero.validacion import Campo, validado
+from cero import Campo, servidor, validado
 
 esquema = {"nombre": Campo(str, maximo=50), "edad": Campo(int, requerido=False, minimo=0)}
-router.agregar("POST", "/registro", validado(esquema, lambda p: p.datos["nombre"]))
+servidor().post("/registro", validado(esquema, lambda p: p.datos["nombre"]))
 ```
 
 Lo que no se entiende es 400: JSON roto, UTF-8 inválido, `NaN`, claves repetidas (dos parsers
@@ -712,21 +696,21 @@ requisito; aquí hay una prueba de ello que no cita ningún identificador.
 `spec/observabilidad.md` pide salud, un log, métricas y un log de acceso, y deja el formato libre.
 Aquí el formato no es libre: las métricas van en **texto de Prometheus 0.0.4** y el acceso en el
 **Common Log Format de NCSA**, dos normas que no escribió nadie de Cero, para que el banco ciego de
-la fase 2 las lea sin saber en qué lenguaje está el servidor. Todo está en `cero.observabilidad`:
+la fase 2 las lea sin saber en qué lenguaje está el servidor. Todo se importa de `cero`:
 
 ```python
-from cero.observabilidad import Acceso, Metricas, Registro, Salud
+from cero import Acceso, Metricas, Registro, Salud, servidor
 
 salud = Salud(publico=False)
 salud.comprobacion("bd", lambda: base.ping())
 metricas = Metricas(ignoradas=["/salud", "/metricas"])
-router.agregar("GET", "/salud/vida", salud.vivo)
-router.agregar("GET", "/salud/lista", salud.listo)
-router.agregar("GET", "/metricas", metricas.exponer)
 
-Servidor(router, metricas=metricas,
+servidor(metricas=metricas,
          acceso=Acceso("acceso.log", ignoradas=["/salud"], personales=True),
-         registro=Registro("app.log", nivel="AVISO"))
+         registro=Registro("app.log", nivel="AVISO")) \
+    .get("/salud/vida", salud.vivo) \
+    .get("/salud/lista", salud.listo) \
+    .get("/metricas", metricas.exponer)
 ```
 
 | Pieza | Por defecto | Requisitos |
