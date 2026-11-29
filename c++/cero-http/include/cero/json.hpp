@@ -13,13 +13,15 @@
 
 namespace cero {
 
+class Json;
+using Objeto = PorNombre<Json>;
+using Lista = std::vector<Json>;
+
 class Json {
 public:
     struct Nulo {
         bool operator==(const Nulo&) const = default;
     };
-    using Objeto = PorNombre<Json>;
-    using Lista = std::vector<Json>;
 
     Json() = default;
     Json(bool v) : valor_(v) {}
@@ -32,15 +34,13 @@ public:
     Json(Lista v) : valor_(std::move(v)) {}
     Json(Objeto v) : valor_(std::move(v)) {}
 
-    static Json objeto(std::vector<std::pair<std::string, Json>> pares);
-
     const Json* get(std::string_view clave) const;
     std::optional<std::string_view> cadena() const;
     std::optional<double> numero() const;
     std::optional<long long> entero() const;
     std::optional<bool> booleano() const;
     const Lista* lista() const;
-    const Objeto* como_objeto() const;
+    const Objeto* objeto() const;
 
     std::string escribir() const;
 

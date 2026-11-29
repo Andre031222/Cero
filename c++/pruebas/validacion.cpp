@@ -22,14 +22,10 @@ Peticion alta(string_view cuerpo) {
 }
 
 Servidor servidor() {
-    Router r;
-    (void)r.ruta("POST", "/usuarios", "alta");
-    return Servidor{std::move(r)}.accion("alta", [](const Contexto& c) {
-        return validar(c.cuerpo_json(), {
-                                                  {"nombre", Obligatorio{}},
-                                                  {"nombre", Texto{2, 20}},
-                                                  {"edad", Entero{0, 150}},
-                                              });
+    return Servidor{}.post("/usuarios", [](const Contexto& c) {
+        return validar(c.cuerpo_json(), {{"nombre", Obligatorio{}},
+                                         {"nombre", Texto{2, 20}},
+                                         {"edad", Entero{0, 150}}});
     });
 }
 
@@ -94,9 +90,7 @@ PRUEBA(el_utf8_mal_formado_se_rechaza_en_todas_sus_formas) {
 }
 
 Servidor solo_obligatorio() {
-    Router r;
-    (void)r.ruta("POST", "/usuarios", "alta");
-    return Servidor{std::move(r)}.accion("alta", [](const Contexto& c) {
+    return Servidor{}.post("/usuarios", [](const Contexto& c) {
         return validar(c.cuerpo_json(), {{"apodo", Obligatorio{}}});
     });
 }

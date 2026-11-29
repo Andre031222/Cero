@@ -54,19 +54,16 @@ PRUEBA(ses_012_dos_almacenes_sobre_la_misma_carpeta_ven_lo_mismo) {
 PRUEBA(ses_012_dos_servidores_que_no_comparten_memoria_ven_la_misma_sesion) {
     const auto c = carpeta("servidores");
     const auto montar = [&c] {
-        Router r;
-        (void)r.ruta("GET", "/entrar", "entrar");
-        (void)r.ruta("GET", "/quien", "quien");
-        return Servidor{std::move(r)}
+        return Servidor{}
             .sesiones(make_shared<AlmacenEnDisco>(c, 600s, nullopt))
-            .accion("entrar",
-                    [](const Contexto& x) {
-                        const auto g = x.abrir_sesion();
-                        const auto tomado = g->tomar();
-                        g->sesion->poner("usuario", "ana");
-                        return string{"dentro"};
-                    })
-            .accion("quien", [](const Contexto& x) {
+            .get("/entrar",
+                 [](const Contexto& x) {
+                     const auto g = x.abrir_sesion();
+                     const auto tomado = g->tomar();
+                     g->sesion->poner("usuario", "ana");
+                     return string{"dentro"};
+                 })
+            .get("/quien", [](const Contexto& x) {
                 const auto& g = x.sesion();
                 if (!g) return string{"nadie"};
                 const auto tomado = g->tomar();

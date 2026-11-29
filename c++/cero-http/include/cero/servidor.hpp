@@ -44,18 +44,17 @@ concept DesdeJson = requires(const Json& j) {
 class Contexto {
 public:
     const Peticion& peticion;
-    const Captura& variables;
 
-    std::optional<std::string_view> variable(std::string_view nombre) const;
+    const std::string& variable(std::string_view nombre) const;
     std::optional<std::string_view> cabecera(std::string_view nombre) const;
     std::optional<std::string> consulta(std::string_view nombre) const;
-    std::string consulta_o(std::string_view nombre, std::string_view defecto) const;
     std::optional<std::string> campo(std::string_view nombre) const;
     Json cuerpo_json() const;
 
     template <EnteroDeRuta T>
     T variable_como(std::string_view nombre) const {
-        const auto texto = variable(nombre).value_or("");
+        const auto hay = variables_.find(nombre);
+        const auto texto = hay == variables_.end() ? std::string_view{} : hay->second;
         const auto fin = texto.data() + texto.size();
         T valor{};
         const auto [resto, error] = std::from_chars(texto.data(), fin, valor);
@@ -79,10 +78,11 @@ public:
 private:
     friend class Servidor;
     Contexto(const Peticion& p, const Captura& v, std::optional<Guardada> llegada, Sesiones& fuente)
-        : peticion(p), variables(v), llegada_(std::move(llegada)), fuente_(fuente) {}
+        : peticion(p), variables_(v), llegada_(std::move(llegada)), fuente_(fuente) {}
 
     std::optional<Guardada> final() const { return abierta_ ? abierta_ : llegada_; }
 
+    const Captura& variables_;
     std::optional<Guardada> llegada_;
     mutable std::optional<Guardada> abierta_;
     Sesiones& fuente_;
@@ -98,51 +98,46 @@ Respuesta en_respuesta(const F& f, const Contexto& c) {
     if constexpr (std::is_void_v<Devuelto>) {
         f(c);
         return Respuesta::nada();
-    } else if constexpr (std::same_as<Devuelto, Json>) {
-        return Respuesta::json(f(c).escribir());
+    } else if constexpr (std::same_as<Devuelto, Respuesta>) {
+        return f(c);
     } else if constexpr (std::convertible_to<Devuelto, std::string_view>) {
         return Respuesta::texto(f(c));
     } else {
-        return f(c);
+        return Respuesta::json(f(c));
     }
 }
 
 class Servidor {
 public:
-    Servidor() = default;
-    explicit Servidor(Router router) : router_(std::move(router)) {}
-
-    template <class F>
-    Servidor&& accion(std::string_view nombre, F f) && {
-        acciones_.emplace(nombre,
-                          [f = std::move(f)](const Contexto& c) { return en_respuesta(f, c); });
-        return std::move(*this);
-    }
-
     template <class F>
     Servidor&& get(std::string_view patron, F f) && {
-        return std::move(*this).accion(anotar("GET", patron), std::move(f));
+        return std::move(*this).accion("GET", patron, std::move(f));
     }
     template <class F>
     Servidor&& post(std::string_view patron, F f) && {
-        return std::move(*this).accion(anotar("POST", patron), std::move(f));
+        return std::move(*this).accion("POST", patron, std::move(f));
     }
     template <class F>
     Servidor&& put(std::string_view patron, F f) && {
-        return std::move(*this).accion(anotar("PUT", patron), std::move(f));
+        return std::move(*this).accion("PUT", patron, std::move(f));
     }
     template <class F>
     Servidor&& delete_(std::string_view patron, F f) && {
-        return std::move(*this).accion(anotar("DELETE", patron), std::move(f));
+        return std::move(*this).accion("DELETE", patron, std::move(f));
     }
     template <class F>
     Servidor&& patch(std::string_view patron, F f) && {
-        return std::move(*this).accion(anotar("PATCH", patron), std::move(f));
+        return std::move(*this).accion("PATCH", patron, std::move(f));
+    }
+
+    template <class F>
+    Servidor&& por_defecto(F f) && {
+        por_defecto_ = [f = std::move(f)](const Contexto& c) { return en_respuesta(f, c); };
+        return std::move(*this);
     }
 
     Servidor&& usar(Medio m) &&;
     Servidor&& al_fallar(AlFallar f) &&;
-    Servidor&& por_defecto(Accion f) &&;
     Servidor&& proteccion(Proteccion p) &&;
     Servidor&& cors(Cors c) &&;
     Servidor&& limite(unsigned cupo, std::chrono::seconds ventana) &&;
@@ -157,12 +152,19 @@ public:
 
     Respuesta responder(const Peticion& peticion, std::string_view cliente = "local") const;
 
-    int escuchar(unsigned short puerto) const;
+    int escuchar(std::optional<unsigned short> puerto = std::nullopt) const;
 
     const Metricas& metricas() const { return *metricas_; }
     Log& log() const { return *log_; }
 
 private:
+    template <class F>
+    Servidor&& accion(std::string_view metodo, std::string_view patron, F f) && {
+        acciones_.emplace(anotar(metodo, patron),
+                          [f = std::move(f)](const Contexto& c) { return en_respuesta(f, c); });
+        return std::move(*this);
+    }
+
     std::string anotar(std::string_view metodo, std::string_view patron);
     Respuesta interno(const Json& cuerpo) const;
     Respuesta despachar(const Peticion& p, std::string_view cliente) const;
@@ -196,7 +198,7 @@ private:
     bool seguro_ = false;
     Plazos plazos_;
     Limites limites_;
-    std::string direccion_ = "0.0.0.0";
+    std::string direccion_ = "127.0.0.1";
     std::shared_ptr<Metricas> metricas_ = std::make_shared<Metricas>();
     std::shared_ptr<Log> log_ = std::make_shared<Log>("cero", Nivel::Info);
 };

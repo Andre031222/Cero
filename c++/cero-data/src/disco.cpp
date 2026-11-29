@@ -44,11 +44,11 @@ optional<Reloj::time_point> de_ms(const Json* valor) {
 }
 
 Json a_json(const Sesion& s) {
-    Json::Objeto datos;
+    Objeto datos;
     for (const auto& [clave, valor] : s.atributos()) datos.emplace(clave, valor);
-    return Json::objeto({{"creada", en_ms(s.creada())},
-                         {"tocada", en_ms(s.tocada())},
-                         {"datos", std::move(datos)}});
+    return Objeto{{"creada", en_ms(s.creada())},
+                  {"tocada", en_ms(s.tocada())},
+                  {"datos", std::move(datos)}};
 }
 
 bool volcar(int fd, string_view texto) {
@@ -126,14 +126,14 @@ optional<Guardada> AlmacenEnDisco::de_disco(string_view id) const {
     const auto desde = de_ms(leido->get("creada"));
     const auto ultima = de_ms(leido->get("tocada"));
     const auto* datos = leido->get("datos");
-    if (!desde || !ultima || datos == nullptr || !datos->como_objeto()) return nullopt;
+    if (!desde || !ultima || datos == nullptr || !datos->objeto()) return nullopt;
     if (caducidad_.vencida(*desde, *ultima)) {
         borrar(id);
         return nullopt;
     }
 
     Atributos atributos;
-    for (const auto& [clave, valor] : *datos->como_objeto()) {
+    for (const auto& [clave, valor] : *datos->objeto()) {
         if (const auto v = valor.cadena()) atributos.emplace(clave, *v);
     }
     return Guardada{Sesion::rescatada(id, std::move(atributos), *desde, *ultima),

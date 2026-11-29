@@ -1,7 +1,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 #include "cero/fallo.hpp"
@@ -51,51 +50,33 @@ string octetos() {
     return todos;
 }
 
-Router router() {
-    Router r;
-    for (const auto& [metodo, camino, nombre] : vector<tuple<string, string, string>>{
-             {"GET", "/a", "texto"},
-             {"POST", "/a", "texto"},
-             {"GET", "/objeto", "objeto"},
-             {"GET", "/nada", "nada"},
-             {"GET", "/fuera", "fuera"},
-             {"GET", "/binario", "binario"},
-             {"POST", "/eco", "eco"},
-             {"GET", "/descarga", "descarga"},
-             {"GET", "/numero/{id}", "numero"},
-             {"POST", "/alta", "alta"},
-             {"GET", "/agente", "agente"},
-         }) {
-        (void)r.ruta(metodo, camino, nombre);
-    }
-    return r;
-}
-
 Servidor servidor() {
-    return Servidor{router()}
-        .accion("texto", [](const Contexto&) { return string{"hola"}; })
-        .accion("objeto",
-                [](const Contexto&) { return Json::objeto({{"a", 1}}); })
-        .accion("nada", [](const Contexto&) {})
-        .accion("fuera", [](const Contexto&) { return Respuesta::redirigir("/a"); })
-        .accion("binario", [](const Contexto&) {
+    const auto texto = [](const Contexto&) { return string{"hola"}; };
+    return Servidor{}
+        .get("/a", texto)
+        .post("/a", texto)
+        .get("/objeto", [](const Contexto&) { return Objeto{{"a", 1}}; })
+        .get("/lista", [](const Contexto&) { return Lista{1, "b", true}; })
+        .get("/nada", [](const Contexto&) {})
+        .get("/fuera", [](const Contexto&) { return Respuesta::redirigir("/a"); })
+        .get("/binario", [](const Contexto&) {
             auto r = Respuesta::codigo(200, octetos());
             r.tipo = "application/octet-stream";
             return r;
         })
-        .accion("eco", [](const Contexto& c) { return c.peticion.cuerpo; })
-        .accion("descarga", [](const Contexto&) {
+        .post("/eco", [](const Contexto& c) { return c.peticion.cuerpo; })
+        .get("/descarga", [](const Contexto&) {
             return Respuesta::descarga("x", "a\"b\r\nSet-Cookie: robada",
                                        "application/octet-stream");
         })
-        .accion("numero",
-                [](const Contexto& c) { return to_string(c.variable_como<unsigned>("id") * 2); })
-        .accion("alta",
-                [](const Contexto& c) {
-                    const auto a = c.cuerpo_como<Alta>();
-                    return a.nombre + " · " + to_string(a.edad);
-                })
-        .accion("agente", [](const Contexto& c) {
+        .get("/numero/{id}",
+             [](const Contexto& c) { return to_string(c.variable_como<unsigned>("id") * 2); })
+        .post("/alta",
+              [](const Contexto& c) {
+                  const auto a = c.cuerpo_como<Alta>();
+                  return a.nombre + " · " + to_string(a.edad);
+              })
+        .get("/agente", [](const Contexto& c) {
             return string{c.cabecera("user-agent").value_or("sin agente")};
         });
 }
@@ -143,6 +124,9 @@ PRUEBA(rut_019_a_021_las_formas_de_responder) {
     const auto objeto = s.responder(peticion("GET", "/objeto"));
     COMPRUEBA(objeto.tipo.starts_with("application/json") && objeto.cuerpo == R"({"a":1})",
               "RUT-019");
+    const auto lista = s.responder(peticion("GET", "/lista"));
+    COMPRUEBA(lista.tipo.starts_with("application/json") && lista.cuerpo == R"([1,"b",true])",
+              "RUT-019: una lista también es JSON");
     const auto nada = s.responder(peticion("GET", "/nada"));
     COMPRUEBA(nada.estado == 204 && nada.cuerpo.empty(), "RUT-020");
     const auto fuera = s.responder(peticion("GET", "/fuera"));

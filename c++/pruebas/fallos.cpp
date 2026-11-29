@@ -24,25 +24,19 @@ Peticion peticion(string_view destino) {
 bool contiene(const string& texto, string_view trozo) { return texto.find(trozo) != string::npos; }
 
 Servidor servidor() {
-    Router r;
-    (void)r.ruta("GET", "/estalla", "estalla");
-    (void)r.ruta("GET", "/revienta/{id}", "revienta");
-    (void)r.ruta("GET", "/no-esta", "no_esta");
-    (void)r.ruta("GET", "/huerfana", "sin_accion");
-    (void)r.ruta("GET", "/bien", "bien");
-    (void)r.ruta("GET", "/ocupado", "ocupado");
-    return Servidor{std::move(r)}
-        .accion("estalla",
-                [](const Contexto&) -> string {
-                    throw runtime_error("la contraseña de la base es 'hunter2'");
-                })
-        .accion("revienta", [](const Contexto&) -> string { throw 42; })
-        .accion("no_esta", [](const Contexto&) -> string {
+    return Servidor{}
+        .get("/estalla",
+             [](const Contexto&) -> string {
+                 throw runtime_error("la contraseña de la base es 'hunter2'");
+             })
+        .get("/revienta/{id}", [](const Contexto&) -> string { throw 42; })
+        .get("/no-esta", [](const Contexto&) -> string {
             throw Fallo{404, "el artículo no existe"};
         })
-        .accion("bien", [](const Contexto&) -> string { throw Fallo{200, "todo bien"}; })
-        .accion("ocupado", [](const Contexto&) -> string {
-            throw Fallo{503, "la base no contesta", Json::objeto({{"host", "db-interna:5432"}})};
+        .get("/huerfana", [](const Contexto& c) { return c.variable("id"); })
+        .get("/bien", [](const Contexto&) -> string { throw Fallo{200, "todo bien"}; })
+        .get("/ocupado", [](const Contexto&) -> string {
+            throw Fallo{503, "la base no contesta", Objeto{{"host", "db-interna:5432"}}};
         });
 }
 
@@ -61,7 +55,7 @@ PRUEBA(rut_025_el_500_dice_que_ruta_fallo) {
     COMPRUEBA(contiene(s.responder(peticion("/revienta/7")).cuerpo, "/revienta/{id}"),
               "RUT-025: por su patrón, que es lo que el cliente puede citar");
     COMPRUEBA(contiene(s.responder(peticion("/huerfana")).cuerpo, "/huerfana"),
-              "RUT-025: también si la ruta no tiene acción");
+              "RUT-025: también si la acción pide una variable que la ruta no tiene");
 }
 
 PRUEBA(los_detalles_del_500_van_al_log) {
@@ -80,9 +74,7 @@ PRUEBA(rut_026_un_estado_declarado_se_conserva) {
 
 PRUEBA(rut_027_el_manejador_de_error_decide) {
     const auto s = servidor().al_fallar([](const Contexto&, const Fallo& f) {
-        auto r = Respuesta::json(Json::objeto({{"motivo", f.mensaje}}).escribir());
-        r.estado = 409;
-        return r;
+        return Respuesta::json(Objeto{{"motivo", f.mensaje}}, 409);
     });
     const auto r = s.responder(peticion("/no-esta"));
     COMPRUEBA(r.estado == 409, "RUT-027");

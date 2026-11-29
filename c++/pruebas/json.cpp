@@ -11,8 +11,8 @@ using namespace cero;
 namespace {
 
 PRUEBA(las_claves_salen_en_orden_estable) {
-    const auto uno = Json::objeto({{"zeta", 1}, {"alfa", 2}, {"media", 3}});
-    const auto otro = Json::objeto({{"media", 3}, {"zeta", 1}, {"alfa", 2}});
+    const Json uno = Objeto{{"zeta", 1}, {"alfa", 2}, {"media", 3}};
+    const Json otro = Objeto{{"media", 3}, {"zeta", 1}, {"alfa", 2}};
     COMPRUEBA(uno.escribir() == otro.escribir(), "orden estable");
     COMPRUEBA(uno.escribir() == R"({"alfa":2,"media":3,"zeta":1})", uno.escribir());
 }
@@ -36,13 +36,13 @@ PRUEBA(hay_tope_de_anidamiento) {
 }
 
 PRUEBA(lee_lo_que_escribe) {
-    const auto original = Json::objeto({
+    const Json original = Objeto{
         {"nombre", "ana"},
         {"edad", 30},
         {"activa", true},
         {"nada", Json{}},
-        {"tags", Json::Lista{Json{"a"}, Json{"b"}}},
-    });
+        {"tags", Lista{"a", "b"}},
+    };
     const auto vuelta = leer(original.escribir());
     COMPRUEBA(vuelta.has_value(), "se vuelve a leer");
     COMPRUEBA(vuelta && vuelta->escribir() == original.escribir(), "y da lo mismo");

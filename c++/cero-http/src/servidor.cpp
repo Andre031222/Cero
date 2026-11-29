@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
@@ -92,9 +93,11 @@ Fallo en_curso() {
 
 }
 
-optional<string_view> Contexto::variable(string_view nombre) const {
-    const auto i = variables.find(nombre);
-    if (i == variables.end()) return nullopt;
+const string& Contexto::variable(string_view nombre) const {
+    const auto i = variables_.find(nombre);
+    if (i == variables_.end()) {
+        throw Fallo::interno(formato("la ruta no tiene la variable {}", nombre));
+    }
     return i->second;
 }
 
@@ -106,10 +109,6 @@ optional<string> Contexto::consulta(string_view nombre) const {
     const auto interrogante = peticion.destino.find('?');
     if (interrogante == string::npos) return nullopt;
     return de_pares(string_view{peticion.destino}.substr(interrogante + 1), nombre);
-}
-
-string Contexto::consulta_o(string_view nombre, string_view defecto) const {
-    return consulta(nombre).value_or(string{defecto});
 }
 
 optional<string> Contexto::campo(string_view nombre) const {
@@ -155,11 +154,6 @@ Servidor&& Servidor::usar(Medio m) && {
 
 Servidor&& Servidor::al_fallar(AlFallar f) && {
     al_fallar_ = std::move(f);
-    return std::move(*this);
-}
-
-Servidor&& Servidor::por_defecto(Accion f) && {
-    por_defecto_ = std::move(f);
     return std::move(*this);
 }
 
@@ -221,8 +215,7 @@ Servidor&& Servidor::tras_tls() && {
 }
 
 Respuesta Servidor::interno(const Json& cuerpo) const {
-    auto r = Respuesta::json(cuerpo.escribir());
-    r.estado = 500;
+    auto r = Respuesta::json(cuerpo, 500);
     const auto proteccion = proteccion_.aplicar(seguro_);
     r.extra.insert(r.extra.end(), proteccion.begin(), proteccion.end());
     return r;
@@ -230,8 +223,8 @@ Respuesta Servidor::interno(const Json& cuerpo) const {
 
 Respuesta Servidor::responder(const Peticion& p, string_view cliente) const {
     if (!mal_formadas_.empty()) {
-        const Json::Lista rutas{mal_formadas_.begin(), mal_formadas_.end()};
-        return interno(Json::objeto({{"error", "rutas mal formadas"}, {"rutas", rutas}}));
+        const Lista rutas{mal_formadas_.begin(), mal_formadas_.end()};
+        return interno(Objeto{{"error", "rutas mal formadas"}, {"rutas", rutas}});
     }
     try {
         return despachar(p, cliente);
@@ -239,7 +232,7 @@ Respuesta Servidor::responder(const Peticion& p, string_view cliente) const {
         const auto camino = p.camino();
         log_->escribir(Nivel::Error, "{} {} falló fuera de la acción: {}",
                        {p.metodo, camino, en_curso().mensaje});
-        return interno(Json::objeto({{"error", "error interno"}, {"ruta", camino}}));
+        return interno(Objeto{{"error", "error interno"}, {"ruta", camino}});
     }
 }
 
@@ -252,8 +245,7 @@ Respuesta Servidor::despachar(const Peticion& p, string_view cliente) const {
                              : camino == "/cero/listo" ? optional{salud_->listo()}
                                                        : nullopt;
         if (informe) {
-            Respuesta r = Respuesta::json(informe->cuerpo);
-            r.estado = informe->estado;
+            Respuesta r{informe->estado, "application/json; charset=utf-8", informe->cuerpo, {}};
             return rematar(std::move(r), p, camino, empezo, nullopt);
         }
     }
@@ -367,15 +359,11 @@ Respuesta Servidor::del_fallo(const Contexto& ctx, string_view ruta, const Fallo
     }
     if (fallo.contable()) {
         if (!fallo.detalle) return Respuesta::codigo(fallo.estado, fallo.mensaje);
-        auto r = Respuesta::json(fallo.detalle->escribir());
-        r.estado = fallo.estado;
-        return r;
+        return Respuesta::json(*fallo.detalle, fallo.estado);
     }
     const auto detalle = fallo.detalle ? fallo.detalle->escribir() : string{};
     log_->escribir(Nivel::Error, "{} falló: {} {}", {ruta, fallo.mensaje, detalle});
-    auto r = Respuesta::json(Json::objeto({{"error", "error interno"}, {"ruta", ruta}}).escribir());
-    r.estado = fallo.estado;
-    return r;
+    return Respuesta::json(Objeto{{"error", "error interno"}, {"ruta", ruta}}, fallo.estado);
 }
 
 string Servidor::patron(const Peticion& p, string_view camino) const {
@@ -444,6 +432,14 @@ int abrir_oyente(const string& direccion, unsigned short puerto) {
     return oyente;
 }
 
+unsigned short puerto_de_entorno() {
+    const char* crudo = getenv("PUERTO");
+    const string_view texto = crudo != nullptr ? crudo : "";
+    unsigned short valor = 0;
+    const auto [fin, error] = from_chars(texto.data(), texto.data() + texto.size(), valor);
+    return error == errc{} && fin == texto.data() + texto.size() && valor > 0 ? valor : 8080;
+}
+
 string quien_es(const sockaddr_storage& quien, socklen_t cuanto) {
     char texto[NI_MAXHOST] = {};
     if (getnameinfo(reinterpret_cast<const sockaddr*>(&quien), cuanto, texto, sizeof texto,
@@ -482,7 +478,7 @@ void Servidor::conversar(int cliente, const string& desde, Plazos plazos, Limite
     }
 }
 
-int Servidor::escuchar(unsigned short puerto) const {
+int Servidor::escuchar(optional<unsigned short> elegido) const {
     if (!mal_formadas_.empty()) {
         for (const auto& m : mal_formadas_) aviso("cero · ruta mal formada, {}", m);
         return 1;
@@ -491,6 +487,7 @@ int Servidor::escuchar(unsigned short puerto) const {
         aviso("cero · los plazos y los topes tienen que ser mayores que cero");
         return 1;
     }
+    const auto puerto = elegido ? *elegido : puerto_de_entorno();
     const int oyente = abrir_oyente(direccion_, puerto);
     if (oyente < 0) return 1;
     linea("cero · escuchando en :{}", puerto);

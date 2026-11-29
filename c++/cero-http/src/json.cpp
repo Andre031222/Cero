@@ -181,7 +181,7 @@ private:
 
     expected<Json, FalloJson> lista(int hondura) {
         consume('[');
-        Json::Lista items;
+        Lista items;
         if (consume(']')) return Json{std::move(items)};
         while (true) {
             auto v = valor(hondura + 1);
@@ -194,7 +194,7 @@ private:
 
     expected<Json, FalloJson> objeto(int hondura) {
         consume('{');
-        Json::Objeto pares;
+        Objeto pares;
         if (consume('}')) return Json{std::move(pares)};
         while (true) {
             blancos();
@@ -213,12 +213,6 @@ private:
     size_t i_ = 0;
 };
 
-}
-
-Json Json::objeto(vector<pair<string, Json>> pares) {
-    Objeto m;
-    for (auto& [clave, v] : pares) m.insert_or_assign(std::move(clave), std::move(v));
-    return Json{std::move(m)};
 }
 
 const Json* Json::get(string_view clave) const {
@@ -249,8 +243,8 @@ optional<bool> Json::booleano() const {
     return nullopt;
 }
 
-const Json::Lista* Json::lista() const { return get_if<Lista>(&valor_); }
-const Json::Objeto* Json::como_objeto() const { return get_if<Objeto>(&valor_); }
+const Lista* Json::lista() const { return get_if<Lista>(&valor_); }
+const Objeto* Json::objeto() const { return get_if<Objeto>(&valor_); }
 
 string Json::escribir() const {
     return visit(

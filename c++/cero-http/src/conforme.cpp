@@ -3,7 +3,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 
 #include "cero/servidor.hpp"
 
@@ -25,22 +24,13 @@ int main(int argc, char** argv) {
         plazos = {plazo, plazo, 2 * plazo};
     }
 
-    Router router;
-    if (!router.ruta("GET", "/", "raiz") || !router.ruta("GET", "/eco", "eco") ||
-        !router.ruta("POST", "/eco", "eco") || !router.ruta("GET", "/grande", "grande") ||
-        !router.ruta("GET", "/descarga", "descarga")) {
-        return 1;
-    }
-    return Servidor{std::move(router)}
-        .accion("raiz", [](const Contexto&) { return Respuesta::texto("cero, conforme\n"); })
-        .accion("eco", [](const Contexto& c) { return Respuesta::texto(c.peticion.cuerpo); })
-        .accion("grande", [](const Contexto&) {
-            return Respuesta::texto(string(1 << 20, 'x'));
-        })
-        .accion("descarga", [](const Contexto&) {
-            return Respuesta::texto(string(32 << 20, 'x'));
-        })
+    const auto eco = [](const Contexto& c) { return c.peticion.cuerpo; };
+    return Servidor{}
+        .get("/", [](const Contexto&) { return "cero, conforme\n"; })
+        .get("/eco", eco)
+        .post("/eco", eco)
+        .get("/grande", [](const Contexto&) { return string(1 << 20, 'x'); })
+        .get("/descarga", [](const Contexto&) { return string(32 << 20, 'x'); })
         .plazos(plazos)
-        .direccion("127.0.0.1")
         .escuchar(puerto);
 }

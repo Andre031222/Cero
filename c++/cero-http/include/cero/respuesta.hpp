@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include "cero/json.hpp"
+
 namespace cero {
 
 using Pares = std::vector<std::pair<std::string, std::string>>;
@@ -16,7 +18,7 @@ struct Respuesta {
     Pares extra;
 
     static Respuesta texto(std::string_view cuerpo);
-    static Respuesta json(std::string_view ya_formado);
+    static Respuesta json(const Json& valor, unsigned estado = 200);
     static Respuesta descarga(std::string cuerpo, std::string_view nombre, std::string_view tipo);
     static Respuesta nada();
     static Respuesta redirigir(std::string_view a);

@@ -4,12 +4,12 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
 
-#include "cero/json.hpp"
 #include "cero/servidor.hpp"
 #include "cero/socket.hpp"
 #include "prueba.hpp"
@@ -67,11 +67,9 @@ string por_socket(unsigned short puerto, string_view pedido) {
 
 Servidor ejemplo() {
     return Servidor{}
-        .get("/", [](const Contexto&) { return Json::objeto({{"hola", "mundo"}}); })
+        .get("/", [](const Contexto&) { return Objeto{{"hola", "mundo"}}; })
         .get("/saludo/{nombre}",
-             [](const Contexto& c) {
-                 return Json::objeto({{"saludo", "hola, " + string{*c.variable("nombre")}}});
-             })
+             [](const Contexto& c) { return Objeto{{"saludo", "hola, " + c.variable("nombre")}}; })
         .post("/eco", [](const Contexto& c) { return c.cuerpo_json(); })
         .put("/x", [](const Contexto&) { return "put"; })
         .delete_("/x", [](const Contexto&) { return "delete"; })
@@ -110,20 +108,16 @@ PRUEBA(otro_verbo_sobre_el_mismo_camino_sigue_siendo_405) {
     COMPRUEBA(r.estado == 405, "DELETE /eco da 405");
 }
 
-PRUEBA(convive_con_ruta_y_accion) {
-    Router router;
-    COMPRUEBA(router.ruta("GET", "/viejo", "viejo").has_value(), "la ruta se registra");
-    const auto s = Servidor{std::move(router)}
-                       .accion("viejo", [](const Contexto&) { return "viejo"; })
-                       .get("/nuevo", [](const Contexto&) { return "nuevo"; });
-    COMPRUEBA(s.responder(peticion("GET", "/viejo")).cuerpo == "viejo", "la forma larga sigue");
-    COMPRUEBA(s.responder(peticion("GET", "/nuevo")).cuerpo == "nuevo", "la corta también");
+PRUEBA(escuchar_sin_argumentos_toma_el_puerto_de_PUERTO_en_127_0_0_1) {
+    const auto puerto = puerto_libre();
+    setenv("PUERTO", to_string(puerto).c_str(), 1);
+    thread{[] { (void)ejemplo().escuchar(); }}.detach();
+    const auto r = por_socket(puerto, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    COMPRUEBA(r.starts_with("HTTP/1.1 200"), "escuchar() atiende en el puerto de PUERTO");
 }
 
 PRUEBA(un_patron_mal_formado_hace_fallar_escuchar) {
-    const auto s = Servidor{}
-                       .get("/a/{", [](const Contexto&) { return "nunca"; })
-                       .direccion("127.0.0.1");
+    const auto s = Servidor{}.get("/a/{", [](const Contexto&) { return "nunca"; });
     COMPRUEBA(s.escuchar(0) == 1, "escuchar devuelve 1 sin abrir el puerto");
 }
 
@@ -138,7 +132,7 @@ PRUEBA(un_patron_mal_formado_da_500_en_responder) {
 
 PRUEBA(head_sobre_un_get_corto_da_200_sin_cuerpo) {
     const auto puerto = puerto_libre();
-    thread{[puerto] { (void)ejemplo().direccion("127.0.0.1").escuchar(puerto); }}.detach();
+    thread{[puerto] { (void)ejemplo().escuchar(puerto); }}.detach();
     const auto r = por_socket(puerto, "HEAD / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     COMPRUEBA(r.starts_with("HTTP/1.1 200"), "HEAD / da 200");
     COMPRUEBA(r.ends_with("\r\n\r\n"), "HEAD no lleva cuerpo");

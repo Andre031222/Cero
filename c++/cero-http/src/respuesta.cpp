@@ -15,8 +15,8 @@ Respuesta Respuesta::texto(string_view cuerpo) {
     return {200, "text/plain; charset=utf-8", string{cuerpo}, {}};
 }
 
-Respuesta Respuesta::json(string_view ya_formado) {
-    return {200, "application/json; charset=utf-8", string{ya_formado}, {}};
+Respuesta Respuesta::json(const Json& valor, unsigned estado) {
+    return {estado, "application/json; charset=utf-8", valor.escribir(), {}};
 }
 
 Respuesta Respuesta::html(string_view cuerpo) {

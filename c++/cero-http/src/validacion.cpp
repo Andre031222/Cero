@@ -38,7 +38,7 @@ optional<size_t> caracteres(string_view texto) {
 bool vacio(const Json& v) {
     if (v == Json{} || v.cadena() == "") return true;
     if (const auto* l = v.lista()) return l->empty();
-    if (const auto* o = v.como_objeto()) return o->empty();
+    if (const auto* o = v.objeto()) return o->empty();
     return false;
 }
 
@@ -74,14 +74,14 @@ struct Juez {
 }
 
 Json validar(Json cuerpo, const Reglas& reglas) {
-    Json::Objeto campos;
+    Objeto campos;
     for (const auto& [campo, regla] : reglas) {
         if (campos.contains(campo)) continue;
         if (auto motivo = visit(Juez{cuerpo.get(campo)}, regla)) campos.emplace(campo, std::move(*motivo));
     }
     if (campos.empty()) return cuerpo;
     const string mensaje = "el cuerpo no es válido";
-    throw Fallo{422, mensaje, Json::objeto({{"error", mensaje}, {"campos", std::move(campos)}})};
+    throw Fallo{422, mensaje, Objeto{{"error", mensaje}, {"campos", std::move(campos)}}};
 }
 
 }

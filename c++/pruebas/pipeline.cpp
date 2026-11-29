@@ -28,40 +28,26 @@ optional<string> cabecera(const Respuesta& r, string_view n) {
     return nullopt;
 }
 
-Router router() {
-    Router r;
-    (void)r.ruta("GET", "/a", "texto");
-    (void)r.ruta("POST", "/a", "texto");
-    (void)r.ruta("GET", "/estalla", "estalla");
-    (void)r.ruta("GET", "/entrar", "entrar");
-    (void)r.ruta("GET", "/formulario", "formulario");
-    (void)r.ruta("POST", "/guardar", "guardar");
-    (void)r.ruta("GET", "/busca", "busca");
-    (void)r.ruta("GET", "/numero/{id}", "numero");
-    return r;
-}
+Respuesta formulario(const Contexto& c) { return Respuesta::texto(c.token_csrf().value_or("")); }
 
 Servidor montado() {
-    return Servidor{router()}
-        .accion("texto", [](const Contexto&) { return Respuesta::texto("hola"); })
-        .accion("estalla", [](const Contexto&) { return Respuesta::codigo(500, "roto"); })
-        .accion("entrar",
-                [](const Contexto& c) {
-                    const auto g = c.abrir_sesion();
-                    if (!g) return Respuesta::codigo(500);
-                    const auto tomado = g->tomar();
-                    g->sesion->poner("usuario", "ana");
-                    return Respuesta::texto("dentro");
-                })
-        .accion("formulario",
-                [](const Contexto& c) {
-                    return Respuesta::texto(c.token_csrf().value_or(""));
-                })
-        .accion("guardar", [](const Contexto&) { return Respuesta::texto("guardado"); })
-        .accion("busca", [](const Contexto& c) { return Respuesta::texto(c.consulta_o("q", "")); })
-        .accion("numero", [](const Contexto& c) {
-            return Respuesta::texto(string{c.variable("id").value_or("")});
-        });
+    const auto texto = [](const Contexto&) { return "hola"; };
+    return Servidor{}
+        .get("/a", texto)
+        .post("/a", texto)
+        .get("/estalla", [](const Contexto&) { return Respuesta::codigo(500, "roto"); })
+        .get("/entrar",
+             [](const Contexto& c) {
+                 const auto g = c.abrir_sesion();
+                 if (!g) return Respuesta::codigo(500);
+                 const auto tomado = g->tomar();
+                 g->sesion->poner("usuario", "ana");
+                 return Respuesta::texto("dentro");
+             })
+        .get("/formulario", formulario)
+        .post("/guardar", [](const Contexto&) { return "guardado"; })
+        .get("/busca", [](const Contexto& c) { return c.consulta("q").value_or(""); })
+        .get("/numero/{id}", [](const Contexto& c) { return c.variable("id"); });
 }
 
 PRUEBA(rut_029_las_cabeceras_de_seguridad_van_tambien_en_el_404) {
@@ -89,11 +75,8 @@ PRUEBA(el_contexto_llega_con_lo_de_la_peticion) {
 }
 
 PRUEBA(el_csrf_no_puede_tapar_el_405) {
-    const auto s = Servidor{router()}
-                       .csrf({})
-                       .accion("texto", [](const Contexto&) {
-                           return Respuesta::texto("hola");
-                       });
+    const auto texto = [](const Contexto&) { return "hola"; };
+    const auto s = Servidor{}.csrf({}).get("/a", texto).post("/a", texto);
     COMPRUEBA(s.responder(peticion("DELETE", "/a")).estado == 405, "RUT-009 sobre CSRF activo");
     COMPRUEBA(s.responder(peticion("GET", "/no-existe")).estado == 404, "RUT-009");
     COMPRUEBA(s.responder(peticion("POST", "/a")).estado == 403, "y el que sí enruta, 403");
@@ -119,15 +102,10 @@ PRUEBA(ses_008_la_sesion_que_llega_no_reemite_la_cookie) {
 }
 
 PRUEBA(seg_017_el_token_se_emite_y_lo_ata_una_sesion) {
-    const auto s = Servidor{router()}
+    const auto s = Servidor{}
                        .csrf({})
-                       .accion("formulario",
-                               [](const Contexto& c) {
-                                   return Respuesta::texto(c.token_csrf().value_or(""));
-                               })
-                       .accion("guardar", [](const Contexto&) {
-                           return Respuesta::texto("guardado");
-                       });
+                       .get("/formulario", formulario)
+                       .post("/guardar", [](const Contexto&) { return "guardado"; });
 
     const auto formulario = s.responder(peticion("GET", "/formulario"));
     const auto token = formulario.cuerpo;
@@ -227,9 +205,9 @@ PRUEBA(la_salud_se_atiende_antes_que_todo_lo_demas) {
 PRUEBA(ses_012_dos_servidores_con_el_mismo_almacen_ven_lo_mismo) {
     const auto compartido = make_shared<Almacen>(600s, nullopt);
     const auto una = montado().sesiones(compartido);
-    const auto otra = Servidor{router()}
+    const auto otra = Servidor{}
                           .sesiones(compartido)
-                          .accion("texto", [](const Contexto& c) {
+                          .get("/a", [](const Contexto& c) {
                               const auto& g = c.sesion();
                               if (!g) return Respuesta::texto("nadie");
                               const auto tomado = g->tomar();

@@ -36,11 +36,7 @@ namespace {
 unsigned short base() { return static_cast<unsigned short>(30'000 + getpid() % 15'000); }
 
 Servidor servidor_grande() {
-    Router r;
-    (void)r.ruta("GET", "/", "grande");
-    return Servidor{std::move(r)}
-        .accion("grande", [](const Contexto&) { return Respuesta::texto(string(8 << 20, 'x')); })
-        .direccion("127.0.0.1");
+    return Servidor{}.get("/", [](const Contexto&) { return string(8 << 20, 'x'); });
 }
 
 int conectar_una_vez(unsigned short puerto) {
@@ -116,10 +112,7 @@ public:
 PRUEBA(lo_que_lanza_fuera_de_la_accion_no_tumba_el_proceso) {
     const auto puerto = static_cast<unsigned short>(base() + 6);
     thread{[puerto] {
-        (void)Servidor{Router{}}
-            .sesiones(make_shared<SesionesRotas>())
-            .direccion("127.0.0.1")
-            .escuchar(puerto);
+        (void)Servidor{}.sesiones(make_shared<SesionesRotas>()).escuchar(puerto);
     }}.detach();
     for (int vez = 0; vez < 2; ++vez) {
         prueba::Cliente c{conectar(puerto)};
@@ -154,12 +147,9 @@ PRUEBA(lo_que_lanza_en_un_flujo_h2_corta_ese_flujo_y_no_el_proceso) {
 PRUEBA(http_024_una_conexion_ociosa_entre_peticiones_se_cierra) {
     const auto puerto = static_cast<unsigned short>(base() + 1);
     thread{[puerto] {
-        Router r;
-        (void)r.ruta("GET", "/", "hola");
-        (void)Servidor{std::move(r)}
-            .accion("hola", [](const Contexto&) { return Respuesta::texto("hola\n"); })
+        (void)Servidor{}
+            .get("/", [](const Contexto&) { return "hola\n"; })
             .plazos({.sin_avance = 30s, .escritura = 30s, .inactividad = 400ms})
-            .direccion("127.0.0.1")
             .escuchar(puerto);
     }}.detach();
     prueba::Cliente c{conectar(puerto)};
@@ -181,7 +171,7 @@ PRUEBA(http_024_una_conexion_ociosa_entre_peticiones_se_cierra) {
 PRUEBA(http_025_un_plazo_de_cero_o_negativo_no_arranca) {
     const auto puerto = static_cast<unsigned short>(base() + 2);
     const auto arranca = [&](Plazos p) {
-        return Servidor{Router{}}.plazos(p).escuchar(puerto) == 0;
+        return Servidor{}.plazos(p).escuchar(puerto) == 0;
     };
     for (const auto malo : {0ms, -1ms}) {
         COMPRUEBA(!arranca({.sin_avance = malo}), "HTTP-025: sin_avance");
@@ -189,7 +179,7 @@ PRUEBA(http_025_un_plazo_de_cero_o_negativo_no_arranca) {
         COMPRUEBA(!arranca({.inactividad = malo}), "HTTP-025: inactividad");
     }
     const auto con_topes = [&](Limites l) {
-        return Servidor{Router{}}.limites(l).escuchar(puerto) == 0;
+        return Servidor{}.limites(l).escuchar(puerto) == 0;
     };
     COMPRUEBA(!con_topes({.en_vuelo = 0}), "HTTP-025: el presupuesto de respuestas en vuelo");
     COMPRUEBA(!con_topes({.cuerpo = 0}), "HTTP-025: el tope del cuerpo");
@@ -219,7 +209,7 @@ int conectar_por_nombre(const char* nombre, unsigned short puerto) {
 
 PRUEBA(una_direccion_que_no_vale_o_un_puerto_ocupado_no_arranca) {
     const auto puerto = static_cast<unsigned short>(base() + 3);
-    COMPRUEBA(Servidor{Router{}}.direccion("no es una dirección").escuchar(puerto) == 1,
+    COMPRUEBA(Servidor{}.direccion("no es una dirección").escuchar(puerto) == 1,
               "una dirección que no vale no arranca");
     const int ocupa = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
@@ -228,7 +218,7 @@ PRUEBA(una_direccion_que_no_vale_o_un_puerto_ocupado_no_arranca) {
     a.sin_port = htons(puerto);
     const bool ocupado = enlazar(ocupa, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(ocupa, 1) == 0;
     COMPRUEBA(ocupado, "el puerto queda ocupado");
-    COMPRUEBA(Servidor{Router{}}.direccion("127.0.0.1").escuchar(puerto) == 1,
+    COMPRUEBA(Servidor{}.escuchar(puerto) == 1,
               "un puerto ocupado no arranca");
     close(ocupa);
 }
