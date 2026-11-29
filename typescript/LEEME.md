@@ -1,15 +1,16 @@
 # Cero en TypeScript
 
-Quinta implementación del contrato de [`spec/`](../spec), escrita contra los requisitos numerados y
-no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
+Implementación del contrato de [`spec/`](../spec) en TypeScript, escrita contra los requisitos numerados
+y no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los tres ataques de
-HTTP/1.1, y sus pruebas citan 46 requisitos. Todavía no habla HTTP/2.
+**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los siete ataques de
+HTTP/1.1, los cuatro de `HTTP-027` incluidos, y sus pruebas citan 47 requisitos. Todavía no habla
+HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 3 de 3 ataques de HTTP/1.1 · 46 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 7 de 7 ataques de HTTP/1.1 · 47 requisitos citados |
 
 ## Cómo se usa
 
@@ -81,7 +82,7 @@ npm install ./Cero/typescript
 
 `npm install github:Andre031222/Cero` no funciona por lo de la subcarpeta. Y no se podía instalar el
 `.ts` tal cual: Node no quita los tipos de un archivo dentro de `node_modules`
-(`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), comprobado con Node 26.4. Por eso `dist/`.
+(`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), comprobado con Node 26.13. Por eso `dist/`.
 
 ## Diseño
 
@@ -109,12 +110,23 @@ se codifica en latin1, que se queda con el octeto bajo, y `U+010D U+010A` se con
 `Respuesta.redirigir` codifica con `%` todo lo que no sea ASCII visible. Un estado fuera de 100–599
 tampoco se envía. Cualquiera de estos fallos da 500.
 
+**El cuerpo ocupa lo que llega, no lo que se anuncia (`HTTP-027`).** Un `Content-Length` o un
+tamaño de trozo dentro del tope no reserva nada: los octetos se copian a un solo búfer que empieza
+en 4 KiB, o en lo anunciado si es menos, y dobla su tamaño cuando lo que ya llegó no cabe, sin pasar
+nunca del anunciado ni del tope. Ocupa como mucho el doble de lo recibido. Lo pendiente del socket
+se recorre con un índice, sin un búfer nuevo por cada trozo, y los trozos que ya están en memoria se
+leen sin `await`: con 2 MiB en trozos de un octeto el banco ve crecer la memoria unos 9 MiB, y con
+una promesa por trozo crecía más de 40, casi todo la generación joven del recolector.
+
 **Un cuerpo por trozos tiene dos topes.** Los datos, `limiteCuerpo`; y lo que ocupa en el cable
 —tamaños, extensiones, saltos de línea y datos—, el doble. Pasado cualquiera de los dos, 413. Sin
 el segundo, un millón de trozos de un octeto ocupaba 6 MB en el cable y mucha más memoria en el
-servidor. Los trozos se copian a un solo búfer que dobla su tamaño cuando hace falta. Un
-`Content-Length` o un tamaño de trozo que no cabe en el tope, por largo que sea el número, es 413;
-los ceros a la izquierda valen.
+servidor. Un `Content-Length` o un tamaño de trozo que no cabe en el tope, por largo que sea el
+número, es 413; los ceros a la izquierda valen.
+
+**Las cabeceras de la petición tienen tres topes.** 8 KiB por línea, 100 líneas y 64 KiB entre
+todas; pasado cualquiera, 431. El contrato todavía no fija el tercero, y sin él una petición podía
+llegar a 800 KB de cabeceras.
 
 **Una promesa rechazada que nadie espera no tumba el proceso.** En Node sí lo tumba por omisión, y
 `CONTRIBUIR.md` dice que un fallo del código de la aplicación nunca lo hace. `escuchar` instala una
@@ -146,46 +158,49 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 46: `HTTP-001` a `HTTP-026`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 47: `HTTP-001` a `HTTP-027`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`.
+
+El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
+`@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,
+`erasableSyntaxOnly` y `allowImportingTsExtensions`, `cero/`, `pruebas/`, `empaquetar.ts` y el
+ejemplo dan cero errores con TypeScript 7.0.2.
 
 ## Memoria
 
 El mismo ejemplo de tres rutas, recién arrancado y sin peticiones, en tres formas. Tres arranques
-de cada una, en macOS 26.6.2 sobre arm64 con Node 26.4.0:
+de cada una, en macOS 27.2.1 sobre arm64 con Node 26.13.1:
 
 | Aplicación | Cero | RSS en reposo |
 |---|---|---|
-| `app.js` | `dist/*.js` | **unos 49,5 MiB** (50 640, 50 832 y 50 720 KB) |
-| `app.ts` | `dist/*.js` | unos 74 MiB (75 312, 75 760 y 75 504 KB) |
-| `app.ts` | `cero/*.ts` | unos 82 MiB (83 120, 84 992 y 82 336 KB) |
+| `app.js` | `dist/*.js` | **unos 44 MiB** (45 024, 45 232 y 44 944 KB) |
+| `app.ts` | `dist/*.js` | unos 69 MiB (70 448, 70 672 y 70 224 KB) |
+| `app.ts` | `cero/*.ts` | unos 77 MiB (77 808, 79 136 y 79 072 KB) |
 
 ```bash
-PUERTO=18434 node app.js & P=$!; sleep 1; ps -o rss= -p $P; kill $P
+PUERTO=24434 node app.js & P=$!; sleep 1.5; ps -o rss= -p $P; kill $P
 ```
 
 `app.js` es `app.ts` sin anotaciones de tipo; el ejemplo no tiene ninguna, así que basta con
 copiarlo. Casi todo es Node: en la misma máquina, un proceso que solo hace `setInterval` ocupa
-unos 44 MiB como `.mjs` (44 640 KB) y unos 68 MiB como `.ts` (69 872 KB). Quitar los tipos al vuelo
-cuesta unos 25 MiB, y lo paga quien arranque un `.ts`, sea suyo o de Cero; Cero añade unos 6 MiB.
-Incluso como `.js` es la cifra más alta junto con Java (57 MiB).
+unos 39 MiB como `.mjs` (39 984, 39 696 y 39 840 KB) y unos 63 MiB como `.ts` (64 784, 65 184 y
+64 992 KB). Quitar los tipos al vuelo cuesta unos 25 MiB, y lo paga quien arranque un `.ts`, sea
+suyo o de Cero; Cero añade unos 5 MiB.
 
-**Bajo abuso**, con `cero/conforme.ts` y el pico de RSS muestreado cada 50 ms, antes y después de la
-revisión que añadió el tope del cable y la escritura sin copia:
+**Bajo abuso**, con `cero/conforme.ts` y el pico de RSS muestreado cada 50 ms, en la misma máquina,
+una corrida de cada una:
 
-| Abuso | Antes | Después |
+| Abuso | Al arrancar | Pico |
 |---|---|---|
-| 1 conexión, 10 millones de trozos `1\r\na\r\n` | 1 686 416 KB | 141 328 KB, 413 |
-| 4 conexiones, lo mismo | 4 395 088 KB | 196 816 KB, 413 |
-| 100 clientes que piden `/descarga` (32 MiB) y no leen | 2 191 184 KB | 124 096 KB |
+| 1 conexión, 10 millones de trozos `1\r\na\r\n` | 79 024 KB | 88 464 KB, 413 |
+| 4 conexiones, lo mismo | 79 600 KB | 106 848 KB, 413 |
+| 100 clientes que piden `/descarga` (32 MiB) y no leen | 78 992 KB | 117 360 KB |
 
 ```bash
-python3 ../benchmarks/memoria-abuso.py trozos 1 18700 node cero/conforme.ts
-python3 ../benchmarks/memoria-abuso.py lentos 100 18701 node cero/conforme.ts
+python3 ../benchmarks/memoria-abuso.py trozos 1 24700 node cero/conforme.ts
+python3 ../benchmarks/memoria-abuso.py trozos 4 24701 node cero/conforme.ts
+python3 ../benchmarks/memoria-abuso.py lentos 100 24702 node cero/conforme.ts
 ```
-
-Una corrida de cada una. Repetidas, las de después dieron 109 504 KB y 123 232 KB: el pico varía con
-el momento en que pasa el recolector, pero se queda en el mismo orden.
 
 ## Lo que falta
 

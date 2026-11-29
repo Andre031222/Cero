@@ -106,7 +106,7 @@ $Implementaciones = @(
     'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|177|h2'
     'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|48|'
     'csharp|csharp|dotnet|dotnet build -c Release -nologo -v q ;; dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet::Conforme/bin/Release/net10.0/Conforme.dll|Pruebas|53|'
-    'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::cero/conforme.ts|pruebas|46|'
+    'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::cero/conforme.ts|pruebas|47|'
 )
 
 $Ejemplos = @(

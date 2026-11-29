@@ -474,6 +474,50 @@ jobs:
       - name: El ejemplo de punta a punta
         run: dotnet run --file ejemplos/punta_a_punta_csharp.cs
 
+  typescript:
+    name: typescript/ · pruebas, banco, ataques de HTTP/1.1 y ejemplo
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Requisitos citados por las pruebas
+        working-directory: typescript
+        run: |
+          N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
+              | tr a-z_ A-Z- | sort -u | wc -l)
+          echo "$N requisitos distintos"
+          if [ "$N" -lt 47 ]; then
+            echo "::error::Las pruebas de TypeScript citan $N requisitos; son 47."
+            exit 1
+          fi
+
+      - name: Sin comentarios
+        run: python3 herramientas/comentarios.py --verificar typescript
+
+      - name: Pruebas
+        working-directory: typescript
+        run: node --test "pruebas/*.test.ts"
+
+      - name: El banco de conformidad y los ataques de HTTP/1.1
+        working-directory: typescript
+        run: |
+          node cero/conforme.ts 8777 2> /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8777/ && break || sleep 1; done
+          python3 ../spec/banco/correr.py 127.0.0.1 8777
+          python3 ../spec/banco/ataques.py --solo-http1 node cero/conforme.ts
+
+      - name: El ejemplo
+        working-directory: ejemplos/typescript
+        run: |
+          node ../../typescript/empaquetar.ts
+          npm install --no-package-lock --no-audit --no-fund
+          node --test punta_a_punta.test.ts
+
   ejemplos:
     name: ejemplos/ y cero new en los cinco lenguajes
     runs-on: ubuntu-latest

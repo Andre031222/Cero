@@ -116,7 +116,7 @@ Tres principios:
 | [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
-| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 3 de 3, sin HTTP/2 | todavía no | 46 citados en pruebas |
+| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 7 de 7, sin HTTP/2 | todavía no | 47 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -138,7 +138,7 @@ Tres principios:
   dice [su ejemplo](ejemplos/csharp/).
 - **TypeScript** tiene HTTP/1.1 sobre `node:net`, con su propio parser, y ruteo; corre en Node 26
   sin compilar y sin paquetes de npm, y se instala como `.js` generado con `node:module`. El ejemplo
-  ocupa unos 49,5 MiB en reposo arrancado como `.js` y unos 74 MiB como `.ts`, casi todos de Node
+  ocupa unos 44 MiB en reposo arrancado como `.js` y unos 69 MiB como `.ts`, casi todos de Node
   ([medido aquí](ejemplos/typescript/LEEME.md#memoria-en-reposo)). No se instala con
   `npm install github:…`: el porqué y lo que sí funciona están en [typescript/](typescript/).
 

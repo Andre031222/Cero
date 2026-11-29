@@ -69,16 +69,16 @@ La prueba arranca `app.ts` en un puerto libre de 127.0.0.1 y comprueba las tres 
 
 ## Memoria en reposo
 
-Recién arrancado y sin peticiones, con Node 26.4.0 en macOS 26.6.2 sobre arm64, tres arranques:
+Recién arrancado y sin peticiones, con Node 26.13.1 en macOS 27.2.1 sobre arm64, tres arranques:
 
 | Arranque | RSS |
 |---|---|
-| `node app.js` | **unos 49,5 MiB** (50 640, 50 832 y 50 720 KB) |
-| `node app.ts` | unos 74 MiB (75 312, 75 760 y 75 504 KB) |
+| `node app.js` | **unos 44 MiB** (45 024, 45 232 y 44 944 KB) |
+| `node app.ts` | unos 69 MiB (70 448, 70 672 y 70 224 KB) |
 
 ```bash
 cp app.ts app.js
-PUERTO=18434 node app.js & P=$!; sleep 1; ps -o rss= -p $P; kill $P
+PUERTO=24434 node app.js & P=$!; sleep 1.5; ps -o rss= -p $P; kill $P
 ```
 
 `app.js` es el mismo archivo: no lleva anotaciones de tipo. La diferencia es Node, que carga su
