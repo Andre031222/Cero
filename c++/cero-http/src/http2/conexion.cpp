@@ -37,20 +37,6 @@ using namespace std;
 namespace cero::http2 {
 namespace {
 
-bool contiene_token(string_view lista, string_view token) {
-    while (!lista.empty()) {
-        const auto coma = lista.find(',');
-        auto pieza = lista.substr(0, coma);
-        const auto desde = pieza.find_first_not_of(" \t");
-        pieza = desde == string_view::npos ? string_view{} : pieza.substr(desde);
-        pieza = pieza.substr(0, pieza.find_last_not_of(" \t") + 1);
-        if (minuscula(pieza) == token) return true;
-        if (coma == string_view::npos) break;
-        lista.remove_prefix(coma + 1);
-    }
-    return false;
-}
-
 class Salida {
 public:
     Salida(int descriptor, cero::Plazos plazos) : descriptor_(descriptor), plazos_(plazos) {}

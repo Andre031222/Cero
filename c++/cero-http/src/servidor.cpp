@@ -470,8 +470,8 @@ void Servidor::conversar(int cliente, const string& desde, Plazos plazos, Limite
             http2::servir(lector, http2::Ajustes{}, atender, std::move(*peticion), plazos, limites);
             return;
         }
-        const auto conexion = peticion->cabecera("connection").value_or("");
-        const bool cerrar = peticion->version == "HTTP/1.0" || conexion == "close";
+        const bool cerrar = peticion->version == "HTTP/1.0" ||
+                            contiene_token(peticion->cabecera("connection").value_or(""), "close");
         const auto respuesta = responder(*peticion, desde);
         const bool cabeza = peticion->metodo == "HEAD";
         if (!mandar_todo(cliente, escribir(respuesta, cabeza, cerrar), plazos) || cerrar) return;

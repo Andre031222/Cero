@@ -868,7 +868,6 @@ map<uint32_t, string> ascender_junto(string_view inicio, string_view cuerpo) {
 string sin_cambio(string_view inicio, string_view ajustes, string_view cuerpo = {}, string_view mas = {}) {
     Cliente c{conectar()};
     c.mandar(pedir_cambio(inicio, ajustes, mas) + string{cuerpo});
-    shutdown(c.descriptor(), SHUT_WR);
     string todo;
     char trozo[4096];
     for (auto n = read(c.descriptor(), trozo, sizeof trozo); n > 0; n = read(c.descriptor(), trozo, sizeof trozo)) {
@@ -899,11 +898,11 @@ PRUEBA(h2_060_un_cuerpo_de_mas_de_una_ventana_no_cambia) {
     COMPRUEBA(cuerpos[1] == justo, "H2-060: 65 535 octetos todavía cambian");
     const string grande(65'536, 'x');
     const auto declarado = sin_cambio("POST /eco HTTP/1.1\r\nContent-Length: 65536\r\n", "AAMAAABk", grande);
-    COMPRUEBA(declarado.starts_with("HTTP/1.1 200") && declarado.find("\r\n\r\n" + grande) != string::npos,
+    COMPRUEBA(declarado.starts_with("HTTP/1.1 200") && declarado.ends_with("\r\n\r\n" + grande),
               "H2-060: declarado de más, por HTTP/1.1 y con el cuerpo entero");
     const auto troceado = sin_cambio("POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n", "AAMAAABk",
                                      "10000\r\n" + grande + "\r\n0\r\n\r\n");
-    COMPRUEBA(troceado.starts_with("HTTP/1.1 200") && troceado.find("\r\n\r\n" + grande) != string::npos,
+    COMPRUEBA(troceado.starts_with("HTTP/1.1 200") && troceado.ends_with("\r\n\r\n" + grande),
               "H2-060: troceado de más, tampoco, y llega entero");
 }
 

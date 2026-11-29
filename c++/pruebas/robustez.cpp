@@ -168,6 +168,19 @@ PRUEBA(http_024_una_conexion_ociosa_entre_peticiones_se_cierra) {
     COMPRUEBA(tardo >= 300ms, "HTTP-024: y no antes de la inactividad");
 }
 
+PRUEBA(http_028_close_entre_otras_fichas_cierra_la_conexion) {
+    const auto puerto = static_cast<unsigned short>(base() + 7);
+    thread{[puerto] { (void)Servidor{}.get("/", [](const Contexto&) { return "hola\n"; }).escuchar(puerto); }}.detach();
+    for (const auto* cabeceras : {"Connection: keep-alive, Close\r\n", "Connection: keep-alive\r\nConnection: close\r\n"}) {
+        prueba::Cliente c{conectar(puerto)};
+        c.mandar(string{"GET / HTTP/1.1\r\nHost: a\r\n"} + cabeceras + "\r\n");
+        COMPRUEBA(respuesta(c).starts_with("HTTP/1.1 200"), formato("HTTP-028: {} se atiende", cabeceras));
+        const auto empezo = chrono::steady_clock::now();
+        COMPRUEBA(c.linea().empty() && chrono::steady_clock::now() - empezo < 1s,
+                  formato("HTTP-028: y con {} la conexión se cierra después", cabeceras));
+    }
+}
+
 PRUEBA(http_025_un_plazo_de_cero_o_negativo_no_arranca) {
     const auto puerto = static_cast<unsigned short>(base() + 2);
     const auto arranca = [&](Plazos p) {

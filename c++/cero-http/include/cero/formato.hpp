@@ -35,4 +35,18 @@ inline std::string minuscula(std::string_view s) {
     return r;
 }
 
+inline bool contiene_token(std::string_view lista, std::string_view token) {
+    while (!lista.empty()) {
+        const auto coma = lista.find(',');
+        auto pieza = lista.substr(0, coma);
+        const auto desde = pieza.find_first_not_of(" \t");
+        pieza = desde == std::string_view::npos ? std::string_view{} : pieza.substr(desde);
+        pieza = pieza.substr(0, pieza.find_last_not_of(" \t") + 1);
+        if (minuscula(pieza) == token) return true;
+        if (coma == std::string_view::npos) break;
+        lista.remove_prefix(coma + 1);
+    }
+    return false;
+}
+
 }
