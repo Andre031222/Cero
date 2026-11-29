@@ -34,7 +34,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [C#](ejemplos/csharp/) | `dotnet add reference ../Cero/csharp/Cero/Cero.csproj`, desde un clon | `dotnet run -c Release` | 44,8 MiB |
-| [Java](ejemplos/java/) | `dev.ginit.cero:cero-core:0.8.0` desde Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
+| [Java](ejemplos/java/) | `cd java && mvn -q install -DskipTests`, la 0.9.0 sin publicar; la 0.8.0 está en Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
 
 Las tres rutas son las mismas en los siete:
 
@@ -189,8 +189,12 @@ class ApiController {
     }
 }
 
-Cero.run(8080, ApiController.class);
+Cero.app().controllers(ApiController.class).listen();
 ```
+
+`listen()` arranca y espera, en el puerto de `PUERTO` o en el 8080 y en `127.0.0.1`. Es de la 0.9.0,
+igual que las rutas encadenadas en `Cero.app()`, `c.json()` y `c.variable(...)`; con la 0.8.0 se
+escribe `Cero.app().port(8080).controllers(ApiController.class).start().await()`.
 
 De dónde sale cada argumento se decide al registrar la ruta, no en cada petición, así que el camino
 caliente no usa reflexión.

@@ -5,6 +5,51 @@ observabilidad y lo que una aplicación suele necesitar alrededor. Sin dependenc
 
 El código no lleva comentarios. Lo que explicaban y el código no dice solo está aquí.
 
+## La aplicación mínima
+
+```java
+import cero.core.Cero;
+import cero.core.Result;
+
+void main() {
+    Cero.app()
+            .get("/", c -> Map.of("hola", "mundo"))
+            .get("/saludo/{nombre}", c -> Map.of("saludo", "hola, " + c.variable("nombre")))
+            .post("/eco", c -> Result.json(c.json()))
+            .listen();
+}
+```
+
+- **Las rutas van en `Cero`:** `get`, `post`, `put`, `patch`, `delete` y `on(verbo, …)`, encadenadas
+  con el resto de la configuración.
+- **`listen()` arranca y espera.** Sin `.port(...)`, `.options(...)` ni `server.port`, el puerto
+  sale de `PUERTO`, o es 8080; un `PUERTO` que no es número no arranca. `start()` sigue la misma
+  regla y devuelve el `Server` sin esperar, para las pruebas. Si el hilo que espera se interrumpe,
+  `listen()` para el servidor y vuelve.
+- **`Cero.app()` escucha en `127.0.0.1`** salvo que se pida otra cosa con `.host("0.0.0.0")`. El
+  `0.0.0.0` por defecto de `ServerOptions` se queda en `cero-http`.
+- **`c.json()`** es el cuerpo leído como JSON. Uno mal formado o vacío es 400 con el motivo, sin
+  `try` en la aplicación. **`c.body(Tipo.class)`** hace lo mismo y además liga el resultado: un
+  JSON que no encaja en el tipo también es 400. Antes los dos casos eran 500.
+- **`c.variable("id")`** y **`c.variables()`** son las variables de la ruta; en un `Controller`,
+  `variable("id")`.
+
+### La forma larga
+
+Sigue compilando en la 0.9.0, marcada `@Deprecated`, y sale en la 1.0
+([`docs/versiones.md`](../../docs/versiones.md)):
+
+| Forma larga | Forma corta |
+|---|---|
+| `.routes(r -> r.get(…))` | `.get(…)` |
+| `.start().await()` | `.listen()` |
+| `Cero.run(8080, Api.class)` | `Cero.app().controllers(Api.class).listen()` |
+| `c.pathVariable("id")`, `c.pathVariables()` | `c.variable("id")`, `c.variables()` |
+| `param("id")` en un `Controller` | `variable("id")` |
+| `Json.read(c.bodyText())` dentro de un `try` | `c.json()` |
+
+`router()` se queda: es lo que lee `OpenApi.describing(app.router())`.
+
 ## Lo que se decide al registrar y no en cada petición
 
 `RouteEntry` y `Binder` existen por eso. Lo que la reflexión puede decir de una ruta

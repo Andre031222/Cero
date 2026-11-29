@@ -70,6 +70,73 @@ Lo de arriba no es lo único que rompe. Quien actualice desde la 0.8.0 tiene que
   propio. Quien suba más dentro de Tomcat recibe el error del contenedor; para subir el tope,
   `setMultipartConfig` sobre el registro del servlet.
 
+### Java: la aplicación mínima, sin lo que toda aplicación repetía
+
+Lo pide [la ley de la simplicidad](../CONTRIBUIR.md#la-ley-de-la-simplicidad). Antes y después:
+
+```java
+Cero.app()
+        .host("127.0.0.1")
+        .port(Integer.parseInt(System.getenv().getOrDefault("PUERTO", "8080")))
+        .routes(r -> r
+                .get("/saludo/{nombre}", c -> Map.of("saludo", "hola, " + c.pathVariable("nombre")))
+                .post("/eco", c -> eco(c.bodyText())))
+        .start()
+        .await();
+```
+
+```java
+Cero.app()
+        .get("/saludo/{nombre}", c -> Map.of("saludo", "hola, " + c.variable("nombre")))
+        .post("/eco", c -> Result.json(c.json()))
+        .listen();
+```
+
+Lo nuevo, todo en `cero-core`:
+
+- `Cero.get`, `post`, `put`, `patch`, `delete` y `on`: las rutas en la misma cadena. `Router.patch`,
+  que faltaba.
+- `Cero.listen()`: arranca y espera, sin excepción comprobada. Si el hilo se interrumpe, para el
+  servidor y vuelve.
+- `Context.json()`: el cuerpo leído como JSON; mal formado o vacío es 400.
+- `Context.variable(nombre)`, `Context.variables()` y `Controller.variable(nombre)`.
+
+Lo que cambia de comportamiento:
+
+- **`Cero.app()` escucha en `127.0.0.1`**, no en `0.0.0.0`. Quien atendía desde fuera de la
+  máquina sin decir nada —un contenedor— tiene que poner `.host("0.0.0.0")` o `server.host`.
+  `ServerOptions` y `Server.start` de `cero-http` no cambian.
+- **Sin puerto dado, `start()` y `listen()` toman `PUERTO`**, o 8080 como antes. El puerto dado con
+  `.port(...)`, `.options(...)` o `server.port` manda sobre `PUERTO`. Un `PUERTO` que no es número
+  no arranca.
+- **`Context.body(Tipo.class)` y `@Body` responden 400**, no 500, a un cuerpo que no es JSON o que
+  no encaja en el tipo. Un fallo al construir el tipo que viene de la reflexión sigue siendo 500.
+- **`ejemplos/java` depende de la `0.9.0-SNAPSHOT`**: la forma corta no existe en la 0.8.0. La
+  integración continua ya no lo compila contra la 0.8.0.
+
+### Sale en la 1.0
+
+Siguen en la 0.9.0, marcados `@Deprecated(since = "0.9.0")`, porque la 0.8.0 está publicada:
+
+| Sale | En su lugar |
+|---|---|
+| `Cero.routes(Consumer<Router>)` | `Cero.get(…)`, `post(…)` y los demás, encadenados |
+| `Cero.run(int, Class<?>...)` | `Cero.app().controllers(…).listen()`, o `.port(p).controllers(…).start()` sin esperar |
+| `Context.pathVariable(String)` | `Context.variable(String)` |
+| `Context.pathVariables()` | `Context.variables()` |
+| `Controller.param(String)` | `Controller.variable(String)` |
+
+Sin marca, pero con dos formas de hacer lo mismo y para decidir antes de la 1.0:
+
+- `Cero.configuration()` lee lo que escribe `Cero.config(Config)`; con la 1.0 el lector puede
+  llamarse `config()`.
+- `Cero.loadConfig()` es `config(Config.load())`.
+- `Result.noContent()` es lo que ya hace devolver `null`; se queda solo si hace falta ponerle
+  cabeceras a un 204.
+- `Controller` mezcla nombres en inglés (`query`, `form`, `header`) con nombres en castellano
+  (`usuario()`, `autenticado()`, `fallo()`) para lo mismo que `Context` llama `principal()` y
+  `authenticated()`.
+
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
 Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un

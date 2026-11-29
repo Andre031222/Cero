@@ -9,16 +9,25 @@ trae nada más consigo.
 | `GET /saludo/{nombre}` | `{"saludo":"hola, <nombre>"}` |
 | `POST /eco` | el JSON recibido; si no es JSON, 400 |
 
-Escucha en el puerto 8080 o en el de `PUERTO`, y solo en `127.0.0.1`, la propia máquina. Para
-atender en todas las interfaces —otra máquina, un contenedor—, cambiar `.host("127.0.0.1")` por
-`.host("0.0.0.0")`.
+Escucha en el puerto de `PUERTO`, o en el 8080, y solo en `127.0.0.1`, la propia máquina. Para
+atender en todas las interfaces —otra máquina, un contenedor—, `.host("0.0.0.0")` antes de
+`listen()`.
 
 ## Instalar
 
-Hay dos caminos, y conviene saber cuál se está usando.
+El ejemplo usa la forma corta de la `0.9.0`, que todavía no se ha publicado: el repositorio está en
+`0.9.0-SNAPSHOT`, y el `pom.xml` de esta carpeta depende de ella. Con el repositorio clonado:
 
-**Desde Maven Central.** Es la versión publicada, `0.8.0`, y la que usa el `pom.xml` de esta
-carpeta. En el `pom.xml` de un proyecto:
+```bash
+cd java && mvn -q install -DskipTests
+cd ../ejemplos/java && mvn -q package
+```
+
+El primer paso deja la `0.9.0-SNAPSHOT` en `~/.m2`, con otro número que la publicada, así que no la
+tapa. `./cero verificar` y la integración continua compilan el ejemplo así.
+
+**La `0.8.0` de Maven Central** no tiene `listen()`, ni las rutas en `Cero`, ni `json()`, ni
+`variable()`. Con ella, la misma aplicación es la forma larga:
 
 ```xml
 <dependency>
@@ -28,21 +37,17 @@ carpeta. En el `pom.xml` de un proyecto:
 </dependency>
 ```
 
-**Desde el código de este repositorio.** El repositorio está en `0.9.0-SNAPSHOT`, la próxima
-versión, que todavía no se ha publicado. Para probar el ejemplo contra ella, con el repositorio
-clonado:
-
-```bash
-cd java && mvn -q install -DskipTests
-cd ../ejemplos/java && mvn -q package -Dcero.version=0.9.0-SNAPSHOT
+```java
+Cero.app()
+        .host("127.0.0.1")
+        .port(Integer.parseInt(System.getenv().getOrDefault("PUERTO", "8080")))
+        .routes(r -> r.get("/saludo/{nombre}", c -> Map.of("saludo", "hola, " + c.pathVariable("nombre"))))
+        .start()
+        .await();
 ```
 
-El primer paso deja la `0.9.0-SNAPSHOT` en `~/.m2`, con otro número que la publicada, así que no la
-tapa. El segundo cambia la propiedad `cero.version` del `pom.xml`, que por omisión es `0.8.0`.
-
-`./cero verificar` compila este ejemplo contra la `0.9.0-SNAPSHOT`, porque lo que comprueba es el
-código del repositorio. Integración continua lo prueba dos veces: contra la `0.8.0` de Maven Central
-y contra la `0.9.0-SNAPSHOT`.
+En la `0.9.0` esa forma sigue compilando, marcada como `@Deprecated`; sale en la 1.0
+([`docs/versiones.md`](../../docs/versiones.md)).
 
 ## El ejemplo
 
@@ -51,37 +56,28 @@ y contra la `0.9.0-SNAPSHOT`.
 
 ```java
 import cero.core.Cero;
-import cero.core.Json;
 import cero.core.Result;
 
-void main() throws InterruptedException {
+void main() {
     Cero.app()
-            .host("127.0.0.1")
-            .port(Integer.parseInt(System.getenv().getOrDefault("PUERTO", "8080")))
-            .routes(r -> r
-                    .get("/", c -> Map.of("hola", "mundo"))
-                    .get("/saludo/{nombre}", c -> Map.of("saludo", "hola, " + c.pathVariable("nombre")))
-                    .post("/eco", c -> eco(c.bodyText())))
-            .start()
-            .await();
-}
-
-Result eco(String cuerpo) {
-    try {
-        return Result.json(Json.read(cuerpo));
-    } catch (IllegalArgumentException noEsJson) {
-        return Result.status(400, noEsJson.getMessage());
-    }
+            .get("/", c -> Map.of("hola", "mundo"))
+            .get("/saludo/{nombre}", c -> Map.of("saludo", "hola, " + c.variable("nombre")))
+            .post("/eco", c -> Result.json(c.json()))
+            .listen();
 }
 ```
 
-Una acción que devuelve un `Map` sale como JSON. `Json.read` rechaza un cuerpo que no es JSON con
-`IllegalArgumentException`, y Cero convierte en 500 cualquier excepción que no sea `HttpException`;
-por eso `eco` la atrapa y contesta 400 él mismo.
+- Las rutas van encadenadas en `Cero.app()`, sin armar un enrutador aparte.
+- `listen()` arranca y espera: toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`. Si la
+  aplicación da el puerto con `.port(...)`, `.options(...)` o `server.port`, manda ese.
+- Una acción que devuelve un `Map` sale como JSON.
+- `c.json()` lee el cuerpo como JSON. Si no lo es, la petición recibe 400 sin que la aplicación
+  escriba un `try`. `Result.json` hace falta en `/eco` porque el cuerpo puede ser un escalar: una
+  cadena devuelta a secas sale como texto y `null`, como 204, y el eco tiene que devolver `"hola"`
+  y `null` tal cual.
+- `c.variable("nombre")` es la variable `{nombre}` de la ruta.
 
-Las rutas ya caben en una línea con `routes(r -> r.get(…))`, así que no hizo falta añadir una forma
-corta a la API. Los controladores con anotaciones (`@Route`, `@Get`) siguen ahí para cuando la
-aplicación crezca.
+Los controladores con anotaciones (`@Route`, `@Get`) siguen ahí para cuando la aplicación crezca.
 
 ## Arrancarlo
 
@@ -110,7 +106,8 @@ java pruebas/PuntaAPunta.java
 ```
 
 Arranca `target/ejemplo.jar` en un puerto libre de 127.0.0.1 y comprueba las tres rutas, el 400 de
-`/eco` y el eco de un JSON que no es un objeto. Solo usa el JDK.
+`/eco` y el eco exacto de un JSON que no es un objeto: `"hola"`, `null`, `3`, `true` y `[]`. Solo
+usa el JDK.
 
 ## Memoria
 

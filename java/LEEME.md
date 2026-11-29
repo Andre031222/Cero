@@ -4,6 +4,10 @@ Siete módulos Maven: `cero-http`, `cero-core`, `cero-data`, `cero-test`, `cero-
 `cero-launcher` y la aplicación `ejemplo`. Cada uno tiene su `LEEME.md`. Se construye y se prueba
 con `mvn -q clean install` desde esta carpeta.
 
+La aplicación mínima, con las rutas encadenadas en `Cero.app()` y `listen()`, está en
+[`ejemplos/java`](../ejemplos/java) y se explica en [`cero-core`](cero-core/LEEME.md#la-aplicación-mínima),
+con la forma larga que sale en la 1.0.
+
 ## Estilo
 
 - **`void main()` de instancia** (JEP 512, Java 25) en los programas que lanza `java` y que no

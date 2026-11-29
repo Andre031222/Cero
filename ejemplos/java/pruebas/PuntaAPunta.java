@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 
 HttpClient cliente = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 int fallos = 0;
@@ -26,7 +27,9 @@ void main(String[] args) throws Exception {
         comprueba(pedir(puerto, "GET", "/saludo/ana", null), 200, "{\"saludo\":\"hola, ana\"}", "GET /saludo/ana");
         String json = "{\"a\":[1,2],\"b\":{\"c\":\"ñ\"}}";
         comprueba(pedir(puerto, "POST", "/eco", json), 200, json, "POST /eco");
-        comprueba(pedir(puerto, "POST", "/eco", "\"x\""), 200, "\"x\"", "POST /eco con una cadena");
+        for (String suelto : List.of("\"hola\"", "null", "3", "true", "[]")) {
+            comprueba(pedir(puerto, "POST", "/eco", suelto), 200, suelto, "POST /eco con " + suelto);
+        }
         var mala = pedir(puerto, "POST", "/eco", "no es json");
         comprueba(mala, 400, mala.body(), "POST /eco sin JSON da 400");
     } finally {

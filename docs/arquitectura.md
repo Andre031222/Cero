@@ -127,7 +127,7 @@ la 0.9.0, y con él `Live`.
 ### 1.5 El lanzador · **hecho**
 
 ```java
-Cero.run(8080, ApiController.class);
+Cero.app().controllers(ApiController.class).listen();
 ```
 
 o con todo declarado:
@@ -136,11 +136,11 @@ o con todo declarado:
 Cero.app()
    .loadConfig()
    .controllers(ApiController.class, AdminController.class)
-   .routes(r -> r.get("/salud", ctx -> "ok"))
+   .get("/salud", ctx -> "ok")
    .service(new Catalogo())
    .authenticator(ctx -> tokens.verify(ctx.header("Authorization")))
    .use((ctx, chain) -> { log(ctx); return chain.proceed(ctx); })
-   .start();
+   .listen();
 ```
 
 Imprime host, puerto, número de rutas y tiempo de arranque. `cero-launcher` como módulo aparte
