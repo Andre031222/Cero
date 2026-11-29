@@ -75,7 +75,7 @@ spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
 rust/                 segunda implementación · 188 de 188 aplicables
 c++/                  tercera implementación · los 186 aplicables
-python/               cuarta implementación · en marcha, sin HTTP/2
+python/               cuarta implementación · 177 de 178 aplicables, falta citar HTTP-027
 php/                  quinta implementación · los 189 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 csharp/               séptima implementación · en marcha, hito 1, sin HTTP/2
@@ -95,13 +95,13 @@ igual de ciego.
 | `java/` | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
 | `rust/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
 | `c++/` | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
-| `python/` | 23 de 23 | 9 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
+| `python/` | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
 | `php/` | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | `go/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 48 citados en pruebas |
 | `csharp/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
 | `typescript/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 52 citados en pruebas |
 
-El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
+El fallo que les queda a las cinco que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
 
 Los 186 de C++ son los 194 menos siete que se retiran por no poderse observar desde fuera:

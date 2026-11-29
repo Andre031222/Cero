@@ -113,7 +113,7 @@ Tres principios:
 | [Java](java/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
 | [Rust](rust/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
 | [C++](c++/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
-| [Python](python/) | en marcha | 23 de 23 | 9 de 13, sin HTTP/2 | todavía no | 122 citados; faltan `HTTP-029` a `HTTP-032` y los 61 de HTTP/2 |
+| [Python](python/) | completa | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
 | [PHP](php/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
@@ -267,7 +267,7 @@ spec/         El contrato y su banco, neutrales respecto al lenguaje
 java/         Implementación en Java: siete módulos
 rust/         Implementación en Rust
 c++/          Implementación en C++
-python/       Implementación en Python, en marcha
+python/       Implementación en Python
 php/          Implementación en PHP
 go/           Implementación en Go, en marcha
 csharp/       Implementación en C#, en marcha
