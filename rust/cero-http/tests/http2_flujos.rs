@@ -431,6 +431,16 @@ fn h2_043_el_cuerpo_tiene_que_medir_lo_que_dijo() {
 }
 
 #[test]
+fn h2_043_un_content_length_con_signo_es_malformado() {
+    let mut s = sesion();
+    let mut cabeceras = get();
+    cabeceras[0] = (":method", "POST");
+    cabeceras.push(("content-length", "+4"));
+    let acciones = pedir(&mut s, 1, &cabeceras, false);
+    assert_eq!(acciones, vec![Accion::Escribir(Trama::rst(1, Error::Protocolo))], "H2-043: +4 no es un largo");
+}
+
+#[test]
 fn h2_043_el_cuerpo_que_cuadra_pasa() {
     let mut s = sesion();
     let mut cabeceras = get();

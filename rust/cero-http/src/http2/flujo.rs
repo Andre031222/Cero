@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::hpack::{Codificador, Decodificador};
 use super::trama::*;
+use crate::peticion::decimal;
 
 #[derive(Debug, PartialEq)]
 pub struct Cortado {
@@ -191,11 +192,16 @@ impl Sesion {
             return Err(conexion(Error::Protocolo, "RST_STREAM de un flujo que nunca se abrió"));
         }
         self.flujos.remove(&t.flujo);
+        self.anulado()?;
+        Ok((vec![Accion::Anulado(t.flujo)], None))
+    }
+
+    pub fn anulado(&mut self) -> Result<(), FalloConexion> {
         self.anulados += 1;
         if self.anulados > self.topes.anulados {
             return Err(conexion(Error::Calma, "demasiados flujos abiertos y anulados"));
         }
-        Ok((vec![Accion::Anulado(t.flujo)], None))
+        Ok(())
     }
 
     fn headers(&mut self, t: &Trama) -> Paso {
@@ -403,7 +409,7 @@ fn prioridad_de(t: &Trama) -> Option<&[u8]> {
 fn declarado(cabeceras: &[(String, String)]) -> Result<Option<u64>, &'static str> {
     match cabeceras.iter().find(|(n, _)| n == "content-length") {
         None => Ok(None),
-        Some((_, v)) => v.parse().map(Some).map_err(|_| "content-length que no es un número"),
+        Some((_, v)) => decimal(v).map(Some).ok_or("content-length que no es un número"),
     }
 }
 

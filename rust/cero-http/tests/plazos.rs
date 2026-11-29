@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::io::{BufReader, Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -222,6 +222,37 @@ fn h2_055_un_cuerpo_de_mas_recibe_413() {
 }
 
 #[test]
+fn h2_041_un_flujo_lanzado_y_desbordado_no_suelta_su_hueco() {
+    let vivos = Arc::new(AtomicUsize::new(0));
+    let mayor = Arc::new(AtomicUsize::new(0));
+    let soltar = Arc::new(AtomicBool::new(false));
+    let (v, m, s) = (Arc::clone(&vivos), Arc::clone(&mayor), Arc::clone(&soltar));
+    let atender = move |_| {
+        m.fetch_max(v.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        let hasta = Instant::now() + Duration::from_secs(10);
+        while !s.load(Ordering::SeqCst) && Instant::now() < hasta {
+            thread::sleep(ms(5));
+        }
+        v.fetch_sub(1, Ordering::SeqCst);
+        Respuesta::texto("ok")
+    };
+    let (mut c, hilo) = con_limites(plazos(30_000, 30_000), Limites::default(), atender, None);
+    let tope = Ajustes::default().max_flujos as usize;
+    for flujo in (1..6 * tope as u32).step_by(2) {
+        pedir(&mut c, flujo);
+        if Trama::ventana(flujo, 0x7fff_ffff).escribir(&mut c).is_err() {
+            break;
+        }
+    }
+    thread::sleep(ms(500));
+    soltar.store(true, Ordering::SeqCst);
+    assert!(mayor.load(Ordering::SeqCst) <= tope,
+            "H2-041: {} respuestas a la vez con un tope de {tope} flujos", mayor.load(Ordering::SeqCst));
+    drop(c);
+    hilo.join().unwrap();
+}
+
+#[test]
 fn h2_038_una_descarga_larga_no_es_una_inundacion() {
     let mut s = http2::Sesion::nueva(Ajustes::default());
     let pedido = Trama { tipo: HEADERS, banderas: FIN_FLUJO | FIN_CABECERAS, flujo: 1, carga: GET_RAIZ.to_vec() };
@@ -278,6 +309,19 @@ fn http_027_los_trozos_de_un_octeto_no_ocupan_mas_que_sus_datos() {
     let p = peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 10 << 20).unwrap();
     assert_eq!(p.cuerpo.len(), datos);
     assert!(p.cuerpo.capacity() <= 2 * datos, "HTTP-027: {} octetos reservados para {datos}", p.cuerpo.capacity());
+}
+
+#[test]
+fn http_019_y_021_un_signo_delante_del_numero_no_se_admite() {
+    let leer = |crudo: &str| peticion::leer(&mut BufReader::new(Cursor::new(crudo.as_bytes().to_vec())), 1024);
+    let largo = |v: &str| leer(&format!("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {v}\r\n\r\nabc"));
+    let trozo = |v: &str| leer(&format!("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n{v}\r\nabc\r\n0\r\n\r\n"));
+    for malo in ["+3", "-3", " 3x", ""] {
+        assert!(matches!(largo(malo), Err(Rechazo::MalFormada(_))), "HTTP-019: Content-Length {malo:?}");
+        assert!(matches!(trozo(malo), Err(Rechazo::MalFormada(_))), "HTTP-021: trozo {malo:?}");
+    }
+    assert_eq!(largo("3").unwrap().cuerpo, b"abc", "HTTP-019");
+    assert_eq!(trozo("3").unwrap().cuerpo, b"abc", "HTTP-021");
 }
 
 #[test]

@@ -187,7 +187,7 @@ fn leer_cuerpo<R: BufRead>(
     let Some(cl) = cabeceras.get("content-length") else {
         return Ok(Vec::new());
     };
-    let largo: u64 = cl.parse().map_err(|_| Rechazo::MalFormada("content-length inválido"))?;
+    let largo = decimal(cl).ok_or(Rechazo::MalFormada("content-length inválido"))?;
     if largo > max_cuerpo as u64 {
         return Err(Rechazo::CuerpoGrande);
     }
@@ -196,6 +196,10 @@ fn leer_cuerpo<R: BufRead>(
         return Err(Rechazo::MalFormada("el cuerpo es más corto que content-length"));
     }
     Ok(cuerpo)
+}
+
+pub(crate) fn decimal(v: &str) -> Option<u64> {
+    v.bytes().all(|b| b.is_ascii_digit()).then(|| v.parse().ok()).flatten()
 }
 
 fn anadir<R: BufRead>(lector: &mut R, cuerpo: &mut Vec<u8>, cuantos: usize) -> bool {
@@ -208,8 +212,10 @@ fn leer_por_trozos<R: BufRead>(lector: &mut R, max_cuerpo: usize) -> Result<Vec<
     loop {
         let cabecera = linea(lector)?;
         let tamano_txt = cabecera.split(';').next().unwrap_or("").trim();
-        let tamano = usize::from_str_radix(tamano_txt, 16)
-            .map_err(|_| Rechazo::MalFormada("tamaño de trozo no hexadecimal"))?;
+        let tamano = Some(tamano_txt)
+            .filter(|t| t.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|t| usize::from_str_radix(t, 16).ok())
+            .ok_or(Rechazo::MalFormada("tamaño de trozo no hexadecimal"))?;
         if tamano > max_cuerpo - cuerpo.len() {
             return Err(Rechazo::CuerpoGrande);
         }

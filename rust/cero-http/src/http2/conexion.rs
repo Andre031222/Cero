@@ -155,7 +155,7 @@ fn responder(comun: &Comun, flujo: u32, r: Respuesta, solo_cabeceras: bool) {
 
     let vacio = solo_cabeceras || r.cuerpo.is_empty();
     let banderas = FIN_CABECERAS | if vacio { FIN_FLUJO } else { 0 };
-    if !comun.escribir(&Trama { tipo: HEADERS, banderas, flujo, carga: bloque }) || vacio {
+    if comun.credito.ventana_de(flujo).is_none() || !comun.escribir(&Trama { tipo: HEADERS, banderas, flujo, carga: bloque }) || vacio {
         return;
     }
 
@@ -358,8 +358,14 @@ where
             let _ = self.comun.escribir(&Trama::goaway(0, Error::ControlDeFlujo));
             return false;
         }
+        if self.en_curso.contains_key(&flujo) {
+            self.sesion.desechar(flujo);
+        }
         self.olvidar(flujo);
-        self.sesion.desechar(flujo);
+        if let Err(fallo) = self.sesion.anulado() {
+            self.comun.escribir(&Trama::goaway(0, fallo.codigo));
+            return false;
+        }
         self.comun.escribir(&Trama::rst(flujo, Error::ControlDeFlujo))
     }
 
@@ -498,6 +504,17 @@ mod pruebas {
         assert!(c.en_curso.is_empty(), "H2-041: la petición a medias se suelta");
         assert_eq!(c.comun.credito.ventana_de(1), None, "H2-041: y su crédito");
         assert_eq!(c.sesion.activos(), 0, "H2-041: y deja de contar como vivo");
+    }
+
+    #[test]
+    fn h2_041_los_desbordes_cuentan_como_anulados() {
+        let mut c = conexion();
+        c.sesion.topes.anulados = 3;
+        let aguanta = (1..20)
+            .step_by(2)
+            .take_while(|&flujo| c.digerir(cabeceras(flujo, 0, &GET_RAIZ)) && c.digerir(Trama::ventana(flujo, 0x7fff_ffff)))
+            .count();
+        assert_eq!(aguanta, 3, "H2-041: el cuarto desborde cierra la conexión con ENHANCE_YOUR_CALM");
     }
 
     #[test]
