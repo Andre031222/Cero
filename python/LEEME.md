@@ -20,7 +20,7 @@ Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --t
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
 | 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 9 de 13 ataques de HTTP/1.1 · 10 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
-| 6 | HTTP/2 | 55 de 55 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 91 pruebas |
+| 6 | HTTP/2 | 55 de 55 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 99 pruebas |
 
 ## Empezar en Python
 
@@ -255,18 +255,24 @@ octeto en medio octeto, de 256 nodos por 16 entradas, que se arma la primera vez
 
 | Tope | Valor | Qué pasa al pasarlo |
 |---|---|---|
-| flujos concurrentes | 128, anunciado | `RST_STREAM REFUSED_STREAM`; cuentan también los que esperan respuesta (`H2-046`) |
+| flujos concurrentes | 128, anunciado | `RST_STREAM REFUSED_STREAM`; cuentan también los que esperan respuesta y los hilos que siguen corriendo para un flujo anulado (`H2-046`) |
 | lista de cabeceras | 16 KiB, anunciada | `GOAWAY ENHANCE_YOUR_CALM`, campo a campo al decodificar (`H2-051`) |
 | campos por bloque | 256 | `GOAWAY ENHANCE_YOUR_CALM`, contados antes de juntar las `cookie` (`H2-050`) |
 | bloque comprimido | 64 KiB, con sus CONTINUATION | `GOAWAY ENHANCE_YOUR_CALM` (`H2-036`) |
 | una cadena de HPACK | la lista entera | se rechaza antes de descomprimirla (`H2-039`) |
 | flujos anulados por el cliente | 200 por conexión | `GOAWAY ENHANCE_YOUR_CALM` (`H2-037`) |
-| control sin abrir flujos | 1 000 | `GOAWAY ENHANCE_YOUR_CALM` (`H2-038`) |
+| control que no mueve datos | 1 000 | `GOAWAY ENHANCE_YOUR_CALM` (`H2-038`); la cuenta vuelve a 0 al abrir un flujo o al mandar una trama DATA |
 | flujos cortados por el servidor | 1 000 | `GOAWAY ENHANCE_YOUR_CALM` |
 | tramas vacías | 100 | `GOAWAY ENHANCE_YOUR_CALM` |
-| `en_vuelo` | 32 MiB por conexión | respuestas: `GOAWAY ENHANCE_YOUR_CALM`, salvo la que llega sola (`H2-054`); cuerpos de subida: 503 |
+| `en_vuelo` | 32 MiB por conexión | respuestas construidas y sin mandar: `GOAWAY ENHANCE_YOUR_CALM`, salvo la que llega sola (`H2-054`); cuerpos de subida, también los que retiene el hilo de un flujo ya anulado: 503 |
 | hilos de acción | 4 × `maximo_conexiones` en todo el proceso | `RST_STREAM REFUSED_STREAM`, que el cliente puede reintentar |
 | salida sin mandar | 512 KiB | se deja de leer hasta que el cliente lea |
+
+`H2-038` se cuenta aquí más estricto que lo que dice `spec/http2.md`: un `WINDOW_UPDATE` cuenta
+siempre, también con un flujo vivo, y lo que deja en paz a una descarga es que la cuenta vuelva a 0
+cada vez que sale una trama DATA. Sin eso, una conexión con un flujo parado en ventana 0 podía mandar
+`WINDOW_UPDATE` de un octeto sin fin y ocupar el proceso para los demás clientes. Las dos caras tienen prueba: el goteo sin datos se corta y una
+descarga de un octeto por `WINDOW_UPDATE` llega entera.
 
 Los plazos son los de HTTP/1.1, con su sentido en h2: `plazo_cabecera` para un bloque de cabeceras a
 medias (`GOAWAY ENHANCE_YOUR_CALM`), `plazo_cuerpo` para el cuerpo de un flujo (408), `espera` para
@@ -295,10 +301,10 @@ descriptores** y no uno: el socket y los dos extremos del `socketpair`.
 - **TLS y ALPN**, **PUSH_PROMISE** (se anuncia deshabilitado), **prioridades** (se leen y se
   descartan) y **trailers hacia la aplicación** (se decodifican y se descartan, `H2-035`).
 - **Los hilos de los flujos anulados siguen hasta terminar.** Python no puede interrumpir un hilo;
-  su respuesta se descarta al llegar. Los acota el tope de 200 anulados por conexión y el de hilos
-  de acción del proceso, y una acción lenta repetida desde muchas conexiones puede agotar ese
-  segundo tope: entonces los flujos nuevos reciben `REFUSED_STREAM`, igual que una conexión de más
-  recibe 503.
+  su respuesta se descarta al llegar. Mientras corre, el hilo sigue ocupando un sitio entre los 128
+  flujos de su conexión y su cuerpo sigue contando en `en_vuelo`, así que anular no abre hueco. Una
+  acción lenta repetida desde muchas conexiones puede agotar los hilos del proceso: entonces los
+  flujos nuevos reciben `REFUSED_STREAM`, igual que una conexión de más recibe 503.
 - **El presupuesto de respuestas se mira cuando la respuesta ya está hecha.** Hasta 128 acciones de
   una conexión pueden construir su cuerpo a la vez antes de que la primera que lo pase cierre la
   conexión; el pico lo pone la aplicación, como en HTTP/1.1 con 256 conexiones.

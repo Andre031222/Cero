@@ -113,7 +113,7 @@ Tres principios:
 | [Java](java/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
 | [Rust](rust/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
 | [C++](c++/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
-| [Python](python/) | completa | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
+| [Python](python/) | sin TLS ni ALPN | 23 de 23 | 15 de 15 | 145 de 146 | 177 de 178 aplicables, falta citar `HTTP-027` |
 | [PHP](php/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
