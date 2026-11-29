@@ -85,13 +85,19 @@ línea se lee sobre el búfer y las DATA van a un solo búfer que crece. Con `at
 M1 Pro: 64 conexiones con 10 MiB anunciados, +362 MiB antes y +1 MiB ahora; 2 MiB en trozos de un
 octeto, entre +26 y +151 MiB antes según la corrida y +3 MiB ahora.
 
+De paso, el tamaño de trozo es solo hexadecimal: `+5` y `-0`, que `Long.parseLong` aceptaba,
+ahora son 400. Los trailers se cuentan como las cabeceras, 100 como mucho (`maxHeaderCount`, y
+pasarse es 431), y un cuerpo que se acaba antes de la línea vacía final es 400 en vez de darse por
+bueno. Una petición HTTP/1.0 con `Transfer-Encoding` cierra la conexión al responder, como en PHP.
+
 PHP no reservaba memoria, pero cargaba lo anunciado a su presupuesto: 12 conexiones que anunciaban
 10 MiB y mandaban un octeto hacían que una subida de 64 KiB de otro cliente recibiera 503 mientras
 duraba `plazoCuerpo`. Ahora el presupuesto cuenta lo que llega, y el 503 sale cuando lo que llega no
 cabe. De la misma revisión, en PHP: un nombre de cabecera terminado en salto de línea pasaba el
-filtro de nombres, en la respuesta y en una petición h2 (la expresión no llevaba `D`); y una
-petición HTTP/1.0 con `Transfer-Encoding` deja ahora la conexión cerrada tras responder (RFC 9112
-§6.1).
+filtro de nombres, en la respuesta y en una petición h2, y `?n=5%0A` se vinculaba como el entero 5:
+a las expresiones les faltaba `D`, y ahora la llevan todas las que anclan con `$`. Una petición
+HTTP/1.0 con `Transfer-Encoding` deja la conexión cerrada tras responder (RFC 9112 §6.1), y
+`Connection: keep-alive, close` también la cierra en HTTP/1.0.
 
 ### La orden y los dos instaladores hablan inglés
 

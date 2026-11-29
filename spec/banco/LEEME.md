@@ -83,6 +83,6 @@ conexiones, y mucho más que lo que cuesta atenderlas. En Windows no hay `ps`, y
 | `HTTP-027` | 64 conexiones con `Content-Length: 10485760`, dentro del tope, que gotean un octeto cada décima de segundo durante 1,5 s | la memoria no crece más de 64 MiB; un 413 también vale |
 | `HTTP-027` | lo mismo con `Transfer-Encoding: chunked` y un trozo de `a00000` | la memoria no crece más de 64 MiB; un 413 también vale |
 | `HTTP-027` | 2 MiB a `/eco` en trozos de un octeto, 12 MiB en el cable | el eco vuelve entero o 413, y la memoria no crece más de 64 MiB |
-| `HTTP-027` | hasta 64 conexiones que anuncian 10 MiB y mandan un octeto; cuando una recibe respuesta, la siguiente anuncia la mitad, hasta 1 KiB. Con ellas colgadas, `GET /` y dos `POST /eco` de 5 octetos y de 64 KiB | las tres reciben 200: lo anunciado no ocupa el presupuesto de nadie |
+| `HTTP-027` | hasta 64 conexiones que anuncian 10 MiB, una por `Content-Length` y la siguiente por tamaño de trozo, y mandan un octeto; cuando una recibe respuesta, la siguiente anuncia la mitad, hasta 1 KiB. Con ellas colgadas, `GET /` y dos `POST /eco` de 5 octetos y de 64 KiB | las tres reciben 200: lo anunciado no ocupa el presupuesto de nadie |
 | `HTTP-027` (legítimo) | 4 MiB a `/eco` con `Content-Length` y otros 4 en trozos de 64 KiB | los dos vuelven enteros |
 | `HTTP-025` | arrancar con un plazo de 0 y de -1 | el proceso termina con error y nadie escucha |

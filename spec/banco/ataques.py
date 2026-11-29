@@ -356,7 +356,10 @@ def leer_respuesta(s: socket.socket) -> tuple[bytes, bytes]:
     cabeza, cuerpo = datos.split(b"\r\n\r\n", 1)
     largo = next((int(l.split(b":")[1]) for l in cabeza.split(b"\r\n") if l.lower().startswith(b"content-length")), 0)
     while len(cuerpo) < largo:
-        cuerpo += s.recv(4096)
+        trozo = s.recv(4096)
+        if not trozo:
+            break
+        cuerpo += trozo
     return cabeza, cuerpo
 
 
@@ -466,12 +469,19 @@ def http_027_trozo(puerto: int):
     return colgar_cuerpos(puerto, cabeza, "un trozo")
 
 
+def anunciado(largo: int, trozos: bool) -> bytes:
+    if trozos:
+        return f"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n{largo:x}\r\nx".encode()
+    return f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {largo}\r\n\r\nx".encode()
+
+
 def otros_siguen(puerto: int):
     abiertas, largo = [], CUERPO_TOPE
     try:
         while len(abiertas) < CONEXIONES and largo >= 1 << 10:
-            s = socket.create_connection(("127.0.0.1", puerto), timeout=0.1)
-            s.sendall(f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {largo}\r\n\r\nx".encode())
+            s = socket.create_connection(("127.0.0.1", puerto), timeout=5)
+            s.sendall(anunciado(largo, len(abiertas) % 2 == 1))
+            s.settimeout(0.1)
             try:
                 s.recv(1)
             except socket.timeout:
@@ -496,7 +506,7 @@ def otros_siguen(puerto: int):
         for s in abiertas:
             s.close()
     ok = all(linea.startswith("HTTP/1.1 200") for _, linea in vistos)
-    return ok, (f"con {len(abiertas)} conexiones que anuncian hasta {mib(CUERPO_TOPE)} y no los mandan: "
+    return ok, (f"con {len(abiertas)} conexiones que anuncian hasta {mib(CUERPO_TOPE)}, por Content-Length y por trozo, y no los mandan: "
                 + ", ".join(f"{nombre} {linea}" for nombre, linea in vistos))
 
 
