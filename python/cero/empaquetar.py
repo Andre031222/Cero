@@ -21,18 +21,28 @@ def empaquetar(carpeta, salida, entrada=None):
     if carpeta.joinpath("cero").exists():
         raise ValueError(f"{carpeta} ya trae una carpeta cero; chocaría con el framework")
     if entrada is None and not carpeta.joinpath("__main__.py").is_file():
-        raise ValueError(f"{carpeta} no tiene __main__.py; indica la entrada como modulo:funcion")
+        raise ValueError(f"{carpeta} no tiene __main__.py; indica la entrada como modulo o modulo:funcion")
+    modulo = None
+    if entrada is not None and ":" not in entrada:
+        if not all(parte.isidentifier() for parte in entrada.split(".")):
+            raise ValueError(f"la entrada {entrada!r} no es un nombre de módulo")
+        if carpeta.joinpath("__main__.py").exists():
+            raise ValueError(f"{carpeta} ya trae __main__.py; sobra la entrada {entrada}")
+        modulo, entrada = entrada, None
     with tempfile.TemporaryDirectory() as tmp:
         raiz = pathlib.Path(tmp, "app")
         shutil.copytree(carpeta, raiz, ignore=SOBRANTES)
         shutil.copytree(CERO, raiz / "cero", ignore=HERRAMIENTAS)
+        if modulo is not None:
+            raiz.joinpath("__main__.py").write_text(
+                f"import runpy\n\nrunpy.run_module({modulo!r}, run_name=\"__main__\")\n")
         zipapp.create_archive(raiz, salida, interpreter="/usr/bin/env python3", main=entrada,
                               compressed=True)
 
 
 def main(argumentos):
     if len(argumentos) not in (2, 3):
-        print("uso: python3 -m cero.empaquetar <carpeta-app> <salida.pyz> [modulo:funcion]",
+        print("uso: python3 -m cero.empaquetar <carpeta-app> <salida.pyz> [modulo | modulo:funcion]",
               file=sys.stderr)
         return 2
     try:

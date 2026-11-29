@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 AQUI = pathlib.Path(__file__).resolve().parent
@@ -63,6 +64,15 @@ class PuntaAPunta(unittest.TestCase):
         self.assertEqual(estado, 200)
         self.assertEqual(json.loads(cuerpo), enviado)
 
+    def test_eco_devuelve_los_escalares_tal_cual(self):
+        for enviado in (b'"hola"', b"null", b"3"):
+            self.assertEqual(pedir(self.puerto, "/eco", enviado), (200, enviado))
+
+    def test_eco_con_json_malo_es_400(self):
+        with self.assertRaises(urllib.error.HTTPError) as fallo:
+            pedir(self.puerto, "/eco", b"{no")
+        self.assertEqual(fallo.exception.code, 400)
+
 
 class EnUnPyz(unittest.TestCase):
 
@@ -73,7 +83,7 @@ class EnUnPyz(unittest.TestCase):
             shutil.copy(AQUI / "app.py", carpeta)
             pyz = pathlib.Path(tmp, "app.pyz")
             subprocess.run([sys.executable, "-B", "-m", "cero.empaquetar", str(carpeta), str(pyz),
-                            "app:main"], cwd=CERO, check=True, capture_output=True, timeout=30)
+                            "app"], cwd=CERO, check=True, capture_output=True, timeout=30)
             puerto = puerto_libre()
             proceso = subprocess.Popen([sys.executable, "-I", str(pyz)],
                                        env={"PUERTO": str(puerto)})

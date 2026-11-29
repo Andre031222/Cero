@@ -68,6 +68,34 @@ class Empaquetar(unittest.TestCase):
             self.assertTrue(respuesta.startswith(b"HTTP/1.1 200 "), respuesta)
             self.assertTrue(respuesta.endswith(b"hola desde el pyz"))
 
+    def test_la_entrada_puede_ser_un_modulo_que_arranca_al_importarse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            carpeta = pathlib.Path(tmp, "miapp")
+            carpeta.mkdir()
+            carpeta.joinpath("app.py").write_text(APLICACION + "\n\nmain()\n")
+            salida = pathlib.Path(tmp, "app.pyz")
+            hecho = empaquetar(str(carpeta), str(salida), "app")
+            self.assertEqual(hecho.returncode, 0, hecho.stderr)
+            puerto = puerto_libre()
+            proceso = subprocess.Popen([sys.executable, "-I", str(salida), str(puerto)], cwd=tmp,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                respuesta = pedir(puerto)
+            finally:
+                proceso.terminate()
+                proceso.wait(5)
+                proceso.stderr.close()
+            self.assertTrue(respuesta.endswith(b"hola desde el pyz"))
+
+    def test_una_entrada_que_no_es_modulo_se_rechaza(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            carpeta = pathlib.Path(tmp, "miapp")
+            carpeta.mkdir()
+            for mala in ("os;print(1)", "a b", ""):
+                hecho = empaquetar(str(carpeta), str(pathlib.Path(tmp, "app.pyz")), mala)
+                self.assertNotEqual(hecho.returncode, 0, mala)
+                self.assertFalse(pathlib.Path(tmp, "app.pyz").exists())
+
     def test_sin_punto_de_entrada_falla_con_un_mensaje_claro(self):
         with tempfile.TemporaryDirectory() as tmp:
             carpeta = pathlib.Path(tmp, "miapp")
