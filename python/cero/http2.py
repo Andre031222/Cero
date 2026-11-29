@@ -675,17 +675,9 @@ class Conexion:
 
 
 def contestar(servidor, peticion, inicio):
-    sin_cuerpo = peticion.verbo == "HEAD"
-    try:
-        respuesta = servidor.responder(peticion)
-        bloque = codificar(campos_h2(respuesta))
-    except ValueError as fallo:
-        servidor.registro.escribir("ERROR", "cero", "{} {}: respuesta imposible de enviar",
-                                   peticion.verbo, peticion.camino, excepcion=fallo)
-        respuesta = servidor._blindar(Respuesta(500))
-        bloque = codificar(campos_h2(respuesta))
-    servidor._observar(peticion, inicio, respuesta, sin_cuerpo)
-    if sin_cuerpo or respuesta.estado in (204, 304):
+    respuesta, bloque, _ = servidor._contestar(peticion, inicio,
+                                               lambda respuesta, _: codificar(campos_h2(respuesta)))
+    if peticion.verbo == "HEAD" or respuesta.estado in (204, 304):
         return bloque, b""
     return bloque, respuesta.cuerpo
 
