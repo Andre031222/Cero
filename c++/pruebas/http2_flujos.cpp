@@ -868,7 +868,19 @@ map<uint32_t, string> ascender_junto(string_view inicio, string_view cuerpo) {
 string sin_cambio(string_view inicio, string_view ajustes, string_view cuerpo = {}, string_view mas = {}) {
     Cliente c{conectar()};
     c.mandar(pedir_cambio(inicio, ajustes, mas) + string{cuerpo});
-    return c.linea();
+    shutdown(c.descriptor(), SHUT_WR);
+    string todo;
+    char trozo[4096];
+    for (auto n = read(c.descriptor(), trozo, sizeof trozo); n > 0; n = read(c.descriptor(), trozo, sizeof trozo)) {
+        todo.append(trozo, static_cast<size_t>(n));
+    }
+    return todo;
+}
+
+bool cambia(string peticion) {
+    Cliente c{conectar()};
+    c.mandar(peticion);
+    return c.linea().starts_with("HTTP/1.1 101");
 }
 
 PRUEBA(h2_056_lo_que_llega_con_el_cambio_no_se_pierde) {
@@ -886,13 +898,13 @@ PRUEBA(h2_060_un_cuerpo_de_mas_de_una_ventana_no_cambia) {
     auto cuerpos = ascender_junto("POST /eco HTTP/1.1\r\nContent-Length: 65535\r\n", justo);
     COMPRUEBA(cuerpos[1] == justo, "H2-060: 65 535 octetos todavía cambian");
     const string grande(65'536, 'x');
-    COMPRUEBA(sin_cambio("POST /eco HTTP/1.1\r\nContent-Length: 65536\r\n", "AAMAAABk", grande)
-                  .starts_with("HTTP/1.1 200"),
-              "H2-060: declarado de más, por HTTP/1.1");
-    COMPRUEBA(sin_cambio("POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n", "AAMAAABk",
-                         "10000\r\n" + grande + "\r\n0\r\n\r\n")
-                  .starts_with("HTTP/1.1 200"),
-              "H2-060: troceado de más, tampoco");
+    const auto declarado = sin_cambio("POST /eco HTTP/1.1\r\nContent-Length: 65536\r\n", "AAMAAABk", grande);
+    COMPRUEBA(declarado.starts_with("HTTP/1.1 200") && declarado.find("\r\n\r\n" + grande) != string::npos,
+              "H2-060: declarado de más, por HTTP/1.1 y con el cuerpo entero");
+    const auto troceado = sin_cambio("POST /eco HTTP/1.1\r\nTransfer-Encoding: chunked\r\n", "AAMAAABk",
+                                     "10000\r\n" + grande + "\r\n0\r\n\r\n");
+    COMPRUEBA(troceado.starts_with("HTTP/1.1 200") && troceado.find("\r\n\r\n" + grande) != string::npos,
+              "H2-060: troceado de más, tampoco, y llega entero");
 }
 
 PRUEBA(h2_061_ajustes_invalidos_cierran_con_protocol_error) {
@@ -917,6 +929,18 @@ PRUEBA(h2_057_en_http10_no_hay_cambio) {
               "H2-057: se atiende sin cambiar");
     COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AAMAAABk", "", "Upgrade: websocket\r\n").starts_with("HTTP/1.1 200"),
               "H2-057: dos líneas de Upgrade son una lista, y h2c, websocket no es h2c");
+    auto una_linea = pedir_cambio("GET / HTTP/1.1\r\n", "AAMAAABk");
+    una_linea.replace(una_linea.find("Upgrade: h2c"), 12, "Upgrade: h2c, websocket");
+    COMPRUEBA(!cambia(una_linea), "H2-057: h2c, websocket en una sola línea tampoco");
+    auto sin_ajustes = pedir_cambio("GET / HTTP/1.1\r\n", "AAMAAABk");
+    sin_ajustes.replace(sin_ajustes.find("Upgrade, HTTP2-Settings,"), 24, "Upgrade,");
+    COMPRUEBA(!cambia(sin_ajustes), "H2-057: sin HTTP2-Settings en Connection no hay cambio");
+    auto sin_upgrade = pedir_cambio("GET / HTTP/1.1\r\n", "AAMAAABk");
+    sin_upgrade.replace(sin_upgrade.find("Upgrade, HTTP2-Settings,"), 24, "HTTP2-Settings,");
+    COMPRUEBA(!cambia(sin_upgrade), "H2-057: ni sin Upgrade en Connection");
+    auto mayusculas = pedir_cambio("GET / HTTP/1.1\r\n", "AAMAAABk");
+    mayusculas.replace(mayusculas.find("Upgrade: h2c"), 12, "Upgrade: H2C");
+    COMPRUEBA(cambia(mayusculas), "H2-057: H2C en mayúsculas sí cambia");
 }
 
 PRUEBA(h2_058_un_http2_settings_mal_formado_no_cambia) {
@@ -928,8 +952,12 @@ PRUEBA(h2_058_un_http2_settings_mal_formado_no_cambia) {
               "H2-058: una carga que no mide un múltiplo de seis");
     COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AAMAAABk=").starts_with("HTTP/1.1 200"),
               "H2-058: con relleno");
-    COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AAMAAABk", "", "HTTP2-Settings: **\r\n").starts_with("HTTP/1.1 200"),
-              "H2-058: dos HTTP2-Settings");
+    COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "AAMAAABk", "", "HTTP2-Settings: AAMAAABk\r\n").starts_with("HTTP/1.1 200"),
+              "H2-058: dos HTTP2-Settings, aunque los dos valgan");
+    COMPRUEBA(sin_cambio("GET / HTTP/1.1\r\n", "").starts_with("HTTP/1.1 200"), "H2-058: vacío");
+    auto sin_cabecera = pedir_cambio("GET / HTTP/1.1\r\n", "AAMAAABk");
+    sin_cabecera.replace(sin_cabecera.find("HTTP2-Settings: AAMAAABk\r\n"), 26, "");
+    COMPRUEBA(!cambia(sin_cabecera), "H2-058: sin HTTP2-Settings");
 }
 
 PRUEBA(h2_048_el_goaway_se_puede_leer) {

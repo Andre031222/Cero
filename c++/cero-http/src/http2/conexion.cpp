@@ -370,7 +370,7 @@ bool pide_h2c(const cero::Peticion& p) {
         return false;
     }
     const auto carga = base64url(*ajustes);
-    return carga && carga->size() % 6 == 0;
+    return carga && !carga->empty() && carga->size() % 6 == 0;
 }
 
 vector<Trama> tramas_de_cabeceras(uint32_t flujo, string_view bloque,
