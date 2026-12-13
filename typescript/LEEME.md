@@ -170,8 +170,9 @@ su mensaje, y sigue atendiendo. Una
 excepción lanzada fuera de toda promesa —en un `setTimeout`, por ejemplo— sí lo tumba: después de
 eso Node no garantiza que el proceso esté sano.
 
-**`SIGTERM` no corta peticiones a medias (`HTTP-032`).** `escuchar` instala una vez la señal: se deja
-de aceptar, a los 50 ms se cierran las conexiones ociosas (lo que tardaría en leerse una petición que llegó junto a
+**`SIGTERM` no corta peticiones a medias (`HTTP-032`).** `escuchar` instala una vez la señal: se
+aceptan las conexiones que ya esperaban en la cola del sistema (Node toma una por vuelta, y cerrar
+antes las cortaba; como mucho 511, lo que cabe en la cola), se deja de aceptar, a los 50 ms se cierran las conexiones ociosas (lo que tardaría en leerse una petición que llegó junto a
 la señal), las que ya mandaron algo terminan con
 `Connection: close`, y el proceso sale con 0 cuando acaban o cuando vence `margenApagado`. Vale para
 todos los servidores del proceso. `cerrar()` sigue cortando en el acto.

@@ -11,6 +11,11 @@ async function conProceso(ajustes: string, prueba: (puerto: number, parar: () =>
     const s = servidor(${ajustes})
       .get("/", () => "ok")
       .get("/tarde", () => new Promise((listo) => setTimeout(() => listo("tarde"), 400)))
+      .get("/ocupada", () => {
+        const hasta = performance.now() + 500
+        while (performance.now() < hasta);
+        return "ocupada"
+      })
       .get("/nunca", () => new Promise(() => {}))
       .post("/eco", (p) => p.cuerpo)
     setInterval(() => {}, 1000)
@@ -60,5 +65,21 @@ test("HTTP-032 agotado el margen se corta lo que falte y se sale con 0", async (
     assert.deepEqual(await salida, [0, null])
     const tardo = performance.now() - antes
     assert.ok(tardo >= 290 && tardo < 2000, `${tardo} ms`)
+  })
+})
+
+test("HTTP-032 las conexiones que ya esperaban en la cola al llegar SIGTERM se atienden", async () => {
+  await conProceso("{}", async (puerto, parar, salida) => {
+    const ocupada = await conectar(puerto)
+    ocupada.write("GET /ocupada HTTP/1.1\r\nHost: x\r\n\r\n")
+    await pausa(100)
+    const enCola = await Promise.all(Array.from({ length: 40 }, () => conectar(puerto)))
+    const respuestas = enCola.map((socket) => {
+      socket.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      return leerRespuesta(socket).then((r) => r.estado, (fallo: Error) => fallo.message)
+    })
+    parar()
+    assert.deepEqual(await Promise.all(respuestas), enCola.map(() => 200))
+    assert.deepEqual(await salida, [0, null])
   })
 })

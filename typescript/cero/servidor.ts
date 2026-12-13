@@ -29,6 +29,7 @@ const DEFECTO: Ajustes = {
 const PORCION = 64 * 1024
 const AVANCE = 1024 * 1024
 const REPASO = 50
+const COLA = 511
 const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
 
 function enviar(socket: Socket, porcion: Buffer, plazo: number): Promise<void> {
@@ -95,6 +96,8 @@ function atenderSigterm() {
   })
 }
 
+const vuelta = () => new Promise<void>((listo) => setImmediate(listo))
+
 function despedir(socket: Socket, espera = 1000) {
   const reloj = setTimeout(() => socket.destroy(), espera)
   socket.once("close", () => clearTimeout(reloj))
@@ -121,6 +124,7 @@ export class Servidor {
   private oyente: Server | undefined
   private abiertas = new Map<Socket, Lector>()
   private parando = false
+  private llegadas = 0
   avisar = (mensaje: string) => console.error(mensaje)
 
   constructor(ajustes: Partial<Ajustes> = {}) {
@@ -176,7 +180,7 @@ export class Servidor {
         process.exitCode = 1
         mal(new Error(motivo, { cause: fallo }))
       })
-      oyente.listen({ host: this.anfitrion, port: puerto }, () => {
+      oyente.listen({ host: this.anfitrion, port: puerto, backlog: COLA }, () => {
         oyente.on("error", (fallo) => this.avisar(`cero: el oyente falló: ${fallo.message}`))
         enMarcha.add(this.parar)
         listo((oyente.address() as AddressInfo).port)
@@ -198,17 +202,28 @@ export class Servidor {
     return new Promise((listo) => (this.oyente ? this.oyente.close(() => listo()) : listo()))
   }
 
+  private async vaciarCola() {
+    await vuelta()
+    for (let i = 0, antes = -1; i < COLA && antes !== this.llegadas; i++) {
+      antes = this.llegadas
+      await vuelta()
+    }
+  }
+
   private parar = async () => {
     this.parando = true
     const reloj = setTimeout(() => this.cortarTodas(), this.ajustes.margenApagado)
+    await this.vaciarCola()
+    const cerrado = this.dejarDeAceptar()
     setTimeout(() => {
       for (const [socket, lector] of this.abiertas) if (lector.ociosa) socket.destroySoon()
     }, REPASO)
-    await this.dejarDeAceptar()
+    await cerrado
     clearTimeout(reloj)
   }
 
   private conectar(socket: Socket) {
+    this.llegadas++
     socket.on("error", () => socket.destroy())
     if (this.abiertas.size >= this.ajustes.maximoConexiones) {
       socket.resume()
