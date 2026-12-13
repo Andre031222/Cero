@@ -582,11 +582,11 @@ function servidor(): Servidor
 function puerto_del_entorno(): int
 {
     $valor = getenv('PUERTO');
-    if ($valor === false || $valor === '') {
+    if ($valor === false) {
         return 8080;
     }
-    if (!preg_match('/^[0-9]{1,5}$/', $valor) || (int) $valor > 65535) {
-        throw new InvalidArgumentException("PUERTO tiene que ser un número de 0 a 65535, y es '$valor'");
+    if (!preg_match('/^[0-9]+$/D', $valor) || (int) $valor < 1 || (int) $valor > 65535) {
+        throw new InvalidArgumentException("PUERTO tiene que ser un número de 1 a 65535, solo con dígitos, y es '$valor'");
     }
     return (int) $valor;
 }

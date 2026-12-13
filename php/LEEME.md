@@ -94,7 +94,7 @@ existe')` responde ese estado con ese mensaje (`RUT-026`). Cualquier otra excepc
 
 `escuchar()` toma el puerto de la variable `PUERTO`, o 8080 si no está, y atiende solo en
 `127.0.0.1` salvo que se pida otra cosa con `->direccion('0.0.0.0')`. `escuchar(9000)` fija el
-puerto sin mirar el entorno. Un `PUERTO` que no es un número de 0 a 65535 es una
+puerto sin mirar el entorno. Un `PUERTO` que no son solo dígitos con un valor de 1 a 65535, también el vacío, es una
 `InvalidArgumentException`, y un puerto ocupado, una `RuntimeException` que lo dice.
 
 ## Despacho: tipos, middleware y errores
@@ -206,7 +206,7 @@ Los límites se leen como propiedades, `$servidor->limiteCuerpo`, pero solo se c
 Un valor de 0 o negativo en cualquiera es una `InvalidArgumentException` en `escuchar`, antes de
 abrir el puerto (`HTTP-025`). `php conforme.php <puerto> <plazo en ms>` usa ese plazo como
 `espera` y el doble como `inactividad`, que es como lo arranca `ataques.py`, y con 0 o negativo sale
-con 2 sin llegar a escuchar.
+con 2 sin llegar a escuchar. Sin argumentos llama a `escuchar()` y toma el puerto de `PUERTO` (`HTTP-031`).
 
 La línea de petición y cada cabecera tienen un tope de 8 KiB, hay como mucho 100 cabeceras y la
 cabeza entera no pasa de 64 KiB; pasarse es 431 (`HTTP-023`). Una línea de petición que no termina

@@ -182,7 +182,7 @@ function prueba_http_025_plazos_y_topes_a_cero_o_negativos_no_arrancan(): void
     cierto(@stream_socket_client("tcp://127.0.0.1:$puerto", $e, $m, 0.2) === false, 'nadie llegó a escuchar');
 }
 
-function prueba_http_escuchar_sin_puerto_lo_toma_de_puerto_o_usa_8080(): void
+function prueba_http_031_escuchar_sin_puerto_lo_toma_de_puerto_o_usa_8080(): void
 {
     $antes = getenv('PUERTO');
     try {
@@ -190,8 +190,13 @@ function prueba_http_escuchar_sin_puerto_lo_toma_de_puerto_o_usa_8080(): void
         igual(8080, puerto_del_entorno(), 'sin PUERTO');
         putenv('PUERTO=31234');
         igual(31234, puerto_del_entorno(), 'con PUERTO');
-        foreach (['abc', '-1', '65536', '80 ', '123456'] as $malo) {
+        foreach (['', 'abc', '0', '-1', '+8080', ' 8080', '8080 ', "8080\n", '8080.0', '0x50', '65536', '99999999999999999999', '٨٠٨٠'] as $malo) {
             putenv("PUERTO=$malo");
+            try {
+                puerto_del_entorno();
+            } catch (InvalidArgumentException $fallo) {
+                cierto(str_contains($fallo->getMessage(), 'PUERTO'), 'el mensaje nombra PUERTO');
+            }
             lanza(InvalidArgumentException::class, fn() => eco()->escuchar(), "PUERTO=$malo");
         }
     } finally {

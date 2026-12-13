@@ -62,11 +62,8 @@ if (isset($argv[2])) {
     $servidor->plazos(espera: $plazo, inactividad: 2 * $plazo);
 }
 try {
-    $servidor->validar();
+    $servidor->escuchar(isset($argv[1]) ? (int) $argv[1] : null);
 } catch (InvalidArgumentException $fallo) {
     fwrite(STDERR, "cero no arranca: {$fallo->getMessage()}\n");
     exit(2);
 }
-$puerto = (int) ($argv[1] ?? 8777);
-fwrite(STDERR, "cero escucha en 127.0.0.1:$puerto\n");
-$servidor->escuchar($puerto);
