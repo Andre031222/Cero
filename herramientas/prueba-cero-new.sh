@@ -23,6 +23,11 @@ puerto_libre() {
   "$PY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
 
+traer() {
+  grep -o "git clone .*$REPO.* set $1" "$TMP/demo-$1.log" | sed "${LOCAL:+s|$REPO|file://$RAIZ|}" >"$TMP/traer.sh" &&
+    sh "$TMP/traer.sh"
+}
+
 construir() {
   case "$1" in
     java)   mvn -B -q package -DskipTests ;;
@@ -36,8 +41,13 @@ construir() {
             sed "${LOCAL:+s|git+$REPO|git+file://$RAIZ|}" requirements.txt >"$TMP/requisitos-locales.txt"
             "$TMP/venv/bin/pip" install -q -r "$TMP/requisitos-locales.txt"
             "$TMP/venv/bin/python" -I -c 'import cero.servidor' ;;
-    php)    grep -o "git clone .*$REPO.* set php" "$TMP/demo-php.log" | sed "${LOCAL:+s|$REPO|file://$RAIZ|}" >"$TMP/traer.sh" &&
-            sh "$TMP/traer.sh" && php prueba_punta_a_punta.php ;;
+    php)    traer php && php prueba_punta_a_punta.php ;;
+    go)     grep -q "go get ${REPO#https://}/go" "$TMP/demo-go.log" &&
+            { [ -z "$LOCAL" ] || go mod edit -replace "${REPO#https://}/go=$RAIZ/go"; } &&
+            go get "${REPO#https://}/go" && go test -count=1 ./... && go build -o hola . ;;
+    csharp) traer csharp && dotnet build -c Release -nologo -v q ;;
+    typescript) traer typescript && node vendor/cero/typescript/empaquetar.ts &&
+            npm install --no-audit --no-fund && node --test punta_a_punta.test.ts ;;
   esac
 }
 
@@ -48,6 +58,9 @@ arrancar() {
     c++)    PUERTO=$3 exec ./build/hola ;;
     python) PUERTO=$3 exec "$TMP/venv/bin/python" -B app.py ;;
     php)    PUERTO=$3 exec php app.php ;;
+    go)     PUERTO=$3 exec ./hola ;;
+    csharp) PUERTO=$3 exec dotnet "bin/Release/net10.0/$2.dll" ;;
+    typescript) PUERTO=$3 exec node app.ts ;;
   esac
 }
 
@@ -74,7 +87,7 @@ probar() {
   esac
 }
 
-for lenguaje in ${*:-java rust c++ python php}; do
+for lenguaje in ${*:-java rust c++ python php go csharp typescript}; do
   if probar "$lenguaje"; then
     echo "  ok cero new --lenguaje $lenguaje"
   else

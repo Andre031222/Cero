@@ -91,6 +91,24 @@ function NuevoDesdeEjemplo([string] $lenguaje, [string] $destino) {
             Copy-Item (Join-Path $origen 'prueba_punta_a_punta.php') $destino
             $pasos = @("git clone --depth 1 --filter=blob:none --sparse $Repo vendor/cero; git -C vendor/cero sparse-checkout set php", 'php app.php')
         }
+        'go' {
+            $modulo = (Get-Content -Raw (Join-Path $origen 'go.mod')).Replace('module ejemplo', "module $nombre") -replace '(?s)require.*', ''
+            Set-Content -NoNewline -Path (Join-Path $destino 'go.mod') -Value $modulo
+            Copy-Item (Join-Path $origen 'main.go'), (Join-Path $origen 'punta_a_punta_test.go') $destino
+            $pasos = @("go get $($Repo.Replace('https://', ''))/go", 'go run .')
+        }
+        'csharp' {
+            $proyecto = (Get-Content -Raw (Join-Path $origen 'Ejemplo.csproj')).Replace('<ProjectReference Include="../../', "<Compile Remove=`"vendor/**`" />`n    <ProjectReference Include=`"vendor/cero/")
+            Set-Content -NoNewline -Path (Join-Path $destino "$nombre.csproj") -Value $proyecto
+            Copy-Item (Join-Path $origen 'Program.cs') $destino
+            $pasos = @("git clone --depth 1 --filter=blob:none --sparse $Repo vendor/cero; git -C vendor/cero sparse-checkout set csharp", 'dotnet run -c Release')
+        }
+        'typescript' {
+            $paquete = (Get-Content -Raw (Join-Path $origen 'package.json')).Replace('"ejemplo"', "`"$nombre`"").Replace('file:../../', 'file:vendor/cero/')
+            Set-Content -NoNewline -Path (Join-Path $destino 'package.json') -Value $paquete
+            Copy-Item (Join-Path $origen 'app.ts'), (Join-Path $origen 'punta_a_punta.test.ts') $destino
+            $pasos = @("git clone --depth 1 --filter=blob:none --sparse $Repo vendor/cero; git -C vendor/cero sparse-checkout set typescript", 'node vendor/cero/typescript/empaquetar.ts; npm install', 'node app.ts')
+        }
     }
     Write-Host ''
     Write-Host "    cd $destino"
@@ -623,13 +641,13 @@ switch -Regex ($Orden) {
         $libres = @()
         for ($i = 0; $i -lt $Resto.Count; $i++) {
             if ($Resto[$i] -in '--lenguaje', '--language') {
-                if ($i + 1 -ge $Resto.Count) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php]' }
+                if ($i + 1 -ge $Resto.Count) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php|go|csharp|typescript]' }
                 $lenguaje = $Resto[++$i]
             }
             elseif ($Resto[$i] -match '^--(lenguaje|language)=(.+)$') { $lenguaje = $Matches[2] }
             else { $libres += $Resto[$i] }
         }
-        if ($libres.Count -eq 0 -or $libres[0].StartsWith('-')) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php]' }
+        if ($libres.Count -eq 0 -or $libres[0].StartsWith('-')) { Malo 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php|go|csharp|typescript]' }
         switch ($lenguaje) {
             'java' {
                 Requisitos
@@ -637,8 +655,8 @@ switch -Regex ($Orden) {
                 Azul "creando $($libres[0])…"
                 & java -cp (Join-Path $JavaDir 'cero-launcher\target\classes') 'cero.launcher.Nuevo' @libres
             }
-            { $_ -in 'rust', 'c++', 'python', 'php' } { NuevoDesdeEjemplo $lenguaje $libres[0] }
-            default { Malo "no hay plantilla en ${lenguaje}: elige java, rust, c++, python o php" }
+            { $_ -in 'rust', 'c++', 'python', 'php', 'go', 'csharp', 'typescript' } { NuevoDesdeEjemplo $lenguaje $libres[0] }
+            default { Malo "no hay plantilla en ${lenguaje}: elige java, rust, c++, python, php, go, csharp o typescript" }
         }
     }
 
@@ -749,7 +767,7 @@ switch -Regex ($Orden) {
     default {
         Azul 'cero — órdenes de Cero'
         Write-Host ''
-        Write-Host ('  {0,-24} {1}' -f 'cero new <nombre>',    'crea un proyecto listo para arrancar; --lenguaje java|rust|c++|python|php')
+        Write-Host ('  {0,-24} {1}' -f 'cero new <nombre>',    'crea un proyecto listo para arrancar; --lenguaje java|rust|c++|python|php|go|csharp|typescript')
         Write-Host ('  {0,-24} {1}' -f 'cero run [puerto]',    'arranca la aplicación de ejemplo')
         Write-Host ('  {0,-24} {1}' -f 'cero test [módulo]',   'corre las pruebas')
         Write-Host ('  {0,-24} {1}' -f 'cero package',         'genera los JAR y muestra sus tamaños')

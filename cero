@@ -31,8 +31,8 @@ texto_es() {
     java-viejo)       printf '%s' 'Cero necesita Java 25 o superior (hilos virtuales); tienes %s' ;;
     jdk-afectado)     printf '%s' 'nota: no se puede confirmar que el JDK %s traiga la corrección de CVE-2026-91403, porque el aviso de OpenJDK no nombra todavía ninguna versión corregida; usa la build más reciente de tu proveedor y consulta https://openjdk.org/groups/vulnerability/advisories/2026-10-21' ;;
     creando)          printf '%s' 'creando %s…' ;;
-    dime-nombre)      printf '%s' 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php]' ;;
-    sin-lenguaje)     printf '%s' 'no hay plantilla en %s: elige java, rust, c++, python o php' ;;
+    dime-nombre)      printf '%s' 'dime el nombre:  cero new mi-app [--lenguaje java|rust|c++|python|php|go|csharp|typescript]' ;;
+    sin-lenguaje)     printf '%s' 'no hay plantilla en %s: elige java, rust, c++, python, php, go, csharp o typescript' ;;
     ya-existe)        printf '%s' 'ya existe %s' ;;
     compilando-ej)    printf '%s' 'compilando la aplicación de ejemplo…' ;;
     arrancando)       printf '%s' 'arrancando en http://localhost:%s' ;;
@@ -103,8 +103,8 @@ texto_en() {
     java-viejo)       printf '%s' 'Cero needs Java 25 or newer (virtual threads); you have %s' ;;
     jdk-afectado)     printf '%s' 'note: it cannot be confirmed that JDK %s carries the fix for CVE-2026-91403, because the OpenJDK advisory names no fixed version yet; use the newest build from your vendor and see https://openjdk.org/groups/vulnerability/advisories/2026-10-21' ;;
     creando)          printf '%s' 'creating %s…' ;;
-    dime-nombre)      printf '%s' 'give it a name:  cero new my-app [--lenguaje java|rust|c++|python|php]' ;;
-    sin-lenguaje)     printf '%s' 'there is no template for %s: choose java, rust, c++, python or php' ;;
+    dime-nombre)      printf '%s' 'give it a name:  cero new my-app [--lenguaje java|rust|c++|python|php|go|csharp|typescript]' ;;
+    sin-lenguaje)     printf '%s' 'there is no template for %s: choose java, rust, c++, python, php, go, csharp or typescript' ;;
     ya-existe)        printf '%s' '%s already exists' ;;
     compilando-ej)    printf '%s' 'building the example application…' ;;
     arrancando)       printf '%s' 'starting on http://localhost:%s' ;;
@@ -232,6 +232,20 @@ nuevo_desde_ejemplo() {
       sed 's|/../../php/cero.php|/vendor/cero/php/cero.php|' "$origen/app.php" >"$destino/app.php"
       cp "$origen/prueba_punta_a_punta.php" "$destino/"
       set -- "git clone --depth 1 --filter=blob:none --sparse $REPO vendor/cero && git -C vendor/cero sparse-checkout set php" "php app.php" ;;
+    go)
+      sed -e "s|^module ejemplo|module $nombre|" -e '/^require/,$d' "$origen/go.mod" >"$destino/go.mod"
+      cp "$origen/main.go" "$origen/punta_a_punta_test.go" "$destino/"
+      set -- "go get ${REPO#https://}/go" "go run ." ;;
+    csharp)
+      sed 's|^\( *\)<ProjectReference Include="../../|\1<Compile Remove="vendor/**" />\
+\1<ProjectReference Include="vendor/cero/|' "$origen/Ejemplo.csproj" >"$destino/$nombre.csproj"
+      cp "$origen/Program.cs" "$destino/"
+      set -- "git clone --depth 1 --filter=blob:none --sparse $REPO vendor/cero && git -C vendor/cero sparse-checkout set csharp" "dotnet run -c Release" ;;
+    typescript)
+      sed -e "s|\"ejemplo\"|\"$nombre\"|" -e 's|file:../../|file:vendor/cero/|' "$origen/package.json" >"$destino/package.json"
+      cp "$origen/app.ts" "$origen/punta_a_punta.test.ts" "$destino/"
+      set -- "git clone --depth 1 --filter=blob:none --sparse $REPO vendor/cero && git -C vendor/cero sparse-checkout set typescript" \
+             "node vendor/cero/typescript/empaquetar.ts && npm install" "node app.ts" ;;
   esac
   printf '\n    cd %s\n' "$destino"
   printf '    %s\n' "$@"
@@ -626,7 +640,7 @@ case "${1:-ayuda}" in
         (cd "$JAVA_DIR" && "${MVN[@]}" -DskipTests install)
         azul "$(t creando "${libres[0]}")"
         java -cp "$JAVA_DIR/cero-launcher/target/classes" cero.launcher.Nuevo "${libres[@]}" ;;
-      rust|c++|python|php) nuevo_desde_ejemplo "$lenguaje" "${libres[0]}" ;;
+      rust|c++|python|php|go|csharp|typescript) nuevo_desde_ejemplo "$lenguaje" "${libres[0]}" ;;
       *) malo "$(t sin-lenguaje "$lenguaje")"; exit 1 ;;
     esac
     ;;
@@ -818,7 +832,7 @@ case "${1:-ayuda}" in
     azul "$(t ayuda-titulo)"
     echo
     if [ "$IDIOMA" = es ]; then
-      set -- "crea un proyecto listo para arrancar; --lenguaje java|rust|c++|python|php" "arranca la aplicación de ejemplo" \
+      set -- "crea un proyecto listo para arrancar; --lenguaje java|rust|c++|python|php|go|csharp|typescript" "arranca la aplicación de ejemplo" \
              "corre las pruebas" "genera los JAR y muestra sus tamaños" \
              "un solo jar ejecutable con java -jar" "compila, prueba e instala en ~/.m2" \
              "arma el .tar.gz y el .zip del instalador" "borra lo generado" \
@@ -827,7 +841,7 @@ case "${1:-ayuda}" in
              "migra una aplicación anterior a Cero 0.6.0" \
              "lo esencial de CI, en una orden: ✓ o ✗ por comprobación"
     else
-      set -- "create a project ready to run; --lenguaje java|rust|c++|python|php" "start the example application" \
+      set -- "create a project ready to run; --lenguaje java|rust|c++|python|php|go|csharp|typescript" "start the example application" \
              "run the tests" "build the JARs and show their sizes" \
              "a single jar you can run with java -jar" "build, test and install into ~/.m2" \
              "build the .tar.gz and .zip the installer serves" "remove build output" \

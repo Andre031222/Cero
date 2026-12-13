@@ -546,6 +546,14 @@ jobs:
           go-version: '1.26'
           cache: false
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
       - name: La prueba de punta a punta de cada ejemplo
         run: |
           (cd java && mvn -B -q install -DskipTests)

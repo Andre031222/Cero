@@ -66,7 +66,7 @@ están en sus carpetas de `ejemplos/`.
 O, con la orden `cero`, un proyecto nuevo ya montado:
 
 ```bash
-cero new mi-api --lenguaje rust      # o c++, python, php, java
+cero new mi-api --lenguaje rust      # o c++, python, php, go, csharp, typescript, java
 ```
 
 La memoria es una medición del ejemplo recién arrancado y sin peticiones, en un Mac con arm64. El
