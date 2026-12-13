@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cero_http::http2::hpack::Codificador;
-use cero_http::http2::trama::{DATA, FIN_CABECERAS, FIN_FLUJO, GOAWAY, HEADERS, PREAMBULO, RST_STREAM, SETTINGS};
+use cero_http::http2::trama::{CONTINUATION, DATA, FIN_CABECERAS, FIN_FLUJO, GOAWAY, HEADERS, PREAMBULO, RST_STREAM, SETTINGS};
 use cero_http::http2::{Error, Trama};
 
 struct Proceso(Child);
@@ -181,6 +181,35 @@ fn http_032_las_peticiones_encadenadas_que_ya_llegaron_se_contestan() {
         c.read_to_string(&mut todo).unwrap();
         assert_eq!(todo.matches("HTTP/1.1 200").count(), 3, "HTTP-032: las tres, tras un cuerpo de {largo}");
         assert_eq!(todo.matches("Connection: close").count(), 1, "HTTP-032: y solo la última cierra");
+        proceso.sale_con_cero();
+    }
+}
+
+#[test]
+fn http_032_unas_cabeceras_de_http2_a_medias_no_se_pierden() {
+    let cabeceras = [(":method", "GET"), (":scheme", "http"), (":path", "/")].map(|(n, v)| (n.into(), v.into()));
+    let bloque = Codificador::codificar(&cabeceras);
+    let mut entera = Vec::new();
+    Trama { tipo: HEADERS, banderas: FIN_CABECERAS | FIN_FLUJO, flujo: 1, carga: bloque.clone() }.escribir(&mut entera).unwrap();
+    let mut partida = Vec::new();
+    Trama { tipo: HEADERS, banderas: FIN_FLUJO, flujo: 1, carga: bloque[..1].to_vec() }.escribir(&mut partida).unwrap();
+    let corte = partida.len();
+    Trama { tipo: CONTINUATION, banderas: FIN_CABECERAS, flujo: 1, carga: bloque[1..].to_vec() }.escribir(&mut partida).unwrap();
+    for (octetos, corte) in [(&entera, 5), (&entera, 10), (&partida, corte)] {
+        let (mut proceso, puerto) = arrancar();
+        let mut c = conectar_h2(puerto);
+        thread::sleep(Duration::from_millis(200));
+        c.write_all(&octetos[..corte]).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        proceso.terminar();
+        c.write_all(&octetos[corte..]).unwrap();
+        let mut cuerpo = Vec::new();
+        while let Ok(t) = Trama::leer(&mut c, 1 << 24) {
+            if t.tipo == DATA {
+                cuerpo.extend(t.carga);
+            }
+        }
+        assert_eq!(cuerpo, b"cero, conforme\n", "HTTP-032: cortada en el octeto {corte}");
         proceso.sale_con_cero();
     }
 }

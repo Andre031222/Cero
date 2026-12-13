@@ -28,7 +28,7 @@ dedicado a h2c y no aplica aquí.
 **Los 188 requisitos que le aplican**, de los 194 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
 conocimiento previo. Los primeros 23 de HTTP/1.1 los comprueban los vectores del banco y los otros 165,
-una prueba que los cita; los de plazos, topes, arranque y parada, además, por `spec/banco/ataques.py`. Se cuentan así:
+una prueba que los cita. Las pruebas citan 167 en total, porque dos de esos 23 también tienen la suya; los de plazos, topes, arranque y parada, además, por `spec/banco/ataques.py`. Se cuentan así:
 
 ```bash
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' cero-http/tests cero-data/tests \
@@ -111,8 +111,10 @@ aceptar, termina lo que ya estaba leyendo o atendiendo y `escuchar()` devuelve `
   cada 50 ms, pone el oyente en modo no bloqueante y se conecta a sí mismo: el hilo despierta, atiende
   lo que quedaba en la cola y suelta el puerto.
 - **HTTP/1.1.** Cuenta como trabajo desde el primer octeto de una petición hasta el último de su
-  respuesta, que lleva `Connection: close`. Una conexión ociosa no retrasa la salida.
-- **HTTP/2.** Una conexión con flujos vivos manda GOAWAY `NO_ERROR` con el último flujo, termina
+  respuesta. Las encadenadas que ya llegaron también se contestan, y `Connection: close` va en la
+  última. Una conexión ociosa no retrasa la salida.
+- **HTTP/2.** Cuenta como trabajo desde el primer octeto de una trama, también con las cabeceras
+  partidas en varias. Una conexión con flujos vivos manda GOAWAY `NO_ERROR` con el último flujo, termina
   hasta ahí y contesta `REFUSED_STREAM` a los nuevos, que el cliente puede repetir sin riesgo en otro
   sitio. Una conexión ociosa se cierra sin GOAWAY.
 - **La marca es del proceso**, como la señal: con dos servidores en el mismo proceso paran los dos.

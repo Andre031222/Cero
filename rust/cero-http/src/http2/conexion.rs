@@ -254,8 +254,9 @@ where
         let inactividad = self.comun.plazos.inactividad;
         let mut ociosa_desde = Instant::now();
         while !self.comun.calma.load(Ordering::SeqCst) {
-            let viva = self.comun.ocupada() || !self.en_curso.is_empty();
-            if parada::pedida() {
+            let viva = self.comun.ocupada() || !self.en_curso.is_empty() || self.sesion.a_medio_bloque();
+            let parando = parada::pedida();
+            if parando && (self.despedida.is_some() || !hay_datos(lectura, Duration::ZERO)) {
                 if self.despedida.is_none() {
                     self.despedida = Some(self.sesion.ultimo());
                     self.comun.escribir(&Trama::goaway(self.sesion.ultimo(), Error::Ninguno));
@@ -263,7 +264,7 @@ where
                 if !viva {
                     return;
                 }
-            } else if !viva {
+            } else if !viva && !parando {
                 self.en_marcha = None;
             }
             let queda = (ociosa_desde + inactividad).saturating_duration_since(Instant::now());
@@ -279,6 +280,7 @@ where
                 self.comun.escribir(&Trama::goaway(self.sesion.ultimo(), Error::Ninguno));
                 return;
             }
+            self.en_marcha.get_or_insert_with(EnMarcha::nueva);
             if lectura.set_read_timeout(Some(inactividad)).is_err() {
                 return;
             }
@@ -296,7 +298,6 @@ where
             }
             if matches!(trama.tipo, HEADERS | CONTINUATION | DATA) {
                 ociosa_desde = Instant::now();
-                self.en_marcha.get_or_insert_with(EnMarcha::nueva);
             }
             if !self.digerir(trama) {
                 return;

@@ -89,6 +89,10 @@ impl Sesion {
         octetos.len() >= PREAMBULO.len() && &octetos[..PREAMBULO.len()] == PREAMBULO
     }
 
+    pub fn a_medio_bloque(&self) -> bool {
+        self.pendiente.is_some()
+    }
+
     pub fn ultimo(&self) -> u32 {
         self.ultimo
     }
