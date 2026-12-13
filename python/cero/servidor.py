@@ -10,7 +10,7 @@ from cero.http2 import PREAMBULO, Conexion, ascenso
 from cero.observabilidad import Registro
 from cero.peticion import (LIMITE_CUERPO, LIMITE_JSON, METODOS, Preambulo, Rechazo, encuadre,
                            leer_cabecera, leer_cuerpo)
-from cero.respuesta import Respuesta, como_respuesta, serializar, texto
+from cero.respuesta import Respuesta, como_respuesta, comprobar, serializar, texto
 from cero.ruta import NoEncontrado, NoPermitido, Router
 from cero.seguridad import Cabeceras, anadir
 from cero.sesion import Memoria, cabecera_cookie
@@ -360,8 +360,9 @@ class Servidor:
         sin_cuerpo = peticion.verbo == "HEAD"
         try:
             respuesta = self.responder(peticion)
+            comprobar(respuesta)
             datos = preparar(respuesta, sin_cuerpo)
-        except ValueError as fallo:
+        except Exception as fallo:
             self.registro.escribir("ERROR", "cero", "{} {}: respuesta imposible de enviar",
                                    peticion.verbo, peticion.camino, excepcion=fallo)
             respuesta, datos = self._blindar(texto(500, "error interno")), None

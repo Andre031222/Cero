@@ -70,6 +70,13 @@ def visibles(respuesta):
             yield nombre, valor
 
 
+def comprobar(respuesta):
+    if not isinstance(respuesta.estado, int) or not 200 <= respuesta.estado <= 599:
+        raise ValueError(f"estado de respuesta imposible: {respuesta.estado!r}")
+    if not isinstance(respuesta.cuerpo, (bytes, bytearray, memoryview)):
+        raise TypeError(f"el cuerpo son bytes, no {type(respuesta.cuerpo).__name__}")
+
+
 def serializar(respuesta, sin_cuerpo=False, conexion=None):
     try:
         frase = HTTPStatus(respuesta.estado).phrase

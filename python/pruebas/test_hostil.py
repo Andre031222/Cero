@@ -1,3 +1,4 @@
+import contextlib
 import io
 import pathlib
 import resource
@@ -96,6 +97,23 @@ class Respuestas(unittest.TestCase):
         self.assertEqual(cabeza.count("connection"), 1)
         self.assertIn("connection: close\r\n", cabeza)
         self.assertIn("x-a: 1\r\n", cabeza)
+
+    def test_una_respuesta_imposible_es_un_500_con_su_linea_en_el_registro(self):
+        malas = {"/texto": Respuesta(200, [], "texto"), "/nada": Respuesta(200, [], None),
+                 "/estado": Respuesta("doscientos"), "/cien": Respuesta(100),
+                 "/mil": Respuesta(1000), "/cabecera": Respuesta(200, [("X-A",)])}
+        with contextlib.redirect_stderr(io.StringIO()) as registro:
+            servidor, hilo = arrancar()
+            self.addCleanup(hilo.join, 5)
+            self.addCleanup(servidor.cerrar)
+            for camino, mala in malas.items():
+                servidor.get(camino, lambda p, mala=mala: mala)
+            for camino in malas:
+                for verbo in ("GET", "HEAD"):
+                    with self.subTest(camino=camino, verbo=verbo):
+                        crudo = f"{verbo} {camino} HTTP/1.1\r\nHost: x\r\n\r\n".encode()
+                        self.assertEqual(pedir(servidor.puerto, crudo)[0], 500)
+                        self.assertIn(f"{verbo} {camino}", registro.getvalue())
 
     def test_python_anterior_a_3_12_se_rechaza_con_un_mensaje_claro(self):
         with self.assertRaises(RuntimeError) as fallo:
