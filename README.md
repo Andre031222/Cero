@@ -110,17 +110,17 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 183 de 183 |
+| [Java](java/) | completa | 23 de 23 | 17 de 17 | 145 de 146 | 190 de 190 |
 | [Rust](rust/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 183 de 183 |
-| [C++](c++/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 175 de 175 aplicables |
-| [Python](python/) | en marcha | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
-| [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
+| [C++](c++/) | completa | 23 de 23 | 17 de 17 | 145 de 146 | 182 de 182 aplicables |
+| [Python](python/) | en marcha | 23 de 23 | 9 de 9, sin HTTP/2 | todavía no | 122 citados; faltan los 61 de HTTP/2 |
+| [PHP](php/) | completa | 23 de 23 | 17 de 17 | 145 de 146 | 185 de 185 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
 | [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 52 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
-- **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
+- **Ataques:** 17 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
 - **h2spec:** el único fallo es el mismo en las cuatro, porque la prueba asume un puerto dedicado a h2c.
 - **Rust** no tiene el cambio por `Upgrade: h2c`, así que no le aplican `H2-056` a `H2-061`, de
@@ -133,8 +133,7 @@ Tres principios:
   retiran cita `SES-011` y `SES-013`, que ya probaba, y no los cinco de `RUT-`; de ahí 122.
 - **PHP** cumple los 185 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
-  `RUT-037`); de ahí 185 y no 190. `HTTP-027` lo cubre `ataques.py`, y sus 458 pruebas propias
-  citan los otros 184. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
+  `RUT-037`); de ahí 185 y no 190. Los citan sus 462 pruebas propias. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
   (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
   `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.

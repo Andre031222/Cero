@@ -36,9 +36,9 @@ estado que se espera.
 
 ## Los ataques: `ataques.py`
 
-Dieciséis vectores más, para los requisitos que solo se ven con el reloj en la mano, con un tope o con
-la memoria del proceso: los seis de HTTP/2 Bomb (`H2-050` a `H2-055`), los siete de HTTP/1.1
-(`HTTP-024` a `HTTP-027`) y tres legítimos, para que el juez vigile también el exceso de defensa:
+Diecisiete vectores más, para los requisitos que solo se ven con el reloj en la mano, con un tope o con
+la memoria del proceso: los seis de HTTP/2 Bomb (`H2-050` a `H2-055`), los ocho de HTTP/1.1
+(`HTTP-024` a `HTTP-028`) y tres legítimos, para que el juez vigile también el exceso de defensa:
 una descarga de 32 MiB tiene que terminar, anular una descarga a medias y pedir otra por la misma
 conexión no es pasarse del presupuesto, y una subida de 4 MiB tiene que volver entera. Este
 no se conecta a un servidor que ya corre: **lo arranca él**, porque necesita plazos cortos y porque
@@ -54,7 +54,7 @@ python3 spec/banco/ataques.py java -cp java/cero-http/target/classes:java/cero-h
 ```
 
 `--solo-http1`, delante de la orden, es para una implementación que todavía no habla HTTP/2, como
-la de Python: corre los ocho de HTTP/1.1 y marca los ocho de h2 como «n/a», sin contarlos ni como
+la de Python: corre los nueve de HTTP/1.1 y marca los ocho de h2 como «n/a», sin contarlos ni como
 pasados ni como fallados. El resumen lo dice en una línea aparte.
 
 A la orden le añade `<puerto> <plazo en ms>`, y se conecta a `127.0.0.1`: los tres servidores de
@@ -82,6 +82,7 @@ conexiones, y mucho más que lo que cuesta atenderlas. En Windows no hay `ps`, y
 | `H2-054` (legítimo) | `GET /descarga`, `RST_STREAM CANCEL` en cuanto llega el primer DATA, y otra `GET /descarga` por la misma conexión | la segunda termina: un flujo anulado suelta su parte del presupuesto (RFC 9113 §5.1) |
 | `HTTP-024` | una petición keep-alive, otra a media inactividad por la misma conexión, y silencio | las dos se atienden; la conexión se cierra, no antes de ¾ de la inactividad |
 | `HTTP-026` | `Content-Length` de 11 MiB y ningún octeto de cuerpo | 413 sin esperar al cuerpo |
+| `HTTP-028` | `GET /` con `Connection: keep-alive, Close`, y otra con `close` en una segunda línea `Connection` | 200, y la conexión se cierra antes de media inactividad |
 | `HTTP-027` | 64 conexiones con `Content-Length: 10485760`, dentro del tope, que gotean un octeto cada décima de segundo durante 1,5 s | la memoria no crece más de 64 MiB; un 413 también vale |
 | `HTTP-027` | lo mismo con `Transfer-Encoding: chunked` y un trozo de `a00000` | la memoria no crece más de 64 MiB; un 413 también vale |
 | `HTTP-027` | 2 MiB a `/eco` en trozos de un octeto, 12 MiB en el cable | el eco vuelve entero o 413, y la memoria no crece más de 64 MiB |

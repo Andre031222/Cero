@@ -4,13 +4,13 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **8 de 8 en los
+**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **9 de 9 en los
 ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **53 requisitos citados** por 97
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 8 de 8 · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 9 de 9 · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Sesiones | por hacer |
 | 3 | Seguridad transversal | por hacer |
 | 4 | Observabilidad | por hacer |

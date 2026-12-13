@@ -269,8 +269,8 @@ jobs:
           N=$(grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 83 ]; then
-            echo "::error::Las pruebas de Python citan $N requisitos; eran 83."
+          if [ "$N" -lt 122 ]; then
+            echo "::error::Las pruebas de Python citan $N requisitos; eran 122."
             exit 1
           fi
           for r in $(seq -f 'RUT-%03g' 1 13) HTTP-024 HTTP-025 HTTP-026; do
@@ -340,8 +340,8 @@ jobs:
           N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 184 ]; then
-            echo "::error::Las pruebas de PHP citan $N requisitos; son 184, todos los aplicables salvo HTTP-027."
+          if [ "$N" -lt 185 ]; then
+            echo "::error::Las pruebas de PHP citan $N requisitos; son 185, todos los aplicables."
             exit 1
           fi
 
