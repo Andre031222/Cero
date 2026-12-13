@@ -75,6 +75,29 @@ class Encuadre(unittest.TestCase):
                  b"3 ;a=b\r\nabc\r\n0\r\n\r\n")
         self.assertEqual(leer(crudo).cuerpo, b"abc")
 
+    def test_http_013_un_host_vacio_o_mal_formado_se_rechaza(self):
+        for host in ("", "a b", "a,b", "a/b", "u@a", "a:b", "a:1:2", "[::1", "a%2"):
+            for destino in ("/", "http://x/"):
+                with self.subTest(host=host, destino=destino), self.assertRaises(Rechazo) as fallo:
+                    leer(f"GET {destino} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+                self.assertEqual(fallo.exception.estado, 400)
+        for host in ("a", "a.pe:8080", "127.0.0.1", "[::1]:80", "a_b", "a%20b", "a:"):
+            with self.subTest(host=host):
+                leida = leer(f"GET / HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+                self.assertEqual(leida.cabecera("host"), host)
+
+    def test_http_002_la_autoridad_del_destino_manda_sobre_host(self):
+        casos = {"http://h/a?x=1": ("h", "/a", "x=1"), "http://h?x=1": ("h", "/", "x=1"),
+                 "http://h?x=/b": ("h", "/", "x=/b"), "HTTPS://h:8443": ("h:8443", "/", "")}
+        for destino, esperado in casos.items():
+            for resto in ("HTTP/1.1\r\nHost: otro", "HTTP/1.0\r\nX-A: 1"):
+                with self.subTest(destino=destino, resto=resto):
+                    leida = leer(f"GET {destino} {resto}\r\n\r\n".encode())
+                    self.assertEqual((leida.cabecera("host"), leida.camino, leida.consulta), esperado)
+        for destino in ("http:///a", "http://u@h/", "http://?x=1"):
+            with self.subTest(destino=destino), self.assertRaises(Rechazo):
+                leer(f"GET {destino} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+
     def test_el_limite_del_cuerpo_se_configura(self):
         with self.assertRaises(Rechazo) as fallo:
             leer(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\n01234567890", 10)

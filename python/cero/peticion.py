@@ -21,6 +21,8 @@ DIGITOS = re.compile(r"[0-9]{1,15}")
 HEXADECIMAL = re.compile(r"[0-9A-Fa-f]{1,8}")
 CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 DESTINO = re.compile(r"[\x21-\x7e]+")
+ABSOLUTO = re.compile(r"https?://([^/?#]*)(.*)", re.IGNORECASE)
+ANFITRION = re.compile(r"(?:\[[0-9A-Fa-f:.]+\]|(?:[0-9A-Za-z\-._~!$&'()*+;=]|%[0-9A-Fa-f]{2})+)(?::[0-9]{0,5})?")
 
 
 def _sin_repetidas(pares):
@@ -143,9 +145,9 @@ def partir_destino(verbo, destino):
         return "*", ""
     if not DESTINO.fullmatch(destino):
         raise Rechazo(400, "destino con caracteres no admitidos")
-    if destino.lower().startswith(("http://", "https://")):
-        resto = destino.split("://", 1)[1]
-        destino = "/" + resto.split("/", 1)[1] if "/" in resto else "/"
+    if absoluto := ABSOLUTO.fullmatch(destino):
+        resto = absoluto[2]
+        destino = resto if resto.startswith("/") else "/" + resto
     if not destino.startswith("/"):
         raise Rechazo(400, "destino mal formado")
     camino, _, consulta = destino.partition("?")
@@ -191,11 +193,15 @@ def leer_cabecera(entrada):
             raise Rechazo(400, "valor de cabecera con caracteres de control")
         cabeceras.append((nombre.lower(), valor))
 
-    peticion = Peticion(verbo, destino, camino, consulta, version, cabeceras)
-    hosts = peticion.todas("host")
+    hosts = [valor for nombre, valor in cabeceras if nombre == "host"]
     if len(hosts) > 1 or (version == "HTTP/1.1" and not hosts):
         raise Rechazo(400, "Host ausente o duplicado")
-    return peticion
+    if absoluto := ABSOLUTO.fullmatch(destino):
+        hosts.append(absoluto[1])
+        cabeceras = [par for par in cabeceras if par[0] != "host"] + [("host", absoluto[1])]
+    if not all(map(ANFITRION.fullmatch, hosts)):
+        raise Rechazo(400, "Host mal formado")
+    return Peticion(verbo, destino, camino, consulta, version, cabeceras)
 
 
 def contar(valores):

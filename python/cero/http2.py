@@ -11,7 +11,8 @@ from email.utils import formatdate
 from math import inf
 
 from cero.hpack import CALMA, Decodificador, FalloH2, codificar
-from cero.peticion import CONTROL, METODOS, TOKEN, Peticion, Rechazo, contar, partir_destino
+from cero.peticion import (ANFITRION, CONTROL, METODOS, TOKEN, Peticion, Rechazo, contar,
+                           partir_destino)
 from cero.respuesta import Respuesta, visibles
 
 PREAMBULO = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -773,14 +774,16 @@ def peticion_de(campos, cliente):
             cabeceras.append((nombre, valor))
     if galletas:
         cabeceras.append(("cookie", "; ".join(galletas)))
-    if ":authority" in pseudo and all(nombre != "host" for nombre, _ in cabeceras):
-        cabeceras.append(("host", pseudo[":authority"]))
+    if ":authority" in pseudo:
+        cabeceras = [par for par in cabeceras if par[0] != "host"] + [("host", pseudo[":authority"])]
     verbo, destino = pseudo[":method"], pseudo[":path"]
     try:
         if not TOKEN.fullmatch(verbo):
             raise Rechazo(400, "método mal formado")
         if verbo not in METODOS:
             raise Rechazo(501, "método no implementado")
+        if not all(ANFITRION.fullmatch(valor) for nombre, valor in cabeceras if nombre == "host"):
+            raise Rechazo(400, "Host mal formado")
         camino, consulta = partir_destino(verbo, destino)
     except Rechazo as rechazo:
         return rechazo

@@ -9,8 +9,9 @@ from cero.hpack import CALMA, COMPRESION, Decodificador, codificar
 from cero.http2 import (ACK, CANCELADO, CONTINUATION, CONTROL_DE_FLUJO, DATA, FIN_CABECERAS,
                         FIN_FLUJO, FLUJO_CERRADO, FLUJOS, GOAWAY, HEADERS, LISTA, NINGUNO, PING,
                         PREAMBULO, PRIORIDAD, PRIORITY, PROTOCOLO, PUSH_PROMISE, RECHAZADO,
-                        RST_STREAM, SETTINGS, TAMANO, TRAMA, WINDOW_UPDATE, trama)
+                        RST_STREAM, SETTINGS, TAMANO, TRAMA, WINDOW_UPDATE, trama, peticion_de)
 from cero.observabilidad import Metricas
+from cero.peticion import Rechazo
 from cero.respuesta import Respuesta
 from cero.servidor import Servidor
 
@@ -739,6 +740,21 @@ class Validacion(Base):
     def test_h2_045_un_flujo_par_no_ha_existido(self):
         self.rompe(cab(3, bloque("/lento")) + anular(2), PROTOCOLO)
         self.rompe(cab(3, bloque("/lento")) + ventana(2, 1), PROTOCOLO)
+
+
+class Autoridad(unittest.TestCase):
+
+    def leer(self, *campos):
+        return peticion_de([(":method", "GET"), (":scheme", "http"), (":path", "/"), *campos], "")
+
+    def test_la_autoridad_manda_sobre_host_y_se_valida(self):
+        leida = self.leer((":authority", "a.pe:80"), ("host", "otro"))
+        self.assertEqual(leida.todas("host"), ["a.pe:80"])
+        for campos in ([(":authority", "")], [(":authority", "a b")], [("host", "a b")]):
+            with self.subTest(campos=campos):
+                rechazo = self.leer(*campos)
+                self.assertIsInstance(rechazo, Rechazo)
+                self.assertEqual(rechazo.estado, 400)
 
 
 class Ascenso(Base):
