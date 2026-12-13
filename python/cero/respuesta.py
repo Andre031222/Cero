@@ -1,3 +1,4 @@
+import re
 from dataclasses import asdict, dataclass, field, is_dataclass
 from email.utils import formatdate
 from http import HTTPStatus
@@ -22,6 +23,7 @@ def json(valor, estado=200):
     return Respuesta(estado, [("Content-Type", "application/json")], cuerpo)
 
 
+TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 VISIBLES = "".join(map(chr, range(0x21, 0x7f)))
 
 
@@ -64,7 +66,9 @@ ENCUADRE = {"content-length", "transfer-encoding", "connection"}
 
 def visibles(respuesta):
     for nombre, valor in respuesta.cabeceras:
-        if any(c in f"{nombre}{valor}" for c in "\r\n\0"):
+        if not TOKEN.fullmatch(nombre):
+            raise ValueError(f"nombre de cabecera de respuesta mal formado: {nombre!r}")
+        if any(c in str(valor) for c in "\r\n\0"):
             raise ValueError(f"cabecera de respuesta con un salto de línea: {nombre!r}")
         if nombre.lower() not in ENCUADRE:
             yield nombre, valor

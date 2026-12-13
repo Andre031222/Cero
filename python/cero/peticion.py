@@ -4,6 +4,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 
+from cero.respuesta import TOKEN
 from cero.seguridad import token_csrf
 from cero.sesion import id_de_cookie
 
@@ -15,7 +16,6 @@ LIMITE_JSON = 1024 * 1024
 TURNOS_JSON = threading.BoundedSemaphore(4)
 PORCION = 64 * 1024
 
-TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 VERSION = re.compile(r"HTTP/[0-9]\.[0-9]")
 DIGITOS = re.compile(r"[0-9]{1,15}")
 HEXADECIMAL = re.compile(r"[0-9A-Fa-f]{1,8}")

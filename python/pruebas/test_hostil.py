@@ -115,6 +115,12 @@ class Respuestas(unittest.TestCase):
                         self.assertEqual(pedir(servidor.puerto, crudo)[0], 500)
                         self.assertIn(f"{verbo} {camino}", registro.getvalue())
 
+    def test_el_nombre_de_una_cabecera_de_respuesta_es_un_token(self):
+        for nombre in ("", "X A", "X-A:", "X-Á", "X\tA", "X-A\r\nX-B"):
+            with self.subTest(nombre=nombre), self.assertRaises(ValueError):
+                serializar(Respuesta(200, [(nombre, "1")]))
+        self.assertIn(b"X-A_1.b: 1\r\n", serializar(Respuesta(200, [("X-A_1.b", "1")])))
+
     def test_python_anterior_a_3_12_se_rechaza_con_un_mensaje_claro(self):
         with self.assertRaises(RuntimeError) as fallo:
             cero.comprobar_version((3, 11, 9))
