@@ -343,6 +343,13 @@ class CsrfTests(unittest.TestCase):
                        cuerpo=f"nombre=ana&_csrf={token}".encode())
         self.assertEqual(r.estado, 200)
 
+    def test_seg_018_un_formulario_de_mas_de_mil_campos_403(self):
+        cookie, token = self.token()
+        r = self.pedir("POST", "/api", ("Cookie", cookie),
+                       ("Content-Type", "application/x-www-form-urlencoded"),
+                       cuerpo=f"_csrf={token}{'&a=1' * 1000}".encode())
+        self.assertEqual((r.estado, self.hechas), (403, []))
+
     def test_seg_018_token_erroneo_403(self):
         cookie, token = self.token()
         otra, ajeno = self.token()

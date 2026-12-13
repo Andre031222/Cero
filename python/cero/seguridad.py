@@ -109,7 +109,10 @@ def _campo(peticion, nombre):
     tipo = (peticion.cabecera("content-type") or "").split(";")[0].strip().lower()
     if tipo != FORMULARIO:
         return None
-    campos = parse_qs(peticion.cuerpo.decode("utf-8", "replace"), max_num_fields=1000)
+    try:
+        campos = parse_qs(peticion.cuerpo.decode("utf-8", "replace"), max_num_fields=1000)
+    except ValueError:
+        return None
     valores = campos.get(nombre, [])
     return valores[0] if len(valores) == 1 else None
 
