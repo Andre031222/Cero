@@ -80,6 +80,14 @@ PRUEBA(un_numero_que_no_cabe_en_un_entero_no_lo_es) {
     COMPRUEBA(Json{-0x1p63}.entero() == -0x7fffffffffffffffLL - 1, "-2^63 sí cabe");
 }
 
+PRUEBA(un_numero_fuera_del_entero_se_escribe_sin_desbordar) {
+    for (const auto* texto : {"1e+301", "-1e+301", "9223372036854775808"}) {
+        const auto v = leer(texto);
+        COMPRUEBA(v && leer(v->escribir()) == *v, "vuelve el mismo número");
+    }
+    COMPRUEBA(Json{42}.escribir() == "42", "el entero sigue sin decimales");
+}
+
 }
 
 PRUEBAS_MAIN

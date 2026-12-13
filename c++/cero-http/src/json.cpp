@@ -48,7 +48,7 @@ string escapar(string_view s) {
 }
 
 string numero_a_texto(double v) {
-    if (v == static_cast<double>(static_cast<long long>(v))) {
+    if (v >= -0x1p63 && v < 0x1p63 && v == trunc(v)) {
         return formato("{}", static_cast<long long>(v));
     }
     return formato("{}", v);
