@@ -5,7 +5,7 @@ escribe contra los requisitos numerados y no traduciendo el código de otro leng
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **13 de 13 en los
-ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **53 requisitos citados** por 97
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **53 requisitos citados** por 99
 pruebas.
 
 | Hito | Qué cubre | Estado |
@@ -38,7 +38,7 @@ conexión. Todo lo que llega de la red tiene tope de tamaño, de cantidad y de t
 | Cabeceras enteras | 10 s, 408 si no llegan | `.PlazoCabecera(plazo)` |
 | Cuerpo entero | 60 s, 408 si no llega | `.PlazoCuerpo(plazo)` |
 | Conexión ociosa, antes de la primera petición o entre dos | 10 s, y se cierra | `.Inactividad(plazo)` |
-| Apagado con `SIGTERM` | 10 s para terminar lo empezado | `.MargenApagado(plazo)` |
+| Apagado con `SIGTERM` | 10 s para terminar lo empezado | `.Apagado(plazo)` |
 | Conexiones a la vez | 256, 503 a la que sobra | `.MaximoConexiones(n)` |
 | Rechazos con 503 a la vez | 16; las que pasan de ahí se cierran sin respuesta | fijo |
 

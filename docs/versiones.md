@@ -199,7 +199,7 @@ HTTP/1.0 con `Transfer-Encoding` deja la conexión cerrada tras responder (RFC 9
 lo que le falte, por cada plazo de `.Espera()`; antes el plazo empezaba de nuevo cada 64 KiB y un
 lector lento la sostenía. `PUERTO` vacío ya no equivale a no ponerlo: es un error al arrancar, como
 cualquier valor que no sean dígitos de 1 a 65535. Con `SIGTERM`, `Escuchar()` termina lo empezado
-dentro de `.MargenApagado(plazo)`, 10 s por defecto, y el proceso sale con 0; antes moría con la
+dentro de `.Apagado(plazo)`, 10 s por defecto, y el proceso sale con 0; antes moría con la
 señal. Una conexión que no manda nada se cierra al pasar `.Inactividad()`, sin el 408 de antes.
 
 ### Go: lector lento, `PUERTO` estricto y parada con `SIGTERM`

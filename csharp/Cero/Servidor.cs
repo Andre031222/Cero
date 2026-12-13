@@ -62,7 +62,7 @@ public sealed class Servidor : IDisposable
     public Servidor PlazoCabecera(TimeSpan plazo) => Fijar(ref plazoCabecera, plazo, nameof(PlazoCabecera));
     public Servidor PlazoCuerpo(TimeSpan plazo) => Fijar(ref plazoCuerpo, plazo, nameof(PlazoCuerpo));
     public Servidor Inactividad(TimeSpan plazo) => Fijar(ref inactividad, plazo, nameof(Inactividad));
-    public Servidor MargenApagado(TimeSpan plazo) => Fijar(ref margenApagado, plazo, nameof(MargenApagado));
+    public Servidor Apagado(TimeSpan plazo) => Fijar(ref margenApagado, plazo, nameof(Apagado));
 
     public Servidor LimiteCuerpo(long octetos)
     {

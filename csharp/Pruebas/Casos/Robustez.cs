@@ -242,9 +242,9 @@ public static class Robustez
     {
         if (OperatingSystem.IsWindows())
             return;
-        Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().MargenApagado(TimeSpan.Zero));
+        Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().Apagado(TimeSpan.Zero));
         var margen = TimeSpan.FromMilliseconds(500);
-        var (servidor, fin) = await Escuchando(s => s.MargenApagado(margen));
+        var (servidor, fin) = await Escuchando(s => s.Apagado(margen));
         using var cliente = await Cliente.Abrir(servidor.Puerto);
         await cliente.Mandar("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhola,");
         await Task.Delay(100);
