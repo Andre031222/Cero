@@ -26,6 +26,8 @@ final class Connection implements Runnable, Watchdog.Vigilada {
 
     private AsciiBuffer head;
 
+    private Ritmo ritmo;
+
     Connection(Socket socket, ServerContext context, Consumer<Connection> release) {
         this.socket = socket;
         this.context = context;
@@ -35,7 +37,15 @@ final class Connection implements Runnable, Watchdog.Vigilada {
     @Override
     public long limiteNanos() {
         OutgoingResponse respuesta = enCurso;
-        return respuesta != null && respuesta.upgraded() ? respuesta.escrituraHasta() : limiteNanos;
+        if (respuesta == null) {
+            return limiteNanos;
+        }
+        if (respuesta.upgraded()) {
+            return respuesta.escrituraHasta();
+        }
+        long manejador = limiteNanos;
+        long escritura = ritmo.hasta();
+        return escritura != 0 && (manejador == 0 || escritura - manejador < 0) ? escritura : manejador;
     }
 
     @Override
@@ -45,7 +55,8 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             open.setTcpNoDelay(true);
             open.setSoTimeout(options.idleTimeoutMillis());
 
-            OutputStream out = new Salida(open.getOutputStream(), context.escritura());
+            ritmo = new Ritmo(open.getOutputStream(), options.writeTimeoutMillis());
+            OutputStream out = new Salida(ritmo, context.escritura());
 
             if (options.http2() && open instanceof SSLSocket cifrado
                     && "h2".equals(cifrado.getApplicationProtocol())) {
@@ -113,6 +124,7 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             boolean keepAlive = wantsKeepAlive(request) && !last && context.accepting().getAsBoolean();
 
             var response = new OutgoingResponse(out, request, options, head);
+            ritmo.empezar();
             enCurso = response;
             response.source(reader);
             response.keepAlive(keepAlive);
@@ -208,9 +220,14 @@ final class Connection implements Runnable, Watchdog.Vigilada {
 
     @Override
     public void abortar() {
+        boolean lectorLento = ritmo.hasta() != 0;
         limiteNanos = 0;
-        context.reporter().transport(new HttpException(504, "handler excedió el tiempo límite"));
+        context.reporter().transport(new HttpException(504, lectorLento
+                ? "el cliente lee demasiado despacio" : "handler excedió el tiempo límite"));
         try {
+            if (lectorLento) {
+                socket.setSoLinger(true, 0);
+            }
             socket.close();
         } catch (IOException ignored) {
         }

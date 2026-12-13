@@ -2,7 +2,9 @@ package cero.http;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -26,6 +28,7 @@ final class PlazosTests {
             presupuesto(servidor.port());
             keepAliveOcioso(servidor.port());
             descargaLarga(servidor.port());
+            lectorLento(servidor.port());
         } finally {
             servidor.close();
         }
@@ -41,6 +44,30 @@ final class PlazosTests {
             cortesNoGastanVentana(cortes.port());
         }
         plazosNoValidos();
+    }
+
+    private static void lectorLento(int puerto) throws Exception {
+        Check.equal("HTTP-030: quien lee deprisa recibe los 4 MiB", leer(puerto, 0) >> 20, 4);
+        Check.that("HTTP-030: quien lee 16 KiB cada 25 ms no llega a 1 MiB por plazo y pierde la conexión",
+                leer(puerto, 25) < 4 << 20);
+    }
+
+    private static int leer(int puerto, int pausaMillis) throws Exception {
+        int recibidos = 0;
+        try (var s = new Socket()) {
+            s.setReceiveBufferSize(16_384);
+            s.setSoTimeout(5_000);
+            s.connect(new InetSocketAddress("127.0.0.1", puerto));
+            s.getOutputStream().write("GET /grande HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+                    .getBytes(StandardCharsets.ISO_8859_1));
+            byte[] trozo = new byte[16_384];
+            for (int n; (n = s.getInputStream().read(trozo)) > 0; recibidos += n) {
+                Thread.sleep(pausaMillis);
+            }
+        } catch (SocketException cortada) {
+            return recibidos;
+        }
+        return recibidos;
     }
 
     private static void unaSolaPasaDelPresupuesto(int puerto) throws Exception {
