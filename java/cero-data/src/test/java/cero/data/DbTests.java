@@ -124,7 +124,7 @@ final class DbTests {
         Check.equal("luego pide la página", FakeDb.queryAt(1).sql(),
                 "SELECT * FROM usuarios WHERE activo = ? LIMIT ? OFFSET ?");
         Check.equal("con filtro, límite y desplazamiento",
-                FakeDb.queryAt(1).params(), List.of(true, 10, 10));
+                FakeDb.queryAt(1).params(), List.of(true, 10, 10L));
         Check.equal("total leído del conteo", page.total(), 25L);
         Check.equal("páginas totales", page.totalPages(), 3);
         Check.equal("datos de la página", page.data().size(), 2);

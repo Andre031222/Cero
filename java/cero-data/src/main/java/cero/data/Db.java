@@ -89,11 +89,14 @@ public final class Db {
         if (page < 1 || size < 1) {
             throw new IllegalArgumentException("página y tamaño deben ser positivos");
         }
+        if (size > Page.MAX_SIZE) {
+            throw new IllegalArgumentException("el tamaño de página no puede pasar de " + Page.MAX_SIZE);
+        }
         long total = count(table, where, params);
         Object[] extended = new Object[params.length + 2];
         System.arraycopy(params, 0, extended, 0, params.length);
         extended[params.length] = size;
-        extended[params.length + 1] = (page - 1) * size;
+        extended[params.length + 1] = (page - 1L) * size;
 
         Rows rows = query("SELECT * FROM " + identifier(table) + whereClause(where)
                 + " LIMIT ? OFFSET ?", extended);

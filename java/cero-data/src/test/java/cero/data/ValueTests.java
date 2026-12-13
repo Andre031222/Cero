@@ -105,6 +105,8 @@ final class ValueTests {
         Check.equal("map transforma", page.map(String::toUpperCase).data(), List.of("A", "B"));
         Check.equal("map conserva el total", page.map(String::toUpperCase).total(), 7L);
 
+        Check.raises("offset no da la vuelta a negativo", ArithmeticException.class,
+                () -> new Page<>(List.of(), Integer.MAX_VALUE, 100, 0).offset());
         Check.raises("página cero se rechaza", IllegalArgumentException.class,
                 () -> new Page<>(List.of(), 0, 10, 0));
         Check.raises("tamaño cero se rechaza", IllegalArgumentException.class,

@@ -204,6 +204,8 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   404; enlazada hacia dentro, o la propia raíz enlazada, se sirve como antes.
 - **`Cookie` rechaza `;` y caracteres de control** en `path`, `domain` y `sameSite`
   (`IllegalArgumentException`).
+- **`Db.page` y `Repository.findPage` admiten hasta 1000 filas por página** (`Page.MAX_SIZE`); más es
+  una `IllegalArgumentException`. El desplazamiento se calcula en 64 bits y ya no sale negativo.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

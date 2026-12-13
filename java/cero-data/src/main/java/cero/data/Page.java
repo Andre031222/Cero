@@ -5,6 +5,8 @@ import java.util.function.Function;
 
 public record Page<T>(List<T> data, int page, int size, long total) {
 
+    public static final int MAX_SIZE = 1_000;
+
     public Page {
         if (page < 1) {
             throw new IllegalArgumentException("la página empieza en 1, no en " + page);
@@ -16,7 +18,7 @@ public record Page<T>(List<T> data, int page, int size, long total) {
     }
 
     public int totalPages() {
-        return total == 0 ? 0 : (int) ((total + size - 1) / size);
+        return total == 0 ? 0 : Math.toIntExact((total - 1) / size + 1);
     }
 
     public boolean hasNext() {
@@ -28,7 +30,7 @@ public record Page<T>(List<T> data, int page, int size, long total) {
     }
 
     public int offset() {
-        return (page - 1) * size;
+        return Math.toIntExact((page - 1L) * size);
     }
 
     public boolean isEmpty() {

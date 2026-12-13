@@ -82,7 +82,7 @@ final class RepositoryTests {
         Page<Usuario> pagina = usuarios.findPage(2, 10);
         Check.equal("findPage cuenta y pagina", pagina.total(), 30L);
         Check.equal("con el desplazamiento correcto",
-                FakeDb.lastQuery().params(), List.of(10, 10));
+                FakeDb.lastQuery().params(), List.of(10, 10L));
         Check.equal("y devuelve entidades", pagina.data().get(0).nombre(), "Ana");
 
         Check.raises("un tipo sin @Id falla al usar el identificador", DataException.class,

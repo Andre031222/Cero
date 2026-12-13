@@ -159,6 +159,11 @@ final class MotorTests {
         Check.equal("total correcto", primera.total(), 12L);
         Check.equal("páginas totales", primera.totalPages(), 3);
 
+        Check.raises("una página de más de mil filas se rechaza", IllegalArgumentException.class,
+                () -> db.page("articulos", null, 1, 1_001));
+        Check.that("una página lejísima sale vacía, sin desbordar",
+                db.page("articulos", null, Integer.MAX_VALUE, 1_000).isEmpty());
+
         Page<Row> tercera = db.page("articulos", null, 3, 5);
         Check.equal("página 3 trae las 2 restantes", tercera.data().size(), 2);
         Check.that("y no tiene siguiente", !tercera.hasNext());
