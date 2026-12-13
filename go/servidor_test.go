@@ -368,6 +368,49 @@ func TestUnaCabezaQueNoTerminaRecibe408(t *testing.T) {
 	}
 }
 
+func TestHTTP_030_QuienLeeDespacioNoSostieneLaRespuesta(t *testing.T) {
+	plazo := 400 * time.Millisecond
+	s := demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 20 * plazo, Cuerpo: plazo})
+	c := conectar(t, arrancar(t, s))
+	c.(*net.TCPConn).SetReadBuffer(64 << 10)
+	io.WriteString(c, "GET /grande HTTP/1.1\r\nHost: x\r\n\r\n")
+	recibidos := 0
+	trozo := make([]byte, 32<<10)
+	for empezo := time.Now(); time.Since(empezo) < 5*plazo; time.Sleep(plazo / 10) {
+		n, err := c.Read(trozo)
+		recibidos += n
+		if err != nil {
+			break
+		}
+	}
+	resto, _ := io.Copy(io.Discard, c)
+	if recibidos += int(resto); recibidos >= 8<<20 {
+		t.Fatalf("la respuesta salió entera, %d KiB, a quien lee 32 KiB cada %v", recibidos>>10, plazo/10)
+	}
+}
+
+func TestHTTP_030_QuienCumpleElRitmoRecibeTodoAunqueTardeVariosPlazos(t *testing.T) {
+	plazo := 500 * time.Millisecond
+	s := demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 20 * plazo, Cuerpo: plazo})
+	c := conectar(t, arrancar(t, s))
+	c.(*net.TCPConn).SetReadBuffer(64 << 10)
+	io.WriteString(c, "GET /grande HTTP/1.1\r\nHost: x\r\n\r\n")
+	recibidos := 0
+	trozo := make([]byte, 256<<10)
+	empezo := time.Now()
+	for recibidos < 8<<20 {
+		n, err := io.ReadFull(c, trozo)
+		recibidos += n
+		if err != nil {
+			break
+		}
+		time.Sleep(plazo / 10)
+	}
+	if tardo := time.Since(empezo); recibidos < 8<<20 || tardo < 2*plazo {
+		t.Fatalf("recibidos %d KiB en %v", recibidos>>10, tardo)
+	}
+}
+
 func TestHTTP_025_PlazosYTopesInvalidosNoArrancan(t *testing.T) {
 	malos := []*Aplicacion{
 		Servidor().ConPlazos(Plazos{SinAvance: 0, Escritura: time.Second, Inactividad: time.Second, Cuerpo: time.Second}),

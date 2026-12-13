@@ -29,7 +29,7 @@ func PlazosPorDefecto() Plazos {
 const (
 	cuerpoPorDefecto     = 10 << 20
 	conexionesPorDefecto = 256
-	trozoDeEscritura     = 16 << 10
+	avancePorPlazo       = 1 << 20
 )
 
 type Aplicacion struct {
@@ -218,7 +218,7 @@ func (s *Aplicacion) atender(conexion net.Conn) {
 		antes: func(p *Peticion) error {
 			l.esperar(s.plazos.SinAvance, s.plazos.Cuerpo)
 			if p.Version == "HTTP/1.1" && strings.EqualFold(p.cabeceras["expect"], "100-continue") {
-				return s.mandar(conexion, []byte("HTTP/1.1 100 Continue\r\n\r\n"))
+				return s.mandar(conexion, []byte("HTTP/1.1 100 Continue\r\n\r\n"), nil)
 			}
 			return nil
 		},
@@ -264,25 +264,20 @@ func (s *Aplicacion) escribir(conexion net.Conn, r Respuesta, soloCabeza, cerrar
 		cabeza, _ = r.cabeza(cerrar)
 	}
 	if soloCabeza || r.sinCuerpo() {
-		return s.mandar(conexion, cabeza)
+		return s.mandar(conexion, cabeza, nil)
 	}
-	if len(r.Cuerpo) < trozoDeEscritura {
-		return s.mandar(conexion, append(cabeza, r.Cuerpo...))
-	}
-	if err := s.mandar(conexion, cabeza); err != nil {
-		return err
-	}
-	return s.mandar(conexion, r.Cuerpo)
+	return s.mandar(conexion, cabeza, r.Cuerpo)
 }
 
-func (s *Aplicacion) mandar(conexion net.Conn, datos []byte) error {
-	for len(datos) > 0 {
-		trozo := datos[:min(len(datos), trozoDeEscritura)]
+func (s *Aplicacion) mandar(conexion net.Conn, cabeza, cuerpo []byte) error {
+	for len(cabeza)+len(cuerpo) > 0 {
+		n := min(len(cuerpo), max(0, avancePorPlazo-len(cabeza)))
+		tramo := net.Buffers{cabeza, cuerpo[:n]}
 		conexion.SetWriteDeadline(time.Now().Add(s.plazos.Escritura))
-		if _, err := conexion.Write(trozo); err != nil {
+		if _, err := tramo.WriteTo(conexion); err != nil {
 			return err
 		}
-		datos = datos[len(trozo):]
+		cabeza, cuerpo = nil, cuerpo[n:]
 	}
 	return nil
 }
