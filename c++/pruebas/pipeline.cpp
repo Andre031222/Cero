@@ -221,6 +221,16 @@ PRUEBA(ses_012_dos_servidores_con_el_mismo_almacen_ven_lo_mismo) {
     COMPRUEBA(otra.responder(segunda).cuerpo == "ana", "SES-012");
 }
 
+PRUEBA(una_cabecera_con_salto_de_linea_no_parte_la_respuesta) {
+    const auto s = Servidor{}
+                       .get("/ir", [](const Contexto& c) { return Respuesta::redirigir(*c.consulta("a")); })
+                       .get("/nombre", [](const Contexto&) { return Respuesta::nada().cabecera("X A", "v"); });
+    const auto r = s.responder(peticion("GET", "/ir?a=/%0d%0aSet-Cookie:%20cero_sid=x"));
+    COMPRUEBA(r.estado == 500 && !cabecera(r, "Location"), "un CRLF en un valor no sale");
+    COMPRUEBA(s.responder(peticion("GET", "/ir?a=/bien")).estado == 302, "una redirección limpia sigue igual");
+    COMPRUEBA(s.responder(peticion("GET", "/nombre")).estado == 500, "un nombre con espacio no sale");
+}
+
 }
 
 PRUEBAS_MAIN

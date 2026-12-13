@@ -377,6 +377,12 @@ string Servidor::patron(const Peticion& p, string_view camino) const {
 Respuesta Servidor::rematar(Respuesta r, const Peticion& p, string_view camino,
                             chrono::steady_clock::time_point empezo,
                             const optional<Guardada>& sesion) const {
+    if (!es_valor_de_campo(r.tipo) || !ranges::all_of(r.extra, [](const auto& c) {
+            return es_nombre_de_campo(c.first) && es_valor_de_campo(c.second);
+        })) {
+        log_->escribir(Nivel::Error, "{} respondió una cabecera con caracteres prohibidos", {patron(p, camino)});
+        r = Respuesta::json(Objeto{{"error", "error interno"}}, 500);
+    }
     const auto proteccion = proteccion_.aplicar(seguro_);
     r.extra.insert(r.extra.end(), proteccion.begin(), proteccion.end());
 

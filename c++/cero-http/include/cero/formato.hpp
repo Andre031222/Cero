@@ -29,6 +29,16 @@ void aviso(std::format_string<Datos...> plantilla, Datos&&... datos) {
     std::fputc('\n', stderr);
 }
 
+inline bool es_nombre_de_campo(std::string_view s) {
+    return !s.empty() && std::ranges::all_of(s, [](unsigned char c) {
+        return std::isalnum(c) != 0 || std::string_view{"!#$%&'*+-.^_`|~"}.contains(static_cast<char>(c));
+    });
+}
+
+inline bool es_valor_de_campo(std::string_view s) {
+    return std::ranges::none_of(s, [](unsigned char c) { return (c < 0x20 && c != '\t') || c == 0x7f; });
+}
+
 inline std::string minuscula(std::string_view s) {
     std::string r{s};
     std::ranges::transform(r, r.begin(), [](unsigned char c) { return std::tolower(c); });
