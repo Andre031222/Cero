@@ -19,6 +19,9 @@ public record Cookie(
         if (!isValidValue(value)) {
             throw new IllegalArgumentException("valor de cookie inválido para " + name);
         }
+        if (!isValidAttribute(path) || !isValidAttribute(domain) || !isValidAttribute(sameSite)) {
+            throw new IllegalArgumentException("atributo de cookie inválido para " + name);
+        }
     }
 
     public static Cookie of(String name, String value) {
@@ -83,6 +86,10 @@ public record Cookie(
             text.append("; SameSite=").append(sameSite);
         }
         return text.toString();
+    }
+
+    private static boolean isValidAttribute(String text) {
+        return text == null || text.chars().noneMatch(c -> c == ';' || Character.isISOControl(c));
     }
 
     private static boolean isToken(String text) {

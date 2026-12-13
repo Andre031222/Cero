@@ -202,6 +202,8 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   `code`, `state`, `_csrf` y `token` salen como `***`, también en el `Referer`.
 - **`StaticFiles` compara rutas reales.** Una carpeta enlazada (`symlink`) hacia fuera de la raíz da
   404; enlazada hacia dentro, o la propia raíz enlazada, se sirve como antes.
+- **`Cookie` rechaza `;` y caracteres de control** en `path`, `domain` y `sameSite`
+  (`IllegalArgumentException`).
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

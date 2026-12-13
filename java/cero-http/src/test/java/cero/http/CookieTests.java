@@ -34,6 +34,10 @@ final class CookieTests {
         Check.that("valor con punto y coma se rechaza", rejects(() -> Cookie.of("a", "1;2")));
         Check.that("valor con CRLF se rechaza", rejects(() -> Cookie.of("a", "1\r\nX: y")));
         Check.that("valor con coma se rechaza", rejects(() -> Cookie.of("a", "1,2")));
+        Check.that("path con punto y coma se rechaza",
+                rejects(() -> Cookie.of("a", "1").path("/; Domain=otro.pe")));
+        Check.that("domain con punto y coma se rechaza",
+                rejects(() -> Cookie.of("a", "1").domain("x.pe; Secure")));
         Check.that("nombre vacío se rechaza", rejects(() -> Cookie.of("", "1")));
     }
 
