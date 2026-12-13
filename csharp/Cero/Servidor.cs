@@ -289,9 +289,7 @@ public sealed class Servidor : IDisposable
             cabeza = respuesta.Cabeza("close");
             (seguir, sinCuerpo) = (false, false);
         }
-        await conexion.Enviar(cabeza);
-        if (respuesta.LlevaCuerpo && !sinCuerpo)
-            await conexion.Enviar(respuesta.Cuerpo);
+        await conexion.Enviar(cabeza, respuesta.LlevaCuerpo && !sinCuerpo ? respuesta.Cuerpo : default);
         return seguir;
     }
 

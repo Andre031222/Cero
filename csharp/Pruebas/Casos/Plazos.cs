@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text;
 using Cero;
 
@@ -164,5 +165,52 @@ public static class Plazos
         var visto = await cliente.Respuesta();
         Afirmar.Igual(octetos, visto.Cuerpo.Length, "el cuerpo vuelve entero:");
         Afirmar.Verdad(crece < 8 << 20, $"256 KiB en trozos de un octeto hacen crecer el montón {crece >> 20} MiB");
+    }
+
+    public static async Task Http_030_quien_lee_despacio_pierde_la_conexion()
+    {
+        using var banco = Banco.Nuevo(s => s.Espera(TimeSpan.FromSeconds(1)).Get("/descarga", _ => new byte[32 << 20]));
+        using var cliente = await Cliente.Abrir(banco.Puerto);
+        cliente.Socket.ReceiveBufferSize = 64 << 10;
+        await cliente.Mandar("GET /descarga HTTP/1.1\r\nHost: x\r\n\r\n");
+        var trozo = new byte[16 << 10];
+        long leidos = 0;
+        var reloj = Stopwatch.StartNew();
+        try
+        {
+            while (reloj.Elapsed < TimeSpan.FromSeconds(6))
+            {
+                var n = await cliente.Socket.ReceiveAsync(trozo);
+                if (n == 0)
+                    break;
+                leidos += n;
+                await Task.Delay(40);
+            }
+        }
+        catch (SocketException)
+        {
+        }
+        Afirmar.Verdad(reloj.Elapsed < TimeSpan.FromSeconds(6), $"a unos 400 KiB/s con un plazo de 1 s se corta: {leidos >> 10} KiB en {reloj.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    public static async Task Http_030_quien_avanza_un_mib_por_plazo_recibe_todo()
+    {
+        var plazo = TimeSpan.FromSeconds(1);
+        using var banco = Banco.Nuevo(s => s.Espera(plazo));
+        using var cliente = await Cliente.Abrir(banco.Puerto);
+        await cliente.Mandar("GET /grande HTTP/1.1\r\nHost: x\r\n\r\n");
+        var trozo = new byte[64 << 10];
+        long leidos = 0;
+        var reloj = Stopwatch.StartNew();
+        while (leidos < 8 << 20)
+        {
+            var n = await cliente.Socket.ReceiveAsync(trozo);
+            Afirmar.Verdad(n > 0, $"la conexión se cerró con {leidos >> 10} KiB");
+            leidos += n;
+            var adelanto = TimeSpan.FromSeconds(leidos / (3.0 * (1 << 20))) - reloj.Elapsed;
+            if (adelanto > TimeSpan.Zero)
+                await Task.Delay(adelanto);
+        }
+        Afirmar.Verdad(reloj.Elapsed > plazo * 2, $"dura más de un plazo: {reloj.Elapsed.TotalSeconds:0.0} s");
     }
 }

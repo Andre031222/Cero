@@ -6,6 +6,7 @@ namespace Cero;
 sealed class Conexion(Socket socket, TimeSpan espera)
 {
     const int Porcion = 64 * 1024;
+    const int AvanceMinimo = 1 << 20;
 
     readonly byte[] buffer = new byte[16 * 1024];
     int inicio, fin;
@@ -100,20 +101,29 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         }
     }
 
-    public async ValueTask Enviar(ReadOnlyMemory<byte> datos)
+    public async ValueTask Enviar(params ReadOnlyMemory<byte>[] partes)
     {
-        for (var desde = 0; desde < datos.Length;)
+        using var reloj = new CancellationTokenSource(espera);
+        var avance = 0;
+        try
         {
-            using var reloj = new CancellationTokenSource(espera);
-            try
-            {
-                desde += await socket.SendAsync(datos.Slice(desde, Math.Min(Porcion, datos.Length - desde)),
-                                                SocketFlags.None, reloj.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                throw new TimeoutException();
-            }
+            foreach (var parte in partes)
+                for (var desde = 0; desde < parte.Length;)
+                {
+                    var n = await socket.SendAsync(parte.Slice(desde, Math.Min(Porcion, parte.Length - desde)),
+                                                   SocketFlags.None, reloj.Token);
+                    desde += n;
+                    avance += n;
+                    if (avance >= AvanceMinimo && reloj.TryReset())
+                    {
+                        reloj.CancelAfter(espera);
+                        avance = 0;
+                    }
+                }
+        }
+        catch (OperationCanceledException)
+        {
+            throw new TimeoutException();
         }
     }
 
@@ -121,9 +131,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
     {
         try
         {
-            await Enviar(respuesta.Cabeza("close"));
-            if (respuesta.LlevaCuerpo)
-                await Enviar(respuesta.Cuerpo);
+            await Enviar(respuesta.Cabeza("close"), respuesta.LlevaCuerpo ? respuesta.Cuerpo : default);
             socket.Shutdown(SocketShutdown.Send);
             Plazo(drenaje);
             inicio = fin = 0;
