@@ -202,6 +202,20 @@ cualquier valor que no sean dígitos de 1 a 65535. Con `SIGTERM`, `Escuchar()` t
 dentro de `.MargenApagado(plazo)`, 10 s por defecto, y el proceso sale con 0; antes moría con la
 señal. Una conexión que no manda nada se cierra al pasar `.Inactividad()`, sin el 408 de antes.
 
+### Go: lector lento, `PUERTO` estricto y parada con `SIGTERM`
+
+Go cumple de `HTTP-028` a `HTTP-032`, y cada uno tiene su prueba. `HTTP-028` y `HTTP-029` ya los
+cumplía. Lo que cambia para quien lo usa:
+
+- **Una respuesta avanza 1 MiB, o lo que le falte, por plazo de escritura** (`HTTP-030`). El plazo
+  se renovaba cada 16 KiB, y un lector lento sostenía la conexión. Con los 60 s por defecto, quien
+  lee a menos de unos 17 KiB/s una respuesta de más de 1 MiB pierde la conexión.
+- **`PUERTO` son solo dígitos, de 1 a 65535** (`HTTP-031`). `+8080` y un `PUERTO` vacío, que antes
+  arrancaban, ahora son un error al arrancar.
+- **`SIGTERM` ya no corta las peticiones a medias** (`HTTP-032`): `Escuchar()` deja de aceptar, las
+  termina en 10 s como mucho y el proceso sale con 0. `.Apagado(margen)` cambia ese margen.
+  `Servir(oyente)` hace lo mismo al cerrarse el oyente, en vez de volver en el acto.
+
 ### La orden y los dos instaladores hablan inglés
 
 Cero se escribió entero en castellano —el código, los mensajes, la documentación— y eso se

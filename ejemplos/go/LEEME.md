@@ -46,6 +46,9 @@ cuerpo que no es JSON da 400 sin que la acción lo compruebe: lo hace `cero.JSON
 atender en todas las interfaces —otra máquina, un contenedor—, se añade `.Direccion("0.0.0.0")`
 antes de `Escuchar()`.
 
+Al recibir `SIGTERM`, termina las peticiones que tiene a medias, hasta 10 s, y sale con 0. La
+aplicación no escribe nada para eso.
+
 ## Esta carpeta
 
 Aquí `go.mod` lleva `replace github.com/Andre031222/Cero/go => ../../go`, para que la prueba corra
@@ -59,9 +62,9 @@ go test -v ./...
 
 ## Memoria
 
-En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,4 MiB de
-memoria residente** (5632, 5408 y 5440 KB en tres arranques). Tras una petición sube a 5,8 MiB
-(6080, 5856 y 5872 KB). El binario pesa 4 928 738 bytes. Medido en macOS 27.2.1
+En reposo, recién arrancado y sin haber atendido ninguna petición, el ejemplo ocupa **5,6 MiB de
+memoria residente** (5648, 5744 y 5712 KB en tres arranques). Tras una petición sube a 6,0 MiB
+(6144, 6208 y 6176 KB). El binario pesa 4 983 778 bytes. Medido en macOS 27.2.1
 sobre arm64, con Go 1.27.4:
 
 ```bash

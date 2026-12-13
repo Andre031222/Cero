@@ -30,7 +30,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 |---|---|---|---|
 | [Rust](ejemplos/rust/) | `cargo add cero-http --git https://github.com/Andre031222/Cero` | `cargo run --release` | 2,0 MiB |
 | [C++](ejemplos/c++/) | `FetchContent_Declare(cero GIT_REPOSITORY https://github.com/Andre031222/Cero GIT_TAG main SOURCE_SUBDIR c++)` | `cmake -S . -B build && cmake --build build && ./build/hola` | 1,6 MiB |
-| [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 5,4 MiB |
+| [Go](ejemplos/go/) | `go get github.com/Andre031222/Cero/go` | `go run .` | 5,6 MiB |
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,5 MiB |
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [C#](ejemplos/csharp/) | `dotnet add reference ../Cero/csharp/Cero/Cero.csproj`, desde un clon | `dotnet run -c Release` | 44,8 MiB |
@@ -114,7 +114,7 @@ Tres principios:
 | [C++](c++/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 175 de 175 aplicables |
 | [Python](python/) | en marcha | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 122 citados; faltan los 55 de HTTP/2 |
 | [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
-| [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 43 citados en pruebas |
+| [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
@@ -131,7 +131,7 @@ Tres principios:
   `RUT-037`); de ahí 177 y no 182. Lo cubren 455 pruebas propias, y se distribuye como la carpeta
   `php/` o como un solo `cero.phar` (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
-  `HTTP-001` a `HTTP-027`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
+  `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
 - **C#** tiene HTTP/1.1 con su propio servidor sobre `System.Net.Sockets`, sin Kestrel ni
   NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 44,8 MiB, medida como
   dice [su ejemplo](ejemplos/csharp/).

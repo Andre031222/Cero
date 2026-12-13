@@ -5,11 +5,11 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 8 de 8 ataques de
-HTTP/1.1 y 77 pruebas propias, que citan 43 requisitos.
+HTTP/1.1 y 84 pruebas propias, que citan 48 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 8 de 8 ataques · `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 8 de 8 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
 | 2 | Sesiones | por empezar |
 | 3 | Seguridad transversal | por empezar |
 | 4 | Observabilidad | por empezar |
@@ -56,8 +56,10 @@ func main() {
   500 con el mismo motivo.
 - `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080 si no está, y atiende solo en
   `127.0.0.1`. Para salir de la máquina es `.Direccion("0.0.0.0")`, y la decisión queda a la vista.
-  Un `PUERTO` que no es un número entre 1 y 65535 no se cambia por 8080: como cuando no puede
-  escuchar, escribe por qué y sale con 1.
+  `PUERTO` son solo dígitos ASCII, de 1 a 65535. Cualquier otro valor, también `+8080` o uno vacío,
+  no se cambia por 8080: como cuando no puede escuchar, escribe por qué y sale con 1 (`HTTP-031`).
+- Con `SIGTERM`, `Escuchar()` deja de aceptar, termina lo que tiene a medias y vuelve, así que el
+  proceso sale con 0 (`HTTP-032`). `.Apagado(margen)` cambia los 10 s que espera como mucho.
 - Una acción es `func(*cero.Peticion) any`, y lo que devuelve decide la respuesta: un texto sale
   como `text/plain`, unos `[]byte` como `application/octet-stream`, `nil` como 204 y cualquier
   otro valor (mapa, estructura, lista) como JSON. Una `Respuesta`, o un puntero a ella, sale tal
@@ -79,10 +81,11 @@ func main() {
   cualquier otro `error`, o un `panic`, sale como 500 con
   `{"error":"error interno","ruta":"<patrón>"}` y sin el mensaje interno (`RUT-024`, `RUT-025`). El
   mensaje va al registro de errores, no al cliente.
-- `Servir(oyente)` atiende un `net.Listener` que ya existe y devuelve el error, y
-  `Responder(peticion)` contesta sin socket, para probar una aplicación sin red.
-- `ConPlazos(cero.Plazos{...})`, `CuerpoMaximo(octetos)` y `Conexiones(n)` cambian los plazos y los
-  topes. Un valor de 0 o negativo hace que `Escuchar` y `Servir` no lleguen a atender (`HTTP-025`).
+- `Servir(oyente)` atiende un `net.Listener` que ya existe y devuelve el error. Cerrar el oyente lo
+  para igual que `SIGTERM` a `Escuchar()`: vuelve cuando acaba lo que tenía, o al agotar el margen.
+- `Responder(peticion)` contesta sin socket, para probar una aplicación sin red.
+- `ConPlazos(cero.Plazos{...})`, `CuerpoMaximo(octetos)`, `Conexiones(n)` y `Apagado(margen)` cambian los
+  plazos y los topes. Un valor de 0 o negativo hace que `Escuchar` y `Servir` no lleguen a atender (`HTTP-025`).
 
 Las rutas se registran antes de `Escuchar`. Después, las rutas solo se leen.
 
@@ -99,12 +102,22 @@ acción da 500, y uno en cualquier otro punto de la conexión la cierra sin tumb
 | Inactividad | 120 s | una conexión que espera la siguiente petición (`HTTP-024`) |
 | Sin avance | 30 s | la cabeza de una petición que no termina de llegar, en total; y cada lectura del cuerpo |
 | Cuerpo | 60 s | el cuerpo entero, por lento que avance |
-| Escritura | 60 s | cada trozo de 16 KiB de la respuesta |
+| Escritura | 60 s | cada MiB de la respuesta, o lo que le falte (`HTTP-030`) |
+| Apagado | 10 s | lo que sigue a medias tras `SIGTERM` (`HTTP-032`) |
 
 Una cabeza o un cuerpo que no llegan a tiempo reciben 408. La cabeza tiene un plazo total y no por
 lectura porque, con un plazo por lectura, un octeto cada 29 segundos mantendría la conexión abierta
 para siempre. El cuerpo tiene los dos: cada lectura tiene que avanzar antes de «sin avance», y el
 cuerpo entero tiene que llegar antes de «cuerpo».
+
+El de escritura se renueva por MiB, no por cada escritura: con un plazo por cada 16 KiB, quien leía
+32 KiB cada 40 ms con un plazo de 400 ms, menos de un tercio del ritmo mínimo, recibía los 8 MiB
+enteros; ahora se corta. La cabeza y el primer MiB salen juntos, sin copiar el cuerpo.
+
+**La parada.** Al cerrarse el oyente, una conexión ociosa tiene 50 ms de última lectura y se cierra.
+No se cierra en el acto porque una petición que ya está en el socket se perdería. La que se está
+leyendo o atendiendo termina y sale con `Connection: close`; si detrás ya habían llegado otras por la
+misma conexión, también se atienden. Pasado el margen, el proceso sale con lo que quede sin acabar.
 
 **Los topes.** Como mucho 256 conexiones a la vez, como Python; la siguiente recibe 503, y el servidor
 cierra su lado de escritura y descarta lo que llegue durante 250 ms, hasta 64 KiB, para que un
@@ -112,8 +125,8 @@ cliente que ya mandaba un cuerpo lea el 503 en vez de un RST. El cuerpo se guard
 de un trozo, así que la memoria es proporcional a lo recibido (`HTTP-027`). Un trozo solo guarda
 sus datos: la línea del tamaño se lee sin copiarla, y un cuerpo en trozos de un octeto ocupa lo
 mismo que en uno solo. Medido con el binario de [`ejemplos/go`](../ejemplos/go), 100 conexiones que
-declaran 10 MiB y mandan un octeto llevan la memoria residente de 5248 KB a 7792 KB; 257 la llevan
-de 5424 KB a 12 736 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
+declaran 10 MiB y mandan un octeto llevan la memoria residente de 5456 KB a 8000 KB; 257 la llevan
+de 5616 KB a 12 448 KB (macOS 27.2.1, arm64, Go 1.27.4; el guion es «Cien cuerpos de un octeto»,
 más abajo).
 
 La línea de petición y cada cabecera, 8 KiB; las cabeceras, 100. Pasarse da 431,
@@ -144,12 +157,13 @@ python3 ../spec/banco/correr.py 127.0.0.1 23777
 python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 ```
 
-`cmd/conforme` es el servidor del banco: `conforme [puerto] [plazo en ms]`, con `/`, `/eco`,
+`cmd/conforme` es el servidor del banco: `conforme [puerto] [plazo en ms]`, que sin argumentos llama
+a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 `/grande` y `/descarga` como pide [`spec/banco/LEEME.md`](../spec/banco/LEEME.md). Con un plazo de
-0 o negativo sale con 2 sin escuchar.
+0 o negativo sale con 1 sin escuchar.
 
 Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 8 de 8 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 77 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+(los ocho de HTTP/2 salen «n/a») y 84 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto
@@ -187,7 +201,7 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 43: `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-026`.
+Hoy son 48: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-026`.
 
 ## Lo que falta
 
