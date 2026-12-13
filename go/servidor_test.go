@@ -243,9 +243,9 @@ func TestUnPUERTOInvalidoNoArranca(t *testing.T) {
 	}
 }
 
-func TestHTTP10ConTransferEncodingCierraTrasResponder(t *testing.T) {
+func TestHTTP_029_HTTP10ConTransferEncodingCierraTrasResponder(t *testing.T) {
 	c := conectar(t, arrancar(t, demo()))
-	io.WriteString(c, "POST /eco HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[]\r\n0\r\n\r\n")
+	io.WriteString(c, "POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[]\r\n0\r\n\r\n")
 	r := bufio.NewReader(c)
 	if v := respuesta(t, r, true); v.estado != 200 || v.cabeceras["connection"] != "close" {
 		t.Fatalf("visto %+v", v)
