@@ -2,6 +2,8 @@ import errno
 import io
 import os
 import re
+import selectors
+import signal
 import socket
 import threading
 import time
@@ -43,12 +45,12 @@ class Servidor:
 
     def __init__(self, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
                  plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO, limite_json=LIMITE_JSON,
-                 en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
+                 margen_apagado=10, en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
                  limitador=None, registro=None, metricas=None, acceso=None):
         _positivos(maximo_conexiones=maximo_conexiones, espera=espera,
                    plazo_cabecera=plazo_cabecera, plazo_cuerpo=plazo_cuerpo,
                    inactividad=inactividad, limite_cuerpo=limite_cuerpo, limite_json=limite_json,
-                   en_vuelo=en_vuelo)
+                   margen_apagado=margen_apagado, en_vuelo=en_vuelo)
         self._router = Router()
         self.sesiones = Memoria() if sesiones is None else sesiones
         self.cabeceras = Cabeceras() if cabeceras is None else cabeceras
@@ -68,6 +70,10 @@ class Servidor:
         self.listo = threading.Event()
         self.parado = threading.Event()
         self.puerto = None
+        self.margen_apagado = margen_apagado
+        self.maximo_conexiones = maximo_conexiones
+        self.ociosas = set()
+        self.multiples = set()
         self.cupo = threading.BoundedSemaphore(maximo_conexiones)
         self.obreros = threading.BoundedSemaphore(4 * maximo_conexiones)
         self.rechazos = threading.BoundedSemaphore(16)
@@ -215,6 +221,18 @@ class Servidor:
                 raise OSError(fallo.errno, f"no se puede escuchar en {anfitrion}:{puerto}: "
                                            "el puerto está ocupado") from fallo
             raise
+        principal = threading.current_thread() is threading.main_thread()
+        if principal:
+            anterior = signal.signal(signal.SIGTERM, lambda *_: self.parado.set())
+        try:
+            self._aceptar(oyente)
+            if principal:
+                self._terminar()
+        finally:
+            if principal:
+                signal.signal(signal.SIGTERM, anterior or signal.SIG_DFL)
+
+    def _aceptar(self, oyente):
         with oyente:
             oyente.settimeout(0.2)
             self.puerto = oyente.getsockname()[1]
@@ -229,6 +247,17 @@ class Servidor:
                         time.sleep(0.1)
                     continue
                 self._repartir(conexion)
+
+    def _terminar(self):
+        limite = time.monotonic() + self.margen_apagado
+        for conexion in list(self.ociosas):
+            _soltar(conexion)
+        for conexion in list(self.multiples):
+            conexion.avisar()
+        for _ in range(self.maximo_conexiones):
+            if not self.cupo.acquire(timeout=max(0, limite - time.monotonic())):
+                break
+        self.cerrar()
 
     def cerrar(self):
         self.parado.set()
@@ -269,7 +298,7 @@ class Servidor:
             reloj = _Plazo(conexion, self.espera)
             with io.BufferedReader(reloj) as entrada:
                 seguir = self._una(conexion, reloj, entrada, cliente, True)
-                while seguir and self._ociosa(reloj, entrada):
+                while seguir and self._ociosa(conexion, reloj, entrada):
                     seguir = self._una(conexion, reloj, entrada, cliente, False)
         except OSError:
             pass
@@ -277,20 +306,31 @@ class Servidor:
             conexion.close()
             self.cupo.release()
 
-    def _ociosa(self, reloj, entrada):
+    def _ociosa(self, conexion, reloj, entrada):
         reloj.espera = self.inactividad
         reloj.limite = time.monotonic() + self.inactividad
         try:
-            return bool(entrada.peek(1))
+            return self._aguardar(conexion, entrada)
         except TimeoutError:
             return False
         finally:
             reloj.espera = self.espera
 
+    def _aguardar(self, conexion, entrada):
+        self.ociosas.add(conexion)
+        try:
+            if self.parado.is_set():
+                _soltar(conexion)
+            return bool(entrada.peek(1))
+        finally:
+            self.ociosas.discard(conexion)
+
     def _una(self, conexion, reloj, entrada, cliente, primera):
         reloj.limite = time.monotonic() + self.plazo_cabecera
         peticion, inicio = None, time.monotonic()
         try:
+            if primera and not self._aguardar(conexion, entrada):
+                return False
             peticion = leer_cabecera(entrada)
             if peticion is None:
                 return False
@@ -319,7 +359,7 @@ class Servidor:
         if ajustes is not None:
             self._h2(conexion, reloj, entrada, cliente, peticion, ajustes)
             return False
-        seguir = peticion.persistente()
+        seguir = peticion.persistente() and not self.parado.is_set()
         modo = "close" if not seguir else "keep-alive" if peticion.version == "HTTP/1.0" else None
         respuesta, datos = self._contestar(peticion, inicio, lambda respuesta, sin_cuerpo: serializar(
             respuesta, sin_cuerpo, modo))
@@ -346,7 +386,12 @@ class Servidor:
 
     def _h2(self, conexion, reloj, entrada, cliente, primera=None, ajustes=b""):
         reloj.drenado = True
-        Conexion(self, conexion, cliente, entrada.read1(), primera, ajustes).correr()
+        multiple = Conexion(self, conexion, cliente, entrada.read1(), primera, ajustes)
+        self.multiples.add(multiple)
+        try:
+            multiple.correr()
+        finally:
+            self.multiples.discard(multiple)
 
     def _cortar(self, conexion, peticion, inicio, respuesta):
         respuesta = self._blindar(respuesta)
@@ -386,6 +431,16 @@ def _positivos(**ajustes):
     for nombre, valor in ajustes.items():
         if not valor > 0:
             raise ValueError(f"{nombre} tiene que ser mayor que 0, y es {valor}")
+
+
+def _soltar(conexion):
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(conexion, selectors.EVENT_READ)
+            if not selector.select(0):
+                conexion.shutdown(socket.SHUT_RD)
+    except (OSError, ValueError):
+        pass
 
 
 def _rechazar(conexion, respuesta, espera=1):

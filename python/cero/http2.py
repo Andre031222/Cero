@@ -105,6 +105,7 @@ class Conexion:
         self.escritura = inf
         self.cierre = inf
         self.cerrando = False
+        self.apagando = False
         self.cortada = False
         self.fin_lectura = False
         self.viva = True
@@ -133,12 +134,27 @@ class Conexion:
             self.timbre.close()
             self.campana.close()
 
+    def avisar(self):
+        try:
+            self.campana.send(b"\0")
+        except OSError:
+            pass
+
+    def _apagar(self):
+        if not self.apagando:
+            self.apagando = True
+            self._poner(trama(GOAWAY, 0, 0, struct.pack(">II", self.ultimo, NINGUNO)))
+        if not self.flujos:
+            self._despedir()
+
     def _bucle(self, selector):
         self.sock.setblocking(False)
         selector.register(self.timbre, selectors.EVENT_READ)
         interes = 0
         self._recibir(b"")
         while True:
+            if self.servidor.parado.is_set() and not self.cerrando:
+                self._apagar()
             quiero = (selectors.EVENT_READ if self._leyendo() else 0) | \
                      (selectors.EVENT_WRITE if self.salida else 0)
             if quiero != interes:
@@ -465,7 +481,7 @@ class Conexion:
         if id <= self.ultimo:
             raise FalloH2(PROTOCOLO, "identificador de flujo que no avanza")
         flujo = Flujo(self.inicial, self.ahora)
-        if len(self.flujos) + self.huerfanos >= FLUJOS:
+        if self.apagando or len(self.flujos) + self.huerfanos >= FLUJOS:
             flujo.malformado, flujo.por = True, RECHAZADO
         else:
             self.control = 0
@@ -600,10 +616,7 @@ class Conexion:
         if not self.viva:
             return
         self.hechas.put((id, len(peticion.cuerpo), *resultado))
-        try:
-            self.campana.send(b"\0")
-        except OSError:
-            pass
+        self.avisar()
 
     def _contestado(self, id, bloque, cuerpo):
         flujo = self.flujos.get(id)
