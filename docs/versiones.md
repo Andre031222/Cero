@@ -191,6 +191,8 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`remoteAddress()` lee `X-Forwarded-For` desde la derecha**, en todas sus líneas, y se queda con
   la primera dirección que no es de `trustProxy(...)`. Antes tomaba la primera, que la pone el
   cliente. Si hay varios proxies, hay que declararlos todos.
+- **`Json` no llena campos `static`, `final`, `transient` ni sintéticos** de una clase, aunque el
+  cuerpo los nombre. Los `record` siguen igual.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

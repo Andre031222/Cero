@@ -581,8 +581,10 @@ public final class Json {
         private static Object toBean(Map<?, ?> map, Class<?> type) {
             try {
                 Object instance = construir(type.getDeclaredConstructor(), type);
+                int ajenos = Modifier.STATIC | Modifier.FINAL | Modifier.TRANSIENT;
                 for (Field field : type.getDeclaredFields()) {
-                    if (!map.containsKey(field.getName())) {
+                    if ((field.getModifiers() & ajenos) != 0 || field.isSynthetic()
+                            || !map.containsKey(field.getName())) {
                         continue;
                     }
                     field.setAccessible(true);

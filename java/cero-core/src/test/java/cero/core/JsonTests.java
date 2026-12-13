@@ -44,6 +44,7 @@ final class JsonTests {
         escritura();
         lectura();
         vinculacion();
+        camposAjenos();
         errores();
     }
 
@@ -137,6 +138,22 @@ final class JsonTests {
         Check.equal("ida y vuelta",
                 Json.read(Json.write(new Persona("Ana", 30, true)), Persona.class),
                 new Persona("Ana", 30, true));
+    }
+
+    static final class FichaConEstado {
+        static String moneda = "PEN";
+        final List<String> roles = new ArrayList<>();
+        transient boolean admin;
+        String nombre;
+    }
+
+    private static void camposAjenos() {
+        FichaConEstado cuenta = Json.read("{\"nombre\":\"Ana\",\"moneda\":\"USD\",\"roles\":[\"admin\"],\"admin\":true}",
+                FichaConEstado.class);
+        Check.equal("un campo normal se llena", cuenta.nombre, "Ana");
+        Check.equal("un campo static no lo toca el cuerpo", FichaConEstado.moneda, "PEN");
+        Check.that("ni uno final", cuenta.roles.isEmpty());
+        Check.that("ni uno transient", !cuenta.admin);
     }
 
     private static void errores() {
