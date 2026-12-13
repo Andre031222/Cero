@@ -161,6 +161,21 @@ PRUEBA(obs_022_los_errores_tambien_se_registran) {
     COMPRUEBA(dice(l, "500"), "OBS-022");
 }
 
+
+PRUEBA(el_registro_y_las_metricas_no_crecen_sin_fin) {
+    Log log{"cero", Nivel::Info};
+    Metricas m;
+    for (int i = 0; i < 3'000; ++i) {
+        const auto camino = "/" + to_string(i);
+        log.escribir(Nivel::Info, "{}", {camino});
+        m.anotar(camino, 404, chrono::microseconds{1});
+        m.anotar("/0", 200, chrono::microseconds{i});
+    }
+    COMPRUEBA(log.lineas().size() == 1'000 && log.lineas().back().ends_with("/2999"), "quedan las últimas mil líneas");
+    COMPRUEBA(m.patrones() == 1'001 && m.peticiones("otras") == 2'000, "los caminos de más se juntan");
+    COMPRUEBA(m.peticiones("/0") == 3'001 && m.percentil("/0", 0) == 2'000, "las muestras son las últimas mil");
+}
+
 }
 
 PRUEBAS_MAIN

@@ -20,6 +20,10 @@ using namespace std;
 namespace cero {
 namespace {
 
+constexpr size_t kMaxLineas = 1'000;
+constexpr size_t kMaxPatrones = 1'000;
+constexpr size_t kMaxMuestras = 1'000;
+
 string comillas(const Textos& v) {
     string r;
     for (const auto& s : v) r += (r.empty() ? "" : ",") + formato("\"{}\"", s);
@@ -104,6 +108,7 @@ void Log::escribir(Nivel nivel, string_view plantilla, const Vistas& valores) {
     if (nivel < nivel_ || nivel_ == Nivel::Nada) return;
     auto linea = formato("{} {} {}", nombre_de(nivel), origen_, interpolar(plantilla, valores));
     const lock_guard tomado{candado_};
+    if (lineas_.size() == kMaxLineas) lineas_.erase(lineas_.begin());
     lineas_.push_back(std::move(linea));
 }
 
@@ -126,10 +131,12 @@ void Metricas::anotar(string_view patron, unsigned estado, chrono::microseconds 
     const unique_lock escritura{candado_};
     if (ranges::find(ignoradas_, patron) != ignoradas_.end()) return;
     total_.fetch_add(1, memory_order_relaxed);
+    if (por_patron_.size() >= kMaxPatrones && !por_patron_.contains(patron)) patron = "otras";
     auto& c = por_patron_.try_emplace(string{patron}).first->second;
-    ++c.peticiones;
+    const auto turno = c.peticiones++ % kMaxMuestras;
     if (estado >= 400) ++c.errores;
-    c.micros.push_back(static_cast<uint64_t>(tardo.count()));
+    if (turno == c.micros.size()) c.micros.emplace_back();
+    c.micros[turno] = static_cast<uint64_t>(tardo.count());
 }
 
 uint64_t Metricas::peticiones(string_view patron) const {
