@@ -119,9 +119,10 @@ class Peticion:
 
     def persistente(self):
         conexion = {t.strip().lower() for t in (self.cabecera("connection") or "").split(",")}
-        if self.version == "HTTP/1.1":
-            return "close" not in conexion
-        return "keep-alive" in conexion
+        if "close" in conexion:
+            return False
+        return self.version == "HTTP/1.1" or ("keep-alive" in conexion
+                                              and not self.todas("transfer-encoding"))
 
 
 def _linea(entrada, estado_si_largo=431):

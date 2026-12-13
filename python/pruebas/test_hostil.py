@@ -155,6 +155,33 @@ class Plazos(unittest.TestCase):
                     self.assertEqual(archivo.read(largo), b"ok")
 
 
+class Persistencia(unittest.TestCase):
+
+    def cierra(self, cabeza):
+        servidor, hilo = arrancar()
+        self.addCleanup(hilo.join, 5)
+        self.addCleanup(servidor.cerrar)
+        with socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5) as conexion:
+            conexion.sendall(cabeza)
+            with conexion.makefile("rb") as archivo:
+                estado, cabeceras, largo = leer_respuesta(archivo)
+                archivo.read(largo)
+                self.assertEqual((estado, cabeceras.get("connection")), (200, "close"))
+                self.assertEqual(archivo.read(), b"")
+
+    def test_http_029_http_1_0_con_transfer_encoding_cierra_al_responder(self):
+        self.cierra(b"POST /eco HTTP/1.0\r\nConnection: keep-alive\r\n"
+                    b"Transfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")
+
+    def test_http_028_close_cierra_en_cualquier_lugar_de_connection(self):
+        for version in ("1.0", "1.1"):
+            for conexion in ("keep-alive, CLOSE", "close, keep-alive",
+                             "keep-alive\r\nConnection: x, Close"):
+                with self.subTest(version=version, conexion=conexion):
+                    self.cierra(f"GET / HTTP/{version}\r\nHost: x\r\n"
+                                f"Connection: {conexion}\r\n\r\n".encode())
+
+
 class Agotamiento(unittest.TestCase):
 
     def test_sin_descriptores_el_servidor_sigue_escuchando(self):
