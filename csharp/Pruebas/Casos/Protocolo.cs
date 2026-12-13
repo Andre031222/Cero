@@ -264,7 +264,7 @@ public static class Protocolo
         }
     }
 
-    public static async Task Http10_con_transfer_encoding_cierra_tras_responder()
+    public static async Task Http_029_http10_con_transfer_encoding_cierra_tras_responder()
     {
         using var cliente = await Cliente.Abrir(banco.Puerto);
         await cliente.Mandar("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n");
