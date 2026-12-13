@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 
@@ -159,11 +160,11 @@ public sealed class Servidor : IDisposable
     internal static int PuertoDelEntorno()
     {
         var valor = Environment.GetEnvironmentVariable("PUERTO");
-        if (string.IsNullOrEmpty(valor))
+        if (valor is null)
             return 8080;
-        return int.TryParse(valor, out var puerto) && puerto is > 0 and <= IPEndPoint.MaxPort
+        return int.TryParse(valor, NumberStyles.None, CultureInfo.InvariantCulture, out var puerto) && puerto is > 0 and <= IPEndPoint.MaxPort
             ? puerto
-            : throw new ArgumentException($"PUERTO no es un puerto válido: {valor}");
+            : throw new ArgumentException($"PUERTO tiene que ser un número de 1 a 65535, solo con dígitos, y es «{valor}»");
     }
 
     public void Dispose()

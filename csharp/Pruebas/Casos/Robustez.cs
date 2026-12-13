@@ -77,7 +77,7 @@ public static class Robustez
         Afirmar.Igual(500, (await Cliente.Get(banco.Puerto, "/mil")).Estado, "1000:");
     }
 
-    public static void Escuchar_sin_puerto_toma_PUERTO_o_8080()
+    public static void Http_031_escuchar_sin_puerto_toma_PUERTO_o_8080()
     {
         var antes = Environment.GetEnvironmentVariable("PUERTO");
         try
@@ -86,10 +86,16 @@ public static class Robustez
             Afirmar.Igual(8080, Servidor.PuertoDelEntorno(), "sin PUERTO:");
             Environment.SetEnvironmentVariable("PUERTO", "25999");
             Afirmar.Igual(25999, Servidor.PuertoDelEntorno(), "con PUERTO:");
-            foreach (var malo in new[] { "abc", "0", "70000" })
+            foreach (var (borde, numero) in new[] { ("1", 1), ("65535", 65535) })
+            {
+                Environment.SetEnvironmentVariable("PUERTO", borde);
+                Afirmar.Igual(numero, Servidor.PuertoDelEntorno(), "en el borde:");
+            }
+            foreach (var malo in new[] { "", "abc", "0", "65536", "-1", "+8080", " 8080", "8080 ", "8080\n", "8,080", "0x50", "٨٠٨٠", "99999999999" })
             {
                 Environment.SetEnvironmentVariable("PUERTO", malo);
-                Afirmar.Lanza<ArgumentException>(() => Servidor.PuertoDelEntorno());
+                var fallo = Afirmar.Lanza<ArgumentException>(() => new Servidor().Escuchar());
+                Afirmar.Verdad(fallo.Message.Contains("PUERTO"), $"el mensaje nombra PUERTO: {fallo.Message}");
             }
         }
         finally
