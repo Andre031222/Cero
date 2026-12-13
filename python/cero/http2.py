@@ -23,6 +23,7 @@ FIN_CABECERAS, RELLENO, PRIORIDAD = 0x4, 0x8, 0x20
 NINGUNO, PROTOCOLO, INTERNO, CONTROL_DE_FLUJO = 0x0, 0x1, 0x2, 0x3
 FLUJO_CERRADO, TAMANO, RECHAZADO, CANCELADO = 0x5, 0x6, 0x7, 0x8
 TRAMA = 16384
+AVANCE = 1024 * 1024
 LISTA = 16384
 FLUJOS = 128
 VENTANA = 65535
@@ -207,7 +208,9 @@ class Conexion:
         except OSError:
             return False
         del self.salida[:enviados]
-        self.escritura = self.ahora + self.servidor.espera
+        self.tramo -= enviados
+        if self.tramo <= 0:
+            self._abrir_tramo()
         self._repartir()
         return True
 
@@ -268,8 +271,12 @@ class Conexion:
 
     def _poner(self, octetos):
         if not self.salida:
-            self.escritura = self.ahora + self.servidor.espera
+            self._abrir_tramo()
         self.salida += octetos
+
+    def _abrir_tramo(self):
+        self.tramo = AVANCE
+        self.escritura = self.ahora + self.servidor.espera
 
     def _romper(self, codigo):
         self._poner(trama(GOAWAY, 0, 0, struct.pack(">II", self.ultimo, codigo)))
@@ -614,7 +621,7 @@ class Conexion:
             self._olvidar(id, False)
             return
         flujo.respuesta = memoryview(cuerpo)
-        flujo.debe = min(len(cuerpo), TRAMA)
+        flujo.debe = min(len(cuerpo), AVANCE)
         flujo.limite = self.ahora + self.servidor.espera
         self.retenido += len(cuerpo)
 
@@ -680,7 +687,7 @@ class Conexion:
                 else:
                     flujo.debe -= n
                     if flujo.debe <= 0:
-                        flujo.debe = min(resta - n, TRAMA)
+                        flujo.debe = min(resta - n, AVANCE)
                         flujo.limite = self.ahora + self.servidor.espera
                 if len(self.salida) >= LLENO or self.ventana <= 0:
                     break

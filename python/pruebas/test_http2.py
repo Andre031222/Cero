@@ -50,6 +50,7 @@ def servidor_de_prueba(**ajustes):
     r.ruta("GET", "/eco", lambda p: p.cuerpo)
     r.ruta("POST", "/eco", lambda p: p.cuerpo)
     r.ruta("GET", "/grande", lambda p: b"x" * (1 << 20))
+    r.ruta("GET", "/tres", lambda p: b"x" * (3 << 20))
     r.ruta("GET", "/lento", lambda p: time.sleep(float(p.consulta or "0.3")))
     r.ruta("POST", "/lento", lambda p: time.sleep(float(p.consulta or "0.3")))
     r.ruta("POST", "/contar", lambda p: CONTADAS.append(p.cuerpo))
@@ -610,15 +611,24 @@ class Plazos(Base):
         self.assertEqual(c.flujo(1).corte, CANCELADO)
         self.assertGreaterEqual(time.monotonic() - inicio, 0.4)
 
-    def test_h2_052_un_lector_lento_pero_real_no_se_corta(self):
+    def test_h2_052_quien_da_credito_para_1_mib_por_plazo_no_se_corta(self):
+        c = self.cliente(ajuste(VENTANA_INICIAL, 0))
+        c.mandar(cab(1, bloque("/tres")))
+        self.assertTrue(c.esperar(lambda: c.flujo(1).estado == 200))
+        for _ in range(6):
+            c.mandar(ventana(0, 1 << 19), ventana(1, 1 << 19))
+            c.esperar(lambda: False, 0.15)
+        self.assertIsNone(c.flujo(1).corte)
+        self.assertEqual(len(c.flujo(1).cuerpo), 3 << 20)
+
+    def test_http_030_una_trama_por_plazo_no_sostiene_la_respuesta(self):
         c = self.cliente(ajuste(VENTANA_INICIAL, 0))
         c.mandar(cab(1, bloque("/grande")))
         self.assertTrue(c.esperar(lambda: c.flujo(1).estado == 200))
         for _ in range(6):
             c.mandar(ventana(0, TRAMA), ventana(1, TRAMA))
             c.esperar(lambda: False, 0.2)
-        self.assertIsNone(c.flujo(1).corte)
-        self.assertGreaterEqual(len(c.flujo(1).cuerpo), 5 * TRAMA)
+        self.assertEqual(c.flujo(1).corte, CANCELADO)
 
     def test_h2_053_lo_que_no_pide_trabajo_no_reinicia_la_inactividad(self):
         c = self.cliente()

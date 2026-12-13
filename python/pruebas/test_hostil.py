@@ -198,6 +198,32 @@ class Plazos(unittest.TestCase):
         self.assertIsNotNone(respuesta)
         self.assertLess(tiempo, 2.0)
 
+    def descargar(self, por_segundo, espera):
+        servidor = self.arrancar(espera=espera)
+        total = 6 * 1024 * 1024
+        servidor.get("/seis", lambda p: b"x" * total)
+        with socket.socket() as conexion:
+            conexion.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+            conexion.settimeout(10)
+            conexion.connect(("127.0.0.1", servidor.puerto))
+            conexion.sendall(b"GET /seis HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            inicio, recibidos = time.monotonic(), 0
+            with contextlib.suppress(ConnectionResetError):
+                while trozo := conexion.recv(16384):
+                    recibidos += len(trozo)
+                    time.sleep(max(0, inicio + recibidos / por_segundo - time.monotonic()))
+        return recibidos >= total, time.monotonic() - inicio
+
+    def test_http_030_quien_no_lee_1_mib_por_plazo_pierde_la_conexion(self):
+        entera, tiempo = self.descargar(500 * 1024, 1)
+        self.assertFalse(entera)
+        self.assertLess(tiempo, 8)
+
+    def test_http_030_quien_lee_1_mib_por_plazo_la_recibe_entera(self):
+        entera, tiempo = self.descargar(3 * 1024 * 1024, 1)
+        self.assertTrue(entera)
+        self.assertGreater(tiempo, 1.5)
+
     def test_http_1_0_keep_alive_lo_dice_y_lo_cumple(self):
         servidor = self.arrancar()
         with socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5) as conexion:

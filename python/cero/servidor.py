@@ -6,7 +6,7 @@ import socket
 import threading
 import time
 
-from cero.http2 import PREAMBULO, Conexion, ascenso
+from cero.http2 import AVANCE, PREAMBULO, Conexion, ascenso
 from cero.observabilidad import Registro
 from cero.peticion import (LIMITE_CUERPO, LIMITE_JSON, METODOS, Preambulo, Rechazo, encuadre,
                            leer_cabecera, leer_cuerpo)
@@ -325,8 +325,10 @@ class Servidor:
             respuesta, sin_cuerpo, modo))
         if datos is None:
             datos, seguir = serializar(respuesta, conexion="close"), False
-        conexion.settimeout(self.espera)
-        conexion.sendall(datos)
+        with memoryview(datos) as vista:
+            for desde in range(0, len(vista), AVANCE):
+                conexion.settimeout(self.espera)
+                conexion.sendall(vista[desde:desde + AVANCE])
         return seguir
 
     def _contestar(self, peticion, inicio, preparar):
