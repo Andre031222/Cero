@@ -175,6 +175,8 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   inquilinos; su `sujeto()` es ahora `tid/sub`, porque `sub` solo es único dentro de un inquilino.
   Un `id_token` sin `exp`, o con `nbf` o `iat` por venir (30 s de holgura), se rechaza.
   `comoPrincipal()` usa el correo solo si `email_verified` es verdadero; si no, el sujeto.
+  Con un emisor por inquilino, como Microsoft, además el inquilino tiene que estar en
+  `.inquilinos(...)`: sin lista, cualquier inquilino entra, pero su correo no cuenta como verificado.
 - **`Mail` no manda la clave en claro.** Con `startTls(true)`, que es lo que viene, un servidor que
   no anuncia STARTTLS es un `MailException` antes de `AUTH`; antes se seguía sin cifrar. Para un
   servidor local sin TLS, `startTls(false)`. El certificado se comprueba contra el nombre del

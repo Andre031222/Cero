@@ -279,6 +279,17 @@ final class AutenticacionTests {
             Check.raises("Microsoft: un emisor con algo detrás se rechaza", OAuth.OAuthException.class,
                     () -> inquilino.verificarIdToken(colgado));
 
+            String correoDeInquilino = firmar(privada, kid, Map.of(
+                    "iss", "https://login.microsoftonline.com/inquilino-9/v2.0", "tid", "inquilino-9",
+                    "aud", idCliente, "sub", "abc", "email", "jefe@example.org", "email_verified", true,
+                    "exp", dentroDeUnaHora));
+            OAuth cualquiera = OAuth.de(microsoft, idCliente, "secreto", "https://miapp.pe/volver", "openid");
+            Check.equal("Microsoft sin lista de inquilinos: su correo no es el Principal",
+                    cualquiera.verificarIdToken(correoDeInquilino).comoPrincipal().id(), "inquilino-9/abc");
+            Check.equal("con el inquilino en la lista, sí",
+                    cualquiera.inquilinos("inquilino-9").verificarIdToken(correoDeInquilino).comoPrincipal().id(),
+                    "jefe@example.org");
+
             estadoEnSesion(cliente);
             clavesEnCache(cliente, quien.idToken());
         } finally {

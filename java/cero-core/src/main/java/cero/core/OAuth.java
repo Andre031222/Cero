@@ -225,10 +225,12 @@ public final class OAuth {
     private Identidad identidadDe(Map<?, ?> cuerpo) {
         String sujeto = texto(cuerpo.get("sub"));
         String inquilino = texto(cuerpo.get("tid"));
+        boolean porInquilino = proveedor.emisor().contains("{tid}");
         return new Identidad(
-                proveedor.emisor().contains("{tid}") ? inquilino + "/" + sujeto : sujeto,
+                porInquilino ? inquilino + "/" + sujeto : sujeto,
                 texto(cuerpo.get("email")),
-                Boolean.TRUE.equals(cuerpo.get("email_verified")),
+                Boolean.TRUE.equals(cuerpo.get("email_verified"))
+                        && (!porInquilino || inquilinos.contains(inquilino)),
                 texto(cuerpo.get("name")),
                 texto(cuerpo.get("picture")),
                 null, null);
