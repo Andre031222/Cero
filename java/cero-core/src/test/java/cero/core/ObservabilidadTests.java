@@ -335,6 +335,21 @@ final class ObservabilidadTests {
             Check.that("y las excepciones no controladas", primeraLinea(lineas).contains("\" 500 "));
 
             lineas.clear();
+            Cliente.get(base + "/tienda%0d%0a%22falsa%1b?a=1&code=c0d1g0&state=est4do&_csrf=f0rma&token=t0ken&b=2",
+                    "Referer", "https://x.pe/vuelta?code=r3ferido&z=1");
+            String hostil = primeraLinea(lineas);
+            Check.that("un salto de línea o un escape en la ruta sale escapado",
+                    hostil.contains("/tienda\\u000d\\u000a'falsa\\u001b?"));
+            Check.that("sin ningún carácter de control", hostil.chars().noneMatch(Character::isISOControl));
+            Check.that("los secretos de la consulta salen tapados",
+                    hostil.contains("?a=1&code=***&state=***&_csrf=***&token=***&b=2"));
+            Check.that("y los del Referer", hostil.contains("https://x.pe/vuelta?code=***&z=1"));
+
+            lineas.clear();
+            Cliente.get(base + "/tienda", "User-Agent", "a\tb\"c");
+            Check.that("y el tabulador del User-Agent, escapado", primeraLinea(lineas).contains("\"a\\u0009b'c\""));
+
+            lineas.clear();
             Cliente.get(base + "/salud");
             Check.equal("las rutas ignoradas no se registran", lineas.size(), 0);
 

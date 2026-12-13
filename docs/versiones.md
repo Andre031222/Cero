@@ -197,6 +197,9 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   como 9; ahora es 400 en el cuerpo y en los parámetros. `9.0` sigue valiendo 9. Las filas de
   `Repository` y `Row` pasan por lo mismo: una columna con decimales leída en un `int` es una
   `IllegalArgumentException`, no un valor cortado.
+- **`AccessLog` escapa los caracteres de control** (`\u000a`) en la ruta, la consulta, `Referer` y
+  `User-Agent`, y cambia `"` por `'`: nadie escribe una línea falsa en el registro. Los valores de
+  `code`, `state`, `_csrf` y `token` salen como `***`, también en el `Referer`.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

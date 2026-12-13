@@ -8,11 +8,15 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 public final class AccessLog implements Middleware {
 
     private static final DateTimeFormatter RELOJ =
             DateTimeFormatter.ofPattern("dd/MMM/yyyy:HH:mm:ss Z").withZone(ZoneId.systemDefault());
+
+    private static final Pattern SECRETOS = Pattern.compile(
+            "([?&](?:code|state|_csrf|token)=)[^&#]*", Pattern.CASE_INSENSITIVE);
 
     private final boolean combinado;
     private final List<String> ignoradas = new ArrayList<>();
@@ -70,8 +74,8 @@ public final class AccessLog implements Middleware {
     }
 
     private String linea(Context context, int estado, long millis) {
-        String destinoPeticion = context.path()
-                + (context.request().rawQuery() == null ? "" : "?" + context.request().rawQuery());
+        String consulta = context.request().rawQuery();
+        String destinoPeticion = limpio(context.path()) + (consulta == null ? "" : sinSecretos("?" + consulta));
 
         if (!combinado) {
             return String.format("%s  %-6s %-3d %5d ms  %s%s",
@@ -80,14 +84,14 @@ public final class AccessLog implements Middleware {
         }
 
         return String.format("%s - %s [%s] \"%s %s %s\" %d %d %d \"%s\" \"%s\"%s",
-                cliente(context),
-                context.principal() == null ? "-" : context.principal().id(),
+                limpio(cliente(context)),
+                context.principal() == null ? "-" : limpio(String.valueOf(context.principal().id())),
                 RELOJ.format(Instant.now()),
                 context.method(), destinoPeticion, context.request().protocol(),
                 estado, millis,
                 longitud(context),
-                valor(context.header("Referer")),
-                valor(context.header("User-Agent")),
+                sinSecretos(valor(context.header("Referer"))),
+                limpio(valor(context.header("User-Agent"))),
                 traza());
     }
 
@@ -121,7 +125,23 @@ public final class AccessLog implements Middleware {
     }
 
     private static String valor(String cabecera) {
-        return cabecera == null || cabecera.isBlank() ? "-" : cabecera.replace("\"", "'");
+        return cabecera == null || cabecera.isBlank() ? "-" : cabecera;
+    }
+
+    private static String sinSecretos(String direccion) {
+        return limpio(SECRETOS.matcher(direccion).replaceAll("$1***"));
+    }
+
+    private static String limpio(String texto) {
+        var salida = new StringBuilder(texto.length());
+        for (char c : texto.toCharArray()) {
+            if (Character.isISOControl(c) || c == 0x2028 || c == 0x2029) {
+                salida.append(String.format("\\u%04x", (int) c));
+            } else {
+                salida.append(c == '"' ? '\'' : c);
+            }
+        }
+        return salida.toString();
     }
 
     private boolean ignorada(String ruta) {
