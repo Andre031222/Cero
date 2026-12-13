@@ -604,6 +604,29 @@ PRUEBA(un_413_con_fin_de_flujo_devuelve_su_hueco) {
     hilo.join();
 }
 
+
+PRUEBA(los_cuerpos_a_medias_de_una_conexion_comparten_presupuesto) {
+    auto [d, hilo, acabo] = en_marcha({.sin_avance = 30s, .escritura = 30s, .inactividad = 30s},
+                                      [](const Peticion& p) { return Respuesta::texto(p.cuerpo); },
+                                      false, {.en_vuelo = 100, .cuerpo = 80});
+    {
+        prueba::Cliente c{d};
+        c.abrir_h2();
+        auto post = prueba::get();
+        post[0].second = "POST";
+        for (uint32_t f : {1, 3}) {
+            c.mandar(http2::Trama{http2::kHeaders, http2::kFinCabeceras, f, http2::codificar(post)});
+            c.mandar(http2::Trama{http2::kData, 0, f, string(60, 'x')});
+        }
+        const auto r = c.hasta(http2::kHeaders);
+        COMPRUEBA(r && r->flujo == 3 && prueba::estado(*r) == "413", "el que pasa el presupuesto recibe 413");
+        c.mandar(http2::Trama{http2::kData, http2::kFinFlujo, 1, "x"});
+        const auto otro = c.hasta(http2::kHeaders);
+        COMPRUEBA(otro && otro->flujo == 1 && prueba::estado(*otro) == "200", "y el otro acaba bien");
+    }
+    hilo.join();
+}
+
 }
 
 PRUEBAS_MAIN

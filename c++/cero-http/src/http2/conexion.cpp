@@ -549,6 +549,9 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
                         if (a.datos.size() > limites.cuerpo - i->second.cuerpo.size()) {
                             return cuerpo_de_mas(a.flujo);
                         }
+                        size_t guardado = a.datos.size();
+                        for (const auto& [_, otra] : en_curso) guardado += otra.cuerpo.size();
+                        if (guardado > limites.en_vuelo) return cuerpo_de_mas(a.flujo);
                         i->second.cuerpo += a.datos;
                     }
                     uint32_t flujo = 0;
