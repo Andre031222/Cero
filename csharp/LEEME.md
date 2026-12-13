@@ -4,13 +4,13 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **7 de 7 en los
-ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **48 requisitos citados** por 92
+**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **8 de 8 en los
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **53 requisitos citados** por 97
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 7 de 7 · `HTTP-001`–`HTTP-027`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 8 de 8 · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Sesiones | por hacer |
 | 3 | Seguridad transversal | por hacer |
 | 4 | Observabilidad | por hacer |
@@ -34,10 +34,11 @@ conexión. Todo lo que llega de la red tiene tope de tamaño, de cantidad y de t
 | Número de cabeceras y de trailers | 100, 431 si pasa | fijo |
 | Cabeceras o trailers en total | 32 KiB, 431 si pasa | fijo |
 | Cuerpo | 10 MiB, 413 antes de leerlo | `.LimiteCuerpo(octetos)` |
-| Espera por cada lectura o escritura | 30 s | `.Espera(plazo)` |
+| Espera por cada lectura, y por cada 1 MiB de respuesta o lo que le falte | 30 s, y se cierra | `.Espera(plazo)` |
 | Cabeceras enteras | 10 s, 408 si no llegan | `.PlazoCabecera(plazo)` |
 | Cuerpo entero | 60 s, 408 si no llega | `.PlazoCuerpo(plazo)` |
-| Conexión ociosa entre peticiones | 10 s, y se cierra | `.Inactividad(plazo)` |
+| Conexión ociosa, antes de la primera petición o entre dos | 10 s, y se cierra | `.Inactividad(plazo)` |
+| Apagado con `SIGTERM` | 10 s para terminar lo empezado | `.MargenApagado(plazo)` |
 | Conexiones a la vez | 256, 503 a la que sobra | `.MaximoConexiones(n)` |
 | Rechazos con 503 a la vez | 16; las que pasan de ahí se cierran sin respuesta | fijo |
 
@@ -48,11 +49,21 @@ de 64 KiB como mucho, sobre un búfer que crece con los datos, y un trozo de un 
 detrás salvo ese octeto. Al parar el servidor con `Dispose()` se cierran también las conexiones
 abiertas.
 
+Una respuesta avanza al menos 1 MiB, o lo que le falte, en cada plazo de `.Espera()`, contado para la
+cabeza y el cuerpo juntos (`HTTP-030`). Con los 30 s por defecto son unos 35 KiB/s: quien lee más
+despacio pierde la conexión, aunque cada lectura suya llegue a tiempo.
+
+Con `SIGTERM`, `Escuchar()` deja de aceptar, cierra enseguida las conexiones ociosas, termina las
+peticiones que ya habían empezado a llegar, también las canalizadas, y vuelve; el proceso sale con 0
+(`HTTP-032`). Lo que siga a medias al acabar el margen se corta. La aplicación no escribe nada para
+esto.
+
 El tope de conexiones nunca pasa de lo que el sistema deja abrir: al arrancar, Cero lee el límite de
 descriptores del proceso (`ulimit -n`) y, si el tope configurado más los 16 rechazos y una reserva de
 64 no caben, lo baja y lo dice por la salida de errores. Así, con `ulimit -n 256`, atiende 176
 conexiones y no se queda sin descriptores para el runtime. HTTP/1.0 con `Transfer-Encoding` se
-responde y se cierra, como pide RFC 9112 §6.1. El `Host`, y la autoridad de un destino en
+responde y se cierra, como pide RFC 9112 §6.1 (`HTTP-029`), y `close` entre los tokens de `Connection`
+cierra siempre, aunque también esté `keep-alive` (`HTTP-028`). El `Host`, y la autoridad de un destino en
 absolute-form, tienen que ser `host[:puerto]`; una autoridad con `usuario@` da 400. Una acción que devuelve un estado fuera de 200 a 599, o una cabecera que no es un token o
 lleva un carácter de control, responde 500. Un fallo en una acción responde 500 sin el mensaje interno
 y no cierra la conexión; un cliente que corta a media respuesta no tumba nada.
@@ -80,7 +91,8 @@ new Servidor()
 ```
 
 Una sola línea trae Cero. `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080, y atiende en
-`127.0.0.1`; `Escuchar(9000)` fija otro puerto y `.Direccion("0.0.0.0")` abre todas las interfaces.
+`127.0.0.1`. `PUERTO` son solo dígitos, de 1 a 65535; con cualquier otro valor, también vacío, no
+arranca y el error nombra `PUERTO` (`HTTP-031`). `Escuchar(9000)` fija otro puerto y `.Direccion("0.0.0.0")` abre todas las interfaces.
 El ejemplo, con su prueba de punta a punta y su memoria medida, está en
 [`ejemplos/csharp/`](../ejemplos/csharp/).
 
@@ -144,7 +156,7 @@ pruebas, con el guion bajo leído como guion.
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 48: los 27 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 53: los 32 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`, que la forma corta de la API necesitaba para devolver JSON, 204, 302 y 500.
 
 ## Lo que falta
@@ -154,6 +166,4 @@ Da 48: los 27 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-
 - Del ruteo: conversión de variables a tipos (`RUT-014` a `RUT-016`), cabeceras vinculadas
   (`RUT-018`), descargas con nombre (`RUT-022`), manejadores de error, middleware y manejador por
   defecto (`RUT-027` a `RUT-031`) y el contenedor de dependencias.
-- Un plazo total para enviar la respuesta: hoy cuenta cada escritura de 64 KiB, no la respuesta
-  entera, y queda para un requisito del contrato.
 - TLS, y un paquete en NuGet.

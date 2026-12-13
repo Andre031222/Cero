@@ -193,6 +193,15 @@ a las expresiones les faltaba `D`, y ahora la llevan todas las que anclan con `$
 HTTP/1.0 con `Transfer-Encoding` deja la conexión cerrada tras responder (RFC 9112 §6.1), y
 `Connection: keep-alive, close` también la cierra en HTTP/1.0.
 
+### C# cumple de `HTTP-028` a `HTTP-032`
+
+`Connection: keep-alive, close` cierra también en HTTP/1.0. Una respuesta tiene que avanzar 1 MiB, o
+lo que le falte, por cada plazo de `.Espera()`; antes el plazo empezaba de nuevo cada 64 KiB y un
+lector lento la sostenía. `PUERTO` vacío ya no equivale a no ponerlo: es un error al arrancar, como
+cualquier valor que no sean dígitos de 1 a 65535. Con `SIGTERM`, `Escuchar()` termina lo empezado
+dentro de `.MargenApagado(plazo)`, 10 s por defecto, y el proceso sale con 0; antes moría con la
+señal. Una conexión que no manda nada se cierra al pasar `.Inactividad()`, sin el 408 de antes.
+
 ### La orden y los dos instaladores hablan inglés
 
 Cero se escribió entero en castellano —el código, los mensajes, la documentación— y eso se
