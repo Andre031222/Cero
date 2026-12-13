@@ -297,9 +297,10 @@ public sealed class Servidor : IDisposable
 
     static bool Persistente(Peticion peticion)
     {
-        var tokens = (peticion.Cabecera("connection") ?? "").Split(',').Select(t => t.Trim().ToLowerInvariant());
-        if (peticion.Version == "HTTP/1.1")
-            return !tokens.Contains("close");
-        return tokens.Contains("keep-alive") && peticion.Cabecera("transfer-encoding") is null;
+        var tokens = (peticion.Cabecera("connection") ?? "").Split(',').Select(t => t.Trim().ToLowerInvariant()).ToList();
+        if (tokens.Contains("close"))
+            return false;
+        return peticion.Version == "HTTP/1.1"
+            || tokens.Contains("keep-alive") && peticion.Cabecera("transfer-encoding") is null;
     }
 }

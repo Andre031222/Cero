@@ -238,6 +238,32 @@ public static class Protocolo
         Afirmar.Igual("ok", visto.Texto);
     }
 
+    public static async Task Http_028_close_entre_los_tokens_de_connection_cierra()
+    {
+        using var banco = Banco.Nuevo();
+        var listas = new[]
+        {
+            "Connection: close, keep-alive", "Connection: keep-alive, close", "Connection: keep-alive,\tCLOSE ,x",
+            "Connection: keep-alive\r\nConnection: Close", "Connection: close\r\nConnection: keep-alive",
+        };
+        foreach (var version in new[] { "1.0", "1.1" })
+            foreach (var lista in listas)
+            {
+                using var cliente = await Cliente.Abrir(banco.Puerto);
+                await cliente.Mandar($"GET / HTTP/{version}\r\nHost: x\r\n{lista}\r\n\r\n");
+                var visto = await cliente.Respuesta();
+                Afirmar.Igual(200, visto.Estado);
+                Afirmar.Igual("close", visto.Cabecera("connection"), $"HTTP/{version} con {lista}:");
+                Afirmar.Verdad(await cliente.Cerrada(TimeSpan.FromSeconds(2)), $"HTTP/{version} con {lista} cierra");
+            }
+        using var abierta = await Cliente.Abrir(banco.Puerto);
+        for (var i = 0; i < 2; i++)
+        {
+            await abierta.Mandar("GET / HTTP/1.1\r\nHost: x\r\nConnection: closed, x-close\r\n\r\n");
+            Afirmar.Igual(200, (await abierta.Respuesta()).Estado, "un token que solo se parece a close no cierra:");
+        }
+    }
+
     public static async Task Http10_con_transfer_encoding_cierra_tras_responder()
     {
         using var cliente = await Cliente.Abrir(banco.Puerto);
