@@ -190,7 +190,7 @@ final class ProtocolTests {
                 cerrandoEscritura(port, trozo + "4\r\nhola\r\n0\r\nX-A: 1\r\n").startsWith("HTTP/1.1 400"));
         String unoCero = cerrandoEscritura(port, "POST /eco HTTP/1.0\r\nConnection: keep-alive\r\n"
                 + "Transfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n0\r\n\r\n");
-        Check.that("HTTP/1.0 con Transfer-Encoding responde y cierra, RFC 9112 §6.1",
+        Check.that("HTTP-029: HTTP/1.0 con Transfer-Encoding responde y cierra, RFC 9112 §6.1",
                 unoCero.endsWith("hola") && !unoCero.toLowerCase().contains("connection: keep-alive"));
     }
 
