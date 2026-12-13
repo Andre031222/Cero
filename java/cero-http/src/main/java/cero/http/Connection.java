@@ -96,6 +96,10 @@ final class Connection implements Runnable, Watchdog.Vigilada {
         for (int served = 0; served < options.maxKeepAliveRequests(); served++) {
             IncomingRequest request;
             try {
+                if (!reader.esperar()) {
+                    return;
+                }
+                ociosa = false;
                 request = requests.read(remote);
             } catch (SocketTimeoutException timeout) {
                 return;
@@ -106,7 +110,6 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             if (request == null) {
                 return;
             }
-            ociosa = false;
             reader.soltarTrasCabeceras();
 
             if (request.headers().contains("Expect", "100-continue")) {
@@ -135,7 +138,10 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             if (!keepAlive || !drain(request)) {
                 return;
             }
-            ociosa = true;
+            ociosa = !reader.hayDatos();
+            if (ociosa && !context.accepting().getAsBoolean()) {
+                return;
+            }
         }
     }
 

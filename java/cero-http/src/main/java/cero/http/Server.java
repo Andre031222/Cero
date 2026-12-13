@@ -1,5 +1,7 @@
 package cero.http;
 
+import sun.misc.Signal;
+
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLServerSocket;
 import java.io.IOException;
@@ -86,6 +88,15 @@ public final class Server implements AutoCloseable {
 
     public void await() throws InterruptedException {
         stopped.await();
+    }
+
+    public void awaitSigterm() throws InterruptedException {
+        Signal.handle(new Signal("TERM"), senal -> Thread.ofPlatform().name("cero-sigterm").daemon(false).start(() -> {
+            stop();
+            System.exit(0);
+        }));
+        await();
+        connections.awaitTermination(options.shutdownGraceMillis(), TimeUnit.MILLISECONDS);
     }
 
     public void stop() {

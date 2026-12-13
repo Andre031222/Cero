@@ -172,7 +172,7 @@ public final class Cero {
     public void listen() {
         Server server = escuchando(System.getenv());
         try {
-            server.await();
+            server.awaitSigterm();
         } catch (InterruptedException interrupted) {
             server.stop();
             Thread.currentThread().interrupt();

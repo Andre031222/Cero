@@ -268,20 +268,24 @@ final class Http2 implements Watchdog.Vigilada {
     }
 
     private static final int OCIOSA = -2;
+    private static final int REVISION_PARADA_MILLIS = 1_000;
 
     private int primerOcteto() throws IOException {
         while (true) {
             long queda = ociosaDesde + inactividadMillis * 1_000_000L - System.nanoTime();
-            socketCrudo.setSoTimeout((int) Math.max(1, queda / 1_000_000));
+            socketCrudo.setSoTimeout((int) Math.clamp(queda / 1_000_000, 1, REVISION_PARADA_MILLIS));
             try {
                 int primero = in.read();
                 socketCrudo.setSoTimeout(inactividadMillis);
                 return primero;
             } catch (SocketTimeoutException ociosa) {
-                if (enCurso.get() == 0) {
+                boolean vencida = System.nanoTime() - ociosaDesde >= inactividadMillis * 1_000_000L;
+                if (enCurso.get() == 0 && (vencida || !context.accepting().getAsBoolean())) {
                     return OCIOSA;
                 }
-                ociosaDesde = System.nanoTime();
+                if (vencida) {
+                    ociosaDesde = System.nanoTime();
+                }
             }
         }
     }

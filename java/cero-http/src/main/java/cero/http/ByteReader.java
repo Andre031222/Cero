@@ -36,6 +36,10 @@ final class ByteReader {
         soltarSiVacio();
     }
 
+    synchronized boolean hayDatos() throws IOException {
+        return position < limit || source.available() > 0;
+    }
+
     synchronized boolean esperar() throws IOException {
         if (position < limit) {
             return true;

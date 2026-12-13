@@ -6,6 +6,7 @@ final class TestSuite {
         HpackTests.run();
         Http2Tests.run();
         PlazosTests.run();
+        ParadaTests.run();
         FuzzTests.run();
         ProtocolTests.run();
         ProtocolTests.trasProxy();

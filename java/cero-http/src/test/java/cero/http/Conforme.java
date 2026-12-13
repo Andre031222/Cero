@@ -9,7 +9,7 @@ class Conforme {
             int plazo = Integer.parseInt(args[1]);
             opciones.idleTimeoutMillis(2 * plazo).writeTimeoutMillis(plazo);
         }
-        Server.start(opciones.build(), Conforme::rutas).await();
+        Server.start(opciones.build(), Conforme::rutas).awaitSigterm();
     }
 
     private static void rutas(Request peticion, Response respuesta) throws Exception {
