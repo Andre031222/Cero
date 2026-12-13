@@ -309,3 +309,17 @@ test("HTTP-030 quien lee despacio no sostiene la respuesta, y quien lee al ritmo
     assert.ok((await descargar(p, 0)) > total)
   }, { espera: 500 })
 })
+
+test("HTTP-028 close entre los elementos de Connection cierra, en cualquier posición, caja o línea, también en HTTP/1.0", async () => {
+  await conServidor((s) => s.get("/", () => "ok"), async (p) => {
+    for (const version of ["1.0", "1.1"]) {
+      for (const conexion of ["close, keep-alive", "keep-alive, close", "keep-alive ,\tCLOSE", "keep-alive\r\nConnection: Close"]) {
+        const socket = await conectar(p)
+        socket.write(`GET / HTTP/${version}\r\nHost: x\r\nConnection: ${conexion}\r\n\r\n`)
+        const r = await leerRespuesta(socket)
+        assert.match(r.cabeza, /Connection: close/, `${version} ${JSON.stringify(conexion)}`)
+        assert.ok(await cerrada(socket, 2000))
+      }
+    }
+  })
+})

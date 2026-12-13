@@ -117,7 +117,7 @@ Tres principios:
 | [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
-| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 51 citados en pruebas |
+| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 52 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el

@@ -5,12 +5,12 @@ no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
 **Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los ocho ataques de
-HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 51 requisitos. Todavía no habla
+HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 52 requisitos. Todavía no habla
 HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 8 de 8 ataques de HTTP/1.1 · 51 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 8 de 8 ataques de HTTP/1.1 · 52 requisitos citados |
 
 ## Cómo se usa
 
@@ -202,7 +202,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 51: `HTTP-001` a `HTTP-027`, `HTTP-029` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 52: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y

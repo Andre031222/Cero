@@ -87,7 +87,8 @@ export class Peticion {
 
   persistente(): boolean {
     const conexion = (this.cabecera("connection") ?? "").split(",").map((t) => t.trim().toLowerCase())
-    if (this.version === "HTTP/1.1") return !conexion.includes("close")
+    if (conexion.includes("close")) return false
+    if (this.version === "HTTP/1.1") return true
     return conexion.includes("keep-alive") && this.cabecera("transfer-encoding") === undefined
   }
 }
