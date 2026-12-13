@@ -390,6 +390,14 @@ fn http_028_close_cierra_en_cualquier_posicion_de_connection() {
 }
 
 #[test]
+fn http_029_http_1_0_con_transfer_encoding_cierra() {
+    let puerto = puerto_libre();
+    thread::spawn(move || servidor(Plazos::default()).post("/", |_| "hola").puerto(puerto).escuchar());
+    let trozos = "POST / HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n";
+    assert_eq!(respuestas_a(puerto, &trozos.repeat(2)), 1, "HTTP-029: pide keep-alive y se cierra igual");
+}
+
+#[test]
 fn http_024_una_conexion_ociosa_entre_peticiones_se_cierra() {
     let puerto = puerto_libre();
     thread::spawn(move || servidor(plazos(30_000, 400)).puerto(puerto).escuchar());
