@@ -131,18 +131,17 @@ class Puerto(unittest.TestCase):
             entorno["PUERTO"] = valor
         return mock.patch.dict(os.environ, entorno, clear=True)
 
-    def test_sin_puerto_es_8080(self):
-        for valor in (None, ""):
-            with self.con_puerto(valor):
-                self.assertEqual(puerto_del_entorno(), 8080)
+    def test_http_031_sin_puerto_es_8080(self):
+        with self.con_puerto(None):
+            self.assertEqual(puerto_del_entorno(), 8080)
 
     def test_puerto_valido(self):
         for valor, numero in (("1", 1), ("45123", 45123), ("65535", 65535)):
             with self.con_puerto(valor):
                 self.assertEqual(puerto_del_entorno(), numero)
 
-    def test_puerto_malo_falla_nombrando_puerto(self):
-        for malo in ("0", "65536", "abc", "-1", "80 ", " 80", "+80", "١٢٣", "123456", "8080\n"):
+    def test_http_031_puerto_malo_falla_nombrando_puerto(self):
+        for malo in ("", "0", "65536", "abc", "-1", "80 ", " 80", "+80", "١٢٣", "123456", "8080\n"):
             with self.con_puerto(malo), self.assertRaisesRegex(ValueError, "PUERTO"):
                 puerto_del_entorno()
 

@@ -60,7 +60,6 @@ def main():
         return interpolar("a={} b={}", 1) if consulta(peticion, "caso") == "menos" \
             else interpolar("a={}", 1, 2)
 
-    puerto = int(sys.argv[1]) if len(sys.argv) > 1 else 8777
     try:
         app = servidor(registro=registro, metricas=metricas,
                        acceso=Acceso(entorno.get("CERO_CONF_ACCESO") or None, ignoradas=IGNORADAS),
@@ -85,8 +84,7 @@ def main():
         .get("/metricas", metricas.exponer) \
         .get("/registrar", registrar) \
         .get("/registrar/interpolar", interpolado)
-    print(f"cero escucha en 127.0.0.1:{puerto}", file=sys.stderr, flush=True)
-    app.escuchar(puerto)
+    app.escuchar(*map(int, sys.argv[1:2]))
 
 
 if __name__ == "__main__":

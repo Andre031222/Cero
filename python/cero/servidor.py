@@ -366,9 +366,7 @@ def servidor(**ajustes):
 
 
 def puerto_del_entorno():
-    valor = os.environ.get("PUERTO", "")
-    if not valor:
-        return 8080
+    valor = os.environ.get("PUERTO", "8080")
     if not re.fullmatch("[0-9]{1,5}", valor) or not 0 < int(valor) <= 65535:
         raise ValueError(f"PUERTO tiene que ser un número de 1 a 65535, y es {valor!r}")
     return int(valor)
