@@ -6,9 +6,9 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 6.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad. **23 de 23 vectores del banco**, **16 de 16 ataques**, **h2spec 145 de 146**, 458
-pruebas propias y 183 requisitos citados: los 178 aplicables del contrato, más `HTTP-028` a
-`HTTP-032`, que el contrato incorpora en su próxima versión. Medido en un Apple M1 Pro con
+observabilidad. **23 de 23 vectores del banco**, **21 de 21 ataques**, **h2spec 145 de 146**, 458
+pruebas propias y 183 requisitos citados de los 188 que le aplican; faltan `H2-056` a `H2-058`, `H2-060` y `H2-061`.
+Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
 
 | Hito | Qué cubre | Estado |
@@ -18,9 +18,9 @@ Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --t
 | 2 | Sesiones | 13 de 13 · 53 pruebas, y `SES-010` además sobre h2 |
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 84 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
-| 4 bis | Plazos y topes | 4 de 4 · `HTTP-024`–`HTTP-027` · 8 de 8 ataques de HTTP/1.1 · 12 pruebas |
+| 4 bis | Plazos y topes | 4 de 4 · `HTTP-024`–`HTTP-027` · 13 de 13 ataques de HTTP/1.1 · 12 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
-| 6 | HTTP/2 | 55 de 55 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 101 pruebas |
+| 6 | HTTP/2 | 55 de 61 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 101 pruebas |
 
 ## Empezar en Python
 
@@ -962,8 +962,8 @@ grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | t
 Hoy son 183: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
 `SEG-001`–`SEG-028`, `OBS-001`–`OBS-023` y `H2-001`–`H2-055`. Los 23 de HTTP/1.1 los cubre además
 el banco, y `pruebas/test_conformidad.py` los prueba contra el analizador, sin socket; los de h2, h2spec
-y `ataques.py`. `HTTP-028` a `HTTP-032` aún no están en `spec/conformidad.md`. De los 183 que sí
-están faltan cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
+y `ataques.py`. De los 194 del
+contrato faltan `H2-056` a `H2-061` (`H2-059` no aplica: no hay TLS) y cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
 `RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde el hito 2 porque aquí sí se
 probaron, por dentro. Por bloque:
 
