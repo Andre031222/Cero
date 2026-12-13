@@ -111,21 +111,26 @@ func (s *Aplicacion) validar() error {
 }
 
 func (s *Aplicacion) Escuchar() {
-	if err := s.escucharPUERTO(os.Getenv("PUERTO")); err != nil {
+	puerto, err := puertoPedido()
+	if err == nil {
+		err = s.escuchar(puerto)
+	}
+	if err != nil {
 		s.registro.Printf("no arranca: %v", err)
 		os.Exit(1)
 	}
 }
 
-func (s *Aplicacion) escucharPUERTO(texto string) error {
-	if texto == "" {
-		return s.escuchar(8080)
+func puertoPedido() (int, error) {
+	texto, puesto := os.LookupEnv("PUERTO")
+	if !puesto {
+		return 8080, nil
 	}
-	puerto, err := strconv.Atoi(texto)
+	puerto, err := decimal(texto)
 	if err != nil || puerto < 1 || puerto > 65535 {
-		return fmt.Errorf("PUERTO=%q no es un puerto entre 1 y 65535", texto)
+		return 0, fmt.Errorf("PUERTO=%q no es un puerto entre 1 y 65535, solo con dígitos", texto)
 	}
-	return s.escuchar(puerto)
+	return int(puerto), nil
 }
 
 func (s *Aplicacion) escuchar(puerto int) error {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -235,11 +236,29 @@ func TestEstadoConPunteroYConError(t *testing.T) {
 	}
 }
 
-func TestUnPUERTOInvalidoNoArranca(t *testing.T) {
-	for _, malo := range []string{"abc", "0", "-1", "70000", "80 80"} {
-		if err := demo().escucharPUERTO(malo); err == nil || !strings.Contains(err.Error(), "PUERTO") {
-			t.Errorf("%q: visto %v", malo, err)
+func TestHTTP_031_PUERTOSoloAdmiteDigitosDe1A65535(t *testing.T) {
+	for _, malo := range []string{"", "abc", "0", "-1", "+8080", " 8080", "8080 ", "80 80", "8_080", "0x50", "65536", "99999999999999999999", "٨٠٨٠"} {
+		t.Setenv("PUERTO", malo)
+		if puerto, err := puertoPedido(); err == nil || !strings.Contains(err.Error(), "PUERTO") {
+			t.Errorf("%q: visto %d, %v", malo, puerto, err)
 		}
+	}
+	for bueno, esperado := range map[string]int{"1": 1, "9000": 9000, "65535": 65535} {
+		t.Setenv("PUERTO", bueno)
+		if puerto, err := puertoPedido(); err != nil || puerto != esperado {
+			t.Errorf("%q: visto %d, %v", bueno, puerto, err)
+		}
+	}
+}
+
+func TestHTTP_031_SinPUERTOEs8080EnLaPropiaMaquina(t *testing.T) {
+	t.Setenv("PUERTO", "")
+	os.Unsetenv("PUERTO")
+	if puerto, err := puertoPedido(); err != nil || puerto != 8080 {
+		t.Fatalf("visto %d, %v", puerto, err)
+	}
+	if direccion := Servidor().direccion; direccion != "127.0.0.1" {
+		t.Fatalf("escucha en %s", direccion)
 	}
 }
 

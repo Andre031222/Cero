@@ -20,11 +20,9 @@ func repetido(octetos int) cero.Accion {
 }
 
 func main() {
-	puerto := "8777"
 	if len(os.Args) > 1 {
-		puerto = os.Args[1]
+		os.Setenv("PUERTO", os.Args[1])
 	}
-	os.Setenv("PUERTO", puerto)
 	plazos := cero.PlazosPorDefecto()
 	if len(os.Args) > 2 {
 		ms, err := strconv.Atoi(os.Args[2])
