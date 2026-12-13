@@ -22,7 +22,7 @@ fn ms(n: u64) -> Duration {
 }
 
 fn plazos(escritura: u64, inactividad: u64) -> Plazos {
-    Plazos { sin_avance: ms(30_000), escritura: ms(escritura), inactividad: ms(inactividad) }
+    Plazos { sin_avance: ms(30_000), escritura: ms(escritura), inactividad: ms(inactividad), ..Plazos::default() }
 }
 
 fn h2(plazos: Plazos, cuerpo: usize, ventana_inicial: Option<u32>) -> (TcpStream, JoinHandle<()>) {
@@ -445,6 +445,7 @@ fn http_025_un_plazo_de_cero_no_arranca() {
         Plazos { sin_avance: Duration::ZERO, ..Plazos::default() },
         Plazos { escritura: Duration::ZERO, ..Plazos::default() },
         Plazos { inactividad: Duration::ZERO, ..Plazos::default() },
+        Plazos { apagado: Duration::ZERO, ..Plazos::default() },
     ] {
         let puerto = puerto_libre();
         assert!(servidor(malo).puerto(puerto).escuchar().is_err(), "HTTP-025: {malo:?} no arranca");

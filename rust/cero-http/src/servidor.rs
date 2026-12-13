@@ -3,6 +3,7 @@ use crate::fallo::{EnRespuesta, Fallo};
 use crate::observabilidad::{self, Log, Metricas, Nivel, Salud, SIN_RUTA};
 use crate::http2;
 use crate::json;
+use crate::parada::{self, EnMarcha};
 use crate::peticion::{self, decimal, Peticion};
 use crate::registro::Registro;
 use crate::ruta::{Captura, Patron, Resolucion, Router};
@@ -239,12 +240,24 @@ impl Servidor {
         let oyente = TcpListener::bind((self.direccion.as_str(), puerto))?;
         let yo = Arc::new(self);
         yo.log.escribir(Nivel::Info, "cero · escuchando en :{}", &[&puerto.to_string()]);
-        for conexion in oyente.incoming() {
-            let Ok(flujo) = conexion else { continue };
-            let yo = Arc::clone(&yo);
-            let _ = thread::Builder::new().spawn(move || Servidor::atender(yo, flujo));
-        }
+        parada::atender_sigterm();
+        let (suyo, margen) = (oyente.try_clone()?, yo.plazos.apagado);
+        thread::Builder::new().spawn(move || Servidor::aceptar(yo, suyo))?;
+        parada::esperar(oyente, margen);
         Ok(())
+    }
+
+    fn aceptar(yo: Arc<Servidor>, oyente: TcpListener) {
+        for conexion in oyente.incoming() {
+            match conexion {
+                Ok(flujo) => {
+                    let yo = Arc::clone(&yo);
+                    let _ = thread::Builder::new().spawn(move || Servidor::atender(yo, flujo));
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+                Err(_) => {}
+            }
+        }
     }
 
     fn atender(yo: Arc<Servidor>, mut flujo: TcpStream) {
@@ -253,13 +266,18 @@ impl Servidor {
             .map(|a| a.ip().to_string())
             .unwrap_or_else(|_| "desconocido".into());
         let (plazos, limites) = (yo.plazos, yo.limites);
-        if flujo.set_read_timeout(Some(plazos.inactividad)).is_err() {
+        if flujo.set_nonblocking(false).is_err()
+            || flujo.set_read_timeout(Some(plazos.inactividad)).is_err()
+            || flujo.peek(&mut [0]).is_err()
+        {
             return;
         }
+        let mut en_marcha = Some(EnMarcha::nueva());
 
         let prefijo = match http2::conexion::asomar_preambulo(&mut flujo) {
             Ok(Some(visto)) => visto,
             Ok(None) => {
+                drop(en_marcha);
                 let suyo = Arc::clone(&yo);
                 let de_quien = cliente.clone();
                 let atender = Arc::new(move |p: Peticion| suyo.responder(&p, &de_quien));
@@ -273,15 +291,18 @@ impl Servidor {
         let mut lector = BufReader::new(Cursor::new(prefijo).chain(copia));
         let yo = &*yo;
         while lector.fill_buf().is_ok_and(|hay| !hay.is_empty()) {
+            en_marcha.get_or_insert_with(EnMarcha::nueva);
             match peticion::leer(&mut lector, limites.cuerpo) {
                 Ok(p) => {
                     let r = yo.responder(&p, &cliente);
-                    if escribir(&mut flujo, &r, Some(&p), &plazos).is_err() || cierra(&p) {
+                    let cerrar = cierra(&p) || parada::pedida();
+                    if escribir(&mut flujo, &r, p.metodo != "HEAD", cerrar, &plazos).is_err() || cerrar {
                         return;
                     }
+                    en_marcha = None;
                 }
                 Err(motivo) => {
-                    let _ = escribir(&mut flujo, &Respuesta::texto("").estado(motivo.estado()), None, &plazos);
+                    let _ = escribir(&mut flujo, &Respuesta::texto("").estado(motivo.estado()), true, true, &plazos);
                     return;
                 }
             }
@@ -494,8 +515,7 @@ fn cierra(p: &Peticion) -> bool {
         || p.cabecera("connection").is_some_and(|c| c.split(',').any(|t| t.trim().eq_ignore_ascii_case("close")))
 }
 
-fn escribir(flujo: &mut TcpStream, r: &Respuesta, p: Option<&Peticion>, plazos: &Plazos) -> io::Result<()> {
-    let cerrar = p.is_none_or(cierra);
+fn escribir(flujo: &mut TcpStream, r: &Respuesta, con_cuerpo: bool, cerrar: bool, plazos: &Plazos) -> io::Result<()> {
     let mut salida = format!(
         "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nContent-Type: {}\r\n",
         r.estado,
@@ -508,7 +528,7 @@ fn escribir(flujo: &mut TcpStream, r: &Respuesta, p: Option<&Peticion>, plazos: 
     }
     salida.push_str(if cerrar { "Connection: close\r\n\r\n" } else { "\r\n" });
     let mut octetos = salida.into_bytes();
-    if p.is_none_or(|p| p.metodo != "HEAD") {
+    if con_cuerpo {
         octetos.extend_from_slice(&r.cuerpo);
     }
     mandar_todo(flujo, &octetos, plazos)

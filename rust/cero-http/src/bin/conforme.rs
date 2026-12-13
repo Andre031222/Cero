@@ -12,7 +12,7 @@ fn main() -> io::Result<()> {
         Some(ms) => {
             let ms: u64 = ms.parse().map_err(|_| Error::new(ErrorKind::InvalidInput, "plazo en ms"))?;
             let plazo = Duration::from_millis(ms);
-            Plazos { sin_avance: plazo, escritura: plazo, inactividad: 2 * plazo }
+            Plazos { sin_avance: plazo, escritura: plazo, inactividad: 2 * plazo, ..Plazos::default() }
         }
     };
     let eco = |c: &Contexto| Respuesta { cuerpo: c.peticion.cuerpo.clone(), ..Respuesta::texto("") };

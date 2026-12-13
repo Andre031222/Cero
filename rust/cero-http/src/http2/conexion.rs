@@ -11,8 +11,11 @@ use super::credito::Credito;
 use super::flujo::{cabeceras_de_respuesta, Accion, Sesion};
 use super::trama::*;
 use crate::contexto::Respuesta;
+use crate::parada::{self, EnMarcha};
 use crate::peticion::Peticion;
 use crate::socket::{mandar_todo, Limites, Plazos};
+
+const LATIDO: Duration = Duration::from_millis(100);
 
 struct Salida {
     socket: TcpStream,
@@ -222,6 +225,8 @@ struct Conexion<F> {
     sesion: Sesion,
     atender: Arc<F>,
     en_curso: HashMap<u32, EnCurso>,
+    en_marcha: Option<EnMarcha>,
+    despedida: Option<u32>,
 }
 
 impl<F> Conexion<F>
@@ -242,17 +247,33 @@ where
             avisa: Condvar::new(),
         });
         comun.salida.lock().unwrap().trama(&ajustes.trama())?;
-        Ok(Conexion { comun, sesion: Sesion::nueva(ajustes), atender, en_curso: HashMap::new() })
+        Ok(Conexion { comun, sesion: Sesion::nueva(ajustes), atender, en_curso: HashMap::new(), en_marcha: None, despedida: None })
     }
 
     fn escuchar(&mut self, lectura: &mut TcpStream) {
         let inactividad = self.comun.plazos.inactividad;
         let mut ociosa_desde = Instant::now();
         while !self.comun.calma.load(Ordering::SeqCst) {
+            let viva = self.comun.ocupada() || !self.en_curso.is_empty();
+            if parada::pedida() {
+                if self.despedida.is_none() {
+                    self.despedida = Some(self.sesion.ultimo());
+                    self.comun.escribir(&Trama::goaway(self.sesion.ultimo(), Error::Ninguno));
+                }
+                if !viva {
+                    return;
+                }
+            } else if !viva {
+                self.en_marcha = None;
+            }
             let queda = (ociosa_desde + inactividad).saturating_duration_since(Instant::now());
-            if !hay_datos(lectura, queda) {
+            let espera = if viva { queda.min(LATIDO) } else { queda };
+            if !hay_datos(lectura, espera) {
                 if self.comun.ocupada() {
                     ociosa_desde = Instant::now();
+                    continue;
+                }
+                if espera < queda {
                     continue;
                 }
                 self.comun.escribir(&Trama::goaway(self.sesion.ultimo(), Error::Ninguno));
@@ -275,6 +296,7 @@ where
             }
             if matches!(trama.tipo, HEADERS | CONTINUATION | DATA) {
                 ociosa_desde = Instant::now();
+                self.en_marcha.get_or_insert_with(EnMarcha::nueva);
             }
             if !self.digerir(trama) {
                 return;
@@ -319,6 +341,10 @@ where
             Accion::Credito { flujo, cuanto } => comun.credito.ampliar(flujo, cuanto) || self.desbordada(flujo),
             Accion::Reajustar(delta) => comun.credito.reajustar(delta) || self.desbordada(0),
             Accion::Peticion { flujo, cabeceras, fin } => {
+                if self.despedida.is_some_and(|ultimo| flujo > ultimo) {
+                    self.sesion.desechar(flujo);
+                    return comun.escribir(&Trama::rst(flujo, Error::Rechazado));
+                }
                 if anuncia_de_mas(&cabeceras, comun.limites.cuerpo) {
                     self.cuerpo_de_mas(flujo);
                     return true;

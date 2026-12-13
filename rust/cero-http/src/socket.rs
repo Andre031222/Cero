@@ -7,6 +7,7 @@ pub struct Plazos {
     pub sin_avance: Duration,
     pub escritura: Duration,
     pub inactividad: Duration,
+    pub apagado: Duration,
 }
 
 impl Default for Plazos {
@@ -15,13 +16,14 @@ impl Default for Plazos {
             sin_avance: Duration::from_secs(30),
             escritura: Duration::from_secs(60),
             inactividad: Duration::from_secs(120),
+            apagado: Duration::from_secs(10),
         }
     }
 }
 
 impl Plazos {
     pub fn validos(&self) -> bool {
-        !self.sin_avance.is_zero() && !self.escritura.is_zero() && !self.inactividad.is_zero()
+        [self.sin_avance, self.escritura, self.inactividad, self.apagado].iter().all(|p| !p.is_zero())
     }
 }
 

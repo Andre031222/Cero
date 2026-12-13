@@ -4,6 +4,7 @@ pub mod fallo;
 pub mod http2;
 pub mod json;
 pub mod observabilidad;
+mod parada;
 pub mod peticion;
 pub mod registro;
 pub mod ruta;

@@ -1,9 +1,34 @@
+#![cfg(unix)]
+
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use cero_http::http2::hpack::Codificador;
+use cero_http::http2::trama::{DATA, FIN_CABECERAS, FIN_FLUJO, GOAWAY, HEADERS, PREAMBULO, RST_STREAM, SETTINGS};
+use cero_http::http2::{Error, Trama};
+
 struct Proceso(Child);
+
+impl Proceso {
+    fn terminar(&self) {
+        assert!(Command::new("kill").args(["-TERM", &self.0.id().to_string()]).status().unwrap().success());
+        thread::sleep(Duration::from_millis(300));
+    }
+
+    fn sale_con_cero(&mut self) {
+        let limite = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(estado) = self.0.try_wait().unwrap() {
+                return assert_eq!(estado.code(), Some(0), "HTTP-032: sale con 0");
+            }
+            assert!(Instant::now() < limite, "HTTP-032: sale en cuanto acaba, sin gastar los 10 s");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
 
 impl Drop for Proceso {
     fn drop(&mut self) {
@@ -44,4 +69,100 @@ fn http_031_un_puerto_que_no_es_un_numero_de_1_a_65535_no_arranca() {
         assert!(!salida.status.success(), "HTTP-031: PUERTO={malo:?} no arranca");
         assert!(String::from_utf8_lossy(&salida.stderr).contains("PUERTO"), "HTTP-031: y el error lo nombra");
     }
+}
+
+fn conectar(puerto: u16) -> TcpStream {
+    let c = TcpStream::connect(("127.0.0.1", puerto)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c
+}
+
+fn conectar_h2(puerto: u16) -> TcpStream {
+    let mut c = conectar(puerto);
+    c.write_all(PREAMBULO).unwrap();
+    Trama { tipo: SETTINGS, banderas: 0, flujo: 0, carga: vec![0, 4, 0x7f, 0xff, 0xff, 0xff] }.escribir(&mut c).unwrap();
+    Trama::ventana(0, 0x7fff_ffff - 65_535).escribir(&mut c).unwrap();
+    c
+}
+
+fn pedir(c: &mut TcpStream, flujo: u32, metodo: &str, camino: &str, banderas: u8) {
+    let cabeceras = [(":method", metodo), (":scheme", "http"), (":path", camino)].map(|(n, v)| (n.into(), v.into()));
+    Trama { tipo: HEADERS, banderas: FIN_CABECERAS | banderas, flujo, carga: Codificador::codificar(&cabeceras) }
+        .escribir(c)
+        .unwrap();
+}
+
+fn datos(c: &mut TcpStream, banderas: u8, carga: &[u8]) {
+    Trama { tipo: DATA, banderas, flujo: 1, carga: carga.to_vec() }.escribir(c).unwrap();
+}
+
+#[test]
+fn http_032_sigterm_termina_la_peticion_a_medias_y_sale_con_cero() {
+    let (mut proceso, puerto) = arrancar();
+    let mut ociosa = conectar(puerto);
+    ociosa.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
+    assert!(ociosa.read(&mut [0; 512]).unwrap() > 0);
+    let _callada = conectar(puerto);
+    let mut c = conectar(puerto);
+    c.write_all(b"POST /eco HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nhola,").unwrap();
+    thread::sleep(Duration::from_millis(200));
+    proceso.terminar();
+    assert!(TcpStream::connect(("127.0.0.1", puerto)).is_err(), "HTTP-032: deja de aceptar");
+    c.write_all(b"adios").unwrap();
+    let mut respuesta = String::new();
+    c.read_to_string(&mut respuesta).unwrap();
+    assert!(respuesta.starts_with("HTTP/1.1 200") && respuesta.ends_with("hola,adios"), "HTTP-032: {respuesta}");
+    assert!(respuesta.contains("Connection: close"), "HTTP-032: y avisa de que cierra");
+    proceso.sale_con_cero();
+}
+
+#[test]
+fn http_032_sin_trabajo_sigterm_sale_enseguida() {
+    let (mut proceso, puerto) = arrancar();
+    let _callada = conectar(puerto);
+    let _callada_h2 = conectar_h2(puerto);
+    proceso.terminar();
+    proceso.sale_con_cero();
+}
+
+#[test]
+fn http_032_en_http2_se_despide_termina_lo_empezado_y_rechaza_lo_nuevo() {
+    let (mut proceso, puerto) = arrancar();
+    let mut c = conectar_h2(puerto);
+    pedir(&mut c, 1, "POST", "/eco", 0);
+    datos(&mut c, 0, b"hola,");
+    thread::sleep(Duration::from_millis(200));
+    proceso.terminar();
+    pedir(&mut c, 3, "GET", "/", FIN_FLUJO);
+    datos(&mut c, FIN_FLUJO, b"adios");
+    let (mut eco, mut adios, mut rechazo) = (Vec::new(), None, None);
+    while let Ok(t) = Trama::leer(&mut c, 1 << 24) {
+        match (t.tipo, t.flujo) {
+            (DATA, 1) => eco.extend(t.carga),
+            (GOAWAY, _) => adios = adios.or(Some(t.carga)),
+            (RST_STREAM, 3) => rechazo = Some(t.carga),
+            _ => {}
+        }
+    }
+    assert_eq!(eco, b"hola,adios", "HTTP-032: lo que ya llegaba se termina");
+    assert_eq!(adios.as_deref(), Some(&[0, 0, 0, 1, 0, 0, 0, 0][..]), "HTTP-032: GOAWAY NO_ERROR con el último flujo");
+    assert_eq!(rechazo, Some((Error::Rechazado as u32).to_be_bytes().to_vec()), "HTTP-032: lo nuevo, REFUSED_STREAM");
+    proceso.sale_con_cero();
+}
+
+#[test]
+fn http_032_una_descarga_de_http2_llega_entera() {
+    let (mut proceso, puerto) = arrancar();
+    let mut c = conectar_h2(puerto);
+    pedir(&mut c, 1, "GET", "/descarga", FIN_FLUJO);
+    while Trama::leer(&mut c, 1 << 24).unwrap().tipo != HEADERS {}
+    proceso.terminar();
+    let mut recibidos = 0;
+    while let Ok(t) = Trama::leer(&mut c, 1 << 24) {
+        if t.tipo == DATA {
+            recibidos += t.carga.len();
+        }
+    }
+    assert_eq!(recibidos, 32 << 20, "HTTP-032: los 32 MiB");
+    proceso.sale_con_cero();
 }

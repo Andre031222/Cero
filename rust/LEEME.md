@@ -94,6 +94,27 @@ directamente, porque el patrón garantiza que está; pedir una variable que el p
 En reposo el ejemplo ocupa 2,0 MB de memoria residente. El ejemplo, su prueba de punta a punta y
 cómo se midió están en [`ejemplos/rust`](../ejemplos/rust).
 
+## Parar sin cortar a nadie
+
+Con `SIGTERM`, que es lo que mandan `docker stop`, systemd y Kubernetes, el servidor deja de
+aceptar, termina lo que ya estaba leyendo o atendiendo y `escuchar()` devuelve `Ok(())`, así que un
+`main` que acaba ahí sale con 0 (`HTTP-032`). La aplicación no escribe nada. El margen es
+`Plazos::apagado`, 10 s por defecto; a cero no arranca.
+
+- **La señal** (`parada.rs`). La biblioteca estándar no sabe de señales, y el crate no tiene
+  dependencias: son una declaración `extern "C"` de `signal` y una llamada, el único `unsafe` de
+  `cero-http`. El manejador solo escribe un `AtomicBool`. Se instala cuando el puerto ya está
+  abierto. En Windows no hay `SIGTERM` y no se instala nada.
+- **El que acepta** está parado en `accept`, y `signal` no lo despierta. `escuchar()` mira la marca
+  cada 50 ms, pone el oyente en modo no bloqueante y se conecta a sí mismo: el hilo despierta, atiende
+  lo que quedaba en la cola y suelta el puerto.
+- **HTTP/1.1.** Cuenta como trabajo desde el primer octeto de una petición hasta el último de su
+  respuesta, que lleva `Connection: close`. Una conexión ociosa no retrasa la salida.
+- **HTTP/2.** Una conexión con flujos vivos manda GOAWAY `NO_ERROR` con el último flujo, termina
+  hasta ahí y contesta `REFUSED_STREAM` a los nuevos, que el cliente puede repetir sin riesgo en otro
+  sitio. Una conexión ociosa se cierra sin GOAWAY.
+- **La marca es del proceso**, como la señal: con dos servidores en el mismo proceso paran los dos.
+
 ## El hito 13: plazos, que no había
 
 La implementación nació sin un solo plazo: ni de lectura, ni de escritura, ni de inactividad. Un
@@ -106,7 +127,7 @@ reservaba entero sin tope.
   `escritura` (60 s por cada MiB, `HTTP-030`) e `inactividad` (120 s). `Servidor::plazos` los cambia y
   `escuchar` se niega a arrancar con uno a cero (`HTTP-025`); uno negativo no se puede escribir,
   porque `Duration` no lo admite, así que el `-1` de `ataques.py` lo rechaza el `conforme` al
-  leer el argumento y no la biblioteca. `Limites` lleva el presupuesto de respuestas en vuelo
+  leer el argumento y no la biblioteca. `apagado` (10 s) es el margen de `SIGTERM`. `Limites` lleva el presupuesto de respuestas en vuelo
   (32 MiB) y el tope del cuerpo (10 MiB), con la misma regla: a cero no arranca. `mandar_todo` escribe en piezas de 4 KiB contra un plazo total por
   cada MiB o lo que falte, porque el de `set_write_timeout` vuelve a empezar cada vez que el cliente lee algo.
 - **HTTP/1.1** espera la siguiente petición `inactividad` y cierra sin responder (`HTTP-024`).

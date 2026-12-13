@@ -485,6 +485,17 @@ cambiar esto:
 
 `h2spec` sigue en 145 de 146, `correr.py` en 23 de 23 y `ataques.py` en 15 de 15.
 
+### Rust: cierre, puerto y parada (`HTTP-028` a `HTTP-032`)
+
+- `Connection: keep-alive, close` cierra: `close` vale en cualquier posición y en líneas repetidas.
+- Una respuesta de HTTP/1.1 tiene que avanzar 1 MiB, o lo que le falte, por plazo de escritura.
+  Antes bastaban 16 KiB, y un lector lento la sostenía.
+- **`PUERTO` vacío, con signo o que no es UTF-8 ya no arranca.** Antes el vacío y el que no es UTF-8
+  eran 8080, y `+8080` valía.
+- **`SIGTERM` para con margen:** termina lo empezado y `escuchar()` devuelve `Ok(())`. `Plazos` gana
+  el campo `apagado`, 10 s por defecto; quien lo construya con todos los campos tiene que añadirlo
+  o acabar en `..Plazos::default()`.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
