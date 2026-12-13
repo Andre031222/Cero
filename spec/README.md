@@ -99,7 +99,7 @@ igual de ciego.
 | `php/` | 23 de 23 | 16 de 16 | 145 de 146 | los 178 aplicables |
 | `go/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 43 citados en pruebas |
 | `csharp/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
-| `typescript/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 47 citados en pruebas |
+| `typescript/` | 23 de 23 | 8 de 8, los de HTTP/1.1 | no aplica: sin HTTP/2 | 52 citados en pruebas |
 
 El fallo que les queda a las cuatro que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
