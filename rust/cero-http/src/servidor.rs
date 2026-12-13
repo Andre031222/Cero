@@ -295,11 +295,19 @@ impl Servidor {
             match peticion::leer(&mut lector, limites.cuerpo) {
                 Ok(p) => {
                     let r = yo.responder(&p, &cliente);
-                    let cerrar = cierra(&p) || parada::pedida();
+                    let parando = parada::pedida();
+                    let hay_mas = !lector.buffer().is_empty()
+                        || parando && http2::conexion::hay_datos(&mut flujo, Duration::ZERO);
+                    let cerrar = cierra(&p) || parando && !hay_mas;
                     if escribir(&mut flujo, &r, p.metodo != "HEAD", cerrar, &plazos).is_err() || cerrar {
                         return;
                     }
-                    en_marcha = None;
+                    if !hay_mas {
+                        en_marcha = None;
+                    }
+                    if parando && flujo.set_read_timeout(Some(plazos.inactividad)).is_err() {
+                        return;
+                    }
                 }
                 Err(motivo) => {
                     let _ = escribir(&mut flujo, &Respuesta::texto("").estado(motivo.estado()), true, true, &plazos);

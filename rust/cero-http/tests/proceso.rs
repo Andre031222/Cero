@@ -166,3 +166,21 @@ fn http_032_una_descarga_de_http2_llega_entera() {
     assert_eq!(recibidos, 32 << 20, "HTTP-032: los 32 MiB");
     proceso.sale_con_cero();
 }
+
+#[test]
+fn http_032_las_peticiones_encadenadas_que_ya_llegaron_se_contestan() {
+    for largo in [10, 100_000] {
+        let (mut proceso, puerto) = arrancar();
+        let mut c = conectar(puerto);
+        write!(c, "POST /eco HTTP/1.1\r\nHost: a\r\nContent-Length: {largo}\r\n\r\n").unwrap();
+        thread::sleep(Duration::from_millis(200));
+        proceso.terminar();
+        let resto = "x".repeat(largo) + &"GET / HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2);
+        c.write_all(resto.as_bytes()).unwrap();
+        let mut todo = String::new();
+        c.read_to_string(&mut todo).unwrap();
+        assert_eq!(todo.matches("HTTP/1.1 200").count(), 3, "HTTP-032: las tres, tras un cuerpo de {largo}");
+        assert_eq!(todo.matches("Connection: close").count(), 1, "HTTP-032: y solo la última cierra");
+        proceso.sale_con_cero();
+    }
+}

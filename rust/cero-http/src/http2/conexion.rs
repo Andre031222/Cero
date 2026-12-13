@@ -195,7 +195,7 @@ struct EnCurso {
     cuerpo: Vec<u8>,
 }
 
-fn hay_datos(socket: &mut TcpStream, cuanto: Duration) -> bool {
+pub fn hay_datos(socket: &mut TcpStream, cuanto: Duration) -> bool {
     if socket.set_read_timeout(Some(cuanto.max(Duration::from_millis(1)))).is_err() {
         return false;
     }
