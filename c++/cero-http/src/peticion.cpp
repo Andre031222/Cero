@@ -135,8 +135,16 @@ expected<string, Rechazo> por_trozos(Lector& lector, size_t max_cuerpo) {
 
         if (tamano > max_cuerpo - cuerpo.size()) return Fallo{Rechazo::CuerpoGrande};
         if (tamano == 0) {
-            for (auto t = linea(lector); !t || !t->empty(); t = linea(lector)) {
+            for (size_t vistas = 0;; ++vistas) {
+                const auto t = linea(lector);
                 if (!t) return Fallo{t.error()};
+                if (t->empty()) break;
+                if (vistas >= kMaxCabeceras) return Fallo{Rechazo::Demasiado};
+                const auto corte = t->find(':');
+                if (corte == string::npos || !es_nombre_de_campo(string_view{*t}.substr(0, corte)) ||
+                    !es_valor_de_campo(string_view{*t}.substr(corte + 1))) {
+                    return Fallo{Rechazo::MalFormada};
+                }
             }
             return cuerpo;
         }

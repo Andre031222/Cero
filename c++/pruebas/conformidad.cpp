@@ -128,6 +128,15 @@ PRUEBA(un_cr_suelto_dentro_de_la_linea_no_se_tolera) {
     COMPRUEBA(estado("GET / HTTP/1.1\r\nHost: x\rX-A: b\r\n\r\n") == 400, "CR en medio, no");
 }
 
+PRUEBA(los_trailers_tienen_tope_y_forma) {
+    const string cabeza = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n";
+    COMPRUEBA(estado(cabeza + "T: v\r\n\r\n") == 200, "un trailer normal pasa");
+    string muchos = cabeza;
+    for (int i = 0; i < 200; ++i) muchos += "T: v\r\n";
+    COMPRUEBA(estado(muchos + "\r\n") == 431, "doscientos trailers no");
+    COMPRUEBA(estado(cabeza + "sin dos puntos\r\n\r\n") == 400, "un trailer sin forma no");
+}
+
 }
 
 PRUEBAS_MAIN
