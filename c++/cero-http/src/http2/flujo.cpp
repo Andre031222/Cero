@@ -67,6 +67,7 @@ Resultado<string> recortar(const Trama& t) {
 
 expected<optional<uint64_t>, string_view> declarado(
     const Cabeceras& cabeceras) {
+    optional<uint64_t> visto;
     for (const auto& [nombre, valor] : cabeceras) {
         if (nombre != "content-length") continue;
         uint64_t cuanto = 0;
@@ -75,9 +76,10 @@ expected<optional<uint64_t>, string_view> declarado(
         if (leido.ec != errc{} || leido.ptr != fin) {
             return unexpected{string_view{"content-length que no es un número"}};
         }
-        return cuanto;
+        if (visto && *visto != cuanto) return unexpected{string_view{"dos content-length distintos"}};
+        visto = cuanto;
     }
-    return nullopt;
+    return visto;
 }
 
 string_view recortar_blancos(string_view s) {
@@ -100,6 +102,7 @@ string_view validar(const Cabeceras& cabeceras) {
             return "nombre de campo con mayúsculas";
         }
         if (nombre.empty()) return "nombre de campo vacío";
+        if (!es_valor_de_campo(valor)) return "valor de campo con caracteres de control";
 
         if (nombre.starts_with(':')) {
             if (ya_hubo_normal) return "pseudo-campo después de un campo normal";
@@ -118,6 +121,7 @@ string_view validar(const Cabeceras& cabeceras) {
             }
         } else {
             ya_hubo_normal = true;
+            if (!es_nombre_de_campo(nombre)) return "nombre de campo fuera del token";
             if (es_de_conexion(nombre)) return "cabecera específica de conexión";
             if (nombre == "te" && recortar_blancos(valor) != "trailers") {
                 return "TE con un valor distinto de trailers";

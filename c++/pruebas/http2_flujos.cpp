@@ -971,6 +971,24 @@ PRUEBA(h2_048_el_goaway_se_puede_leer) {
               "H2-048: con su motivo");
 }
 
+
+PRUEBA(un_campo_con_caracteres_de_control_corta_el_flujo) {
+    const auto corta = [](Cabecera extra) {
+        auto s = sesion();
+        auto campos = get();
+        campos.push_back(std::move(extra));
+        return pedir(s, 1, campos, true).cortado.has_value();
+    };
+    COMPRUEBA(!corta({"x-a", "uno\tdos"}), "un valor normal pasa");
+    COMPRUEBA(corta({"x-a", "uno\r\nInyectada: si"}), "un CRLF en el valor no");
+    COMPRUEBA(corta({"x a", "v"}), "un nombre fuera del token no");
+    auto s = sesion();
+    auto campos = get();
+    campos.emplace_back("content-length", "0");
+    campos.emplace_back("content-length", "9");
+    COMPRUEBA(pedir(s, 1, campos, true).cortado.has_value(), "dos content-length distintos no");
+}
+
 }
 
 PRUEBAS_MAIN
