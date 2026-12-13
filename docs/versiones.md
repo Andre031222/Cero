@@ -356,6 +356,11 @@ servidor().get("/", lambda p: {"hola": "mundo"}).escuchar()
 - `peticion.variable(nombre)` lee una variable del patrón, o `None`.
 - `python3 -m cero.empaquetar carpeta app.pyz app` acepta un módulo como entrada, además de
   `modulo:funcion`.
+- `por_cliente`, 64 por defecto, limita las conexiones de una misma dirección; detrás de un proxy
+  hay que subirlo. `limite_json`, 1 MiB, limita lo que lee `peticion.json()`, y
+  `Memoria(maximo=100_000)`, las sesiones en memoria.
+- Un `Host` vacío o mal formado es 400, la autoridad de un destino absoluto sustituye a `Host`, y
+  una respuesta que no se puede enviar es un 500 en vez de una conexión cortada.
 - `import cero` carga toda la API: el ejemplo pasa de 23,5 a 23,8 MiB en reposo.
 
 ### PHP: el registro tiene formato propio
