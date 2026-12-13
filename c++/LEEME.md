@@ -7,7 +7,7 @@ conformidad, que son bytes sobre un socket y no saben en qué lenguaje está esc
 **Estado: hito 13, y el contrato está cubierto entero.** El framework sobre HTTP/1.1 y HTTP/2 en
 claro (h2c) por prefacio y por `Upgrade: h2c` en el mismo puerto, con control de flujo de salida,
 las defensas de HTTP/2 Bomb, middleware, manejo de fallos, contenedor de dependencias, validación y
-sesiones en disco. **23 de 23 vectores del banco**, **20 de 20 en los ataques**, **los 32 del
+sesiones en disco. **23 de 23 vectores del banco**, **21 de 21 en los ataques**, **los 32 del
 apéndice C del RFC 7541**, **145 de 146 en h2spec** —el que falta es el mismo que en Java y en
 Rust— y **los 186 requisitos aplicables**: 185 citados por una prueba y `HTTP-027`, que cubre
 `ataques.py`.
@@ -24,10 +24,10 @@ Rust— y **los 186 requisitos aplicables**: 185 citados por una prueba y `HTTP-
 | 8 | HTTP/2 · HPACK | `H2-015`, `H2-016`, `H2-033`, `H2-039` · 20 pruebas con los vectores del RFC |
 | 9 | HTTP/2 · flujos y h2c | la máquina de estados y el conductor · h2spec 138 de 146 · 50 pruebas |
 | 10 | HTTP/2 · control de flujo de salida | `H2-040`, `H2-041` · h2spec 145 de 146 · 13 pruebas, y 6 de robustez |
-| 11 | Plazos, topes y HTTP/2 Bomb | `H2-050`–`H2-055`, `HTTP-024`–`HTTP-026` · 18 de 21 en `ataques.py` · 11 pruebas |
+| 11 | Plazos, topes y HTTP/2 Bomb | `H2-050`–`H2-055`, `HTTP-024`–`HTTP-026` · 21 de 21 en `ataques.py` · 11 pruebas |
 | 12 | Ruteo, fallos, dependencias y validación | `RUT-014`–`RUT-031`, `RUT-035`, `SEG-027`, `SEG-028` · 24 pruebas |
 | 13 | Sesiones en disco, y `cero-data` | `SES-012` entre almacenes que no comparten memoria · 182 de 182 · 8 pruebas |
-| 14 | Cierre, puerto y parada | `HTTP-029`–`HTTP-032` · 20 de 20 en `ataques.py` · **186 de 186** · 7 pruebas |
+| 14 | Cierre, puerto y parada | `HTTP-029`–`HTTP-032` · 21 de 21 en `ataques.py` · **186 de 186** · 7 pruebas |
 
 ## Empezar en C++
 

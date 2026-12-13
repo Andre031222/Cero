@@ -112,9 +112,9 @@ Tres principios:
 |---|---|---|---|---|---|
 | [Java](java/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
 | [Rust](rust/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
-| [C++](c++/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 183 de 186 aplicables, faltan `HTTP-030` a `HTTP-032` |
+| [C++](c++/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
 | [Python](python/) | en marcha | 23 de 23 | 9 de 13, sin HTTP/2 | todavía no | 122 citados; faltan `HTTP-029` a `HTTP-032` y los 61 de HTTP/2 |
-| [PHP](php/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 186 de 189 aplicables, faltan `HTTP-030` a `HTTP-032` |
+| [PHP](php/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
 | [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 52 citados en pruebas |

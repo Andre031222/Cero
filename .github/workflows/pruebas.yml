@@ -342,9 +342,6 @@ jobs:
           echo "$N requisitos distintos"
           if [ "$N" -lt 189 ]; then
             echo "::error::Las pruebas de PHP citan $N requisitos; son 189, todos los aplicables."
-
-          if [ "$N" -lt 178 ]; then
-            echo "::error::Las pruebas de PHP citan $N requisitos; son 178, todos los aplicables."
             exit 1
           fi
 

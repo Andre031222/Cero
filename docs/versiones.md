@@ -334,7 +334,7 @@ continua y en `./cero verificar`. La aplicación se arma con funciones del espac
   `never` a `void`. El margen es `plazos(apagado:)`, 10 s. Necesita `pcntl`; sin ella, `SIGTERM` corta en el
   acto y el servidor lo avisa al arrancar.
 
-Pasa los 20 ataques y cita 189 requisitos, en 469 pruebas.
+Pasa los 21 ataques y cita 189 requisitos, en 469 pruebas.
 
 ### PHP: el registro tiene formato propio
 

@@ -74,9 +74,9 @@ spec/                 el contrato — manda en lo que cubre
 spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
 rust/                 segunda implementación · 188 de 188 aplicables
-c++/                  tercera implementación · 183 de 186 aplicables
+c++/                  tercera implementación · los 186 aplicables
 python/               cuarta implementación · en marcha, sin HTTP/2
-php/                  quinta implementación · 186 de 189 aplicables
+php/                  quinta implementación · los 189 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 csharp/               séptima implementación · en marcha, hito 1, sin HTTP/2
 typescript/           octava implementación · en marcha, hito 1, sin HTTP/2
@@ -94,9 +94,9 @@ igual de ciego.
 |---|---|---|---|---|
 | `java/` | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
 | `rust/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
-| `c++/` | 23 de 23 | 18 de 21 | 145 de 146 | 183 de 186 aplicables, faltan `HTTP-030` a `HTTP-032` |
+| `c++/` | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
 | `python/` | 23 de 23 | 9 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 122 citados en pruebas |
-| `php/` | 23 de 23 | 18 de 21 | 145 de 146 | 186 de 189 aplicables, faltan `HTTP-030` a `HTTP-032` |
+| `php/` | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | `go/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 48 citados en pruebas |
 | `csharp/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
 | `typescript/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 52 citados en pruebas |

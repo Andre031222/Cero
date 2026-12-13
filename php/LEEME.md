@@ -8,7 +8,7 @@ responde.
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
-**23 de 23 vectores del banco**, 20 de 20 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
+**23 de 23 vectores del banco**, 21 de 21 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
 TLS, 469 pruebas propias y 189 requisitos citados en ellas, todos los aplicables. El framework
 son 27 archivos y 6 382 líneas en `cero/`; las pruebas, 24 archivos y 7 184 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
@@ -282,7 +282,7 @@ y el manejador por defecto se comportan igual en los dos protocolos.
 | Juez | Resultado |
 |---|---|
 | h2spec 2.6 | **146 tests, 145 passed, 0 skipped, 1 failed**, el mismo que Java, Rust y C++ |
-| `ataques.py` sin `--solo-http1` | **20 de 20**, los ocho de HTTP/2 y los doce de HTTP/1.1 |
+| `ataques.py` sin `--solo-http1` | **21 de 21**, los ocho de HTTP/2 y los trece de HTTP/1.1 |
 | banco | 23 de 23, sin cambios |
 | requisitos | `H2-001`–`H2-061`, los 61: `H2-001`–`H2-055` en `prueba_http2.php` y `prueba_hpack.php`, `H2-056`–`H2-061` en `prueba_h2c.php` y `H2-059` también en `prueba_tls.php` |
 
