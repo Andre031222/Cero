@@ -42,7 +42,8 @@ proceso ni se anota: `servidor.avisar` recibe solo el verbo, el patrón y la cla
 stderr. El camino no se anota, porque puede llevar datos personales.
 
 `escuchar()` atiende en `127.0.0.1`, en el puerto de la variable `PUERTO` o en el 8080, y devuelve
-una promesa con el puerto; un `PUERTO` que no es un número de 0 a 65535 lanza `RangeError`.
+una promesa con el puerto; un `PUERTO` que no son solo dígitos, de 1 a 65535, lanza un `RangeError` que
+lo nombra, también vacío (`HTTP-031`).
 `escuchar(puerto)` usa otro, y con `.direccion("0.0.0.0")` atiende en todas las interfaces. No
 hace falta `await`: si el puerto está ocupado, lo escribe en stderr y deja `process.exitCode` en 1,
 así que el proceso termina con error aunque nadie espere la promesa.
@@ -185,7 +186,8 @@ node conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
 `conforme.ts` es el servidor del banco: `/` y `/eco` como pide
 [`spec/banco/LEEME.md`](../spec/banco/LEEME.md), más `/grande` y `/descarga` para cuando haya
 HTTP/2. Con un segundo argumento, el plazo en milisegundos, usa ese plazo de espera y el doble de
-inactividad, y con 0 o un negativo sale con 2 sin escuchar.
+inactividad, y con 0 o un negativo sale con 2 sin escuchar. Sin argumentos llama a `escuchar()`,
+que toma el puerto de `PUERTO`.
 
 Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 
@@ -193,7 +195,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 49: `HTTP-001` a `HTTP-027`, `HTTP-029`, `HTTP-030`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 50: `HTTP-001` a `HTTP-027`, `HTTP-029` a `HTTP-031`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y

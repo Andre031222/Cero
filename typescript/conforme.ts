@@ -1,6 +1,6 @@
 import { servidor as crear, type Servidor } from "./cero/indice.ts"
 
-const [puerto = "8777", plazo] = process.argv.slice(2)
+const [puerto, plazo] = process.argv.slice(2)
 const ajustes = plazo === undefined ? {} : { espera: Number(plazo), inactividad: 2 * Number(plazo) }
 
 let servidor: Servidor
@@ -26,4 +26,4 @@ servidor
     return "ok"
   })
 
-console.error(`cero escucha en 127.0.0.1:${await servidor.escuchar(Number(puerto))}`)
+console.error(`cero escucha en 127.0.0.1:${await (puerto === undefined ? servidor.escuchar() : servidor.escuchar(Number(puerto)))}`)

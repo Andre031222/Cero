@@ -96,7 +96,9 @@ function despedir(socket: Socket, espera = 1000) {
 function puertoDelEntorno(): number {
   const texto = process.env["PUERTO"] ?? "8080"
   const puerto = Number(texto)
-  if (!/^[0-9]+$/.test(texto) || puerto > 65535) throw new RangeError(`PUERTO tiene que ser un número de 0 a 65535, y es ${texto}`)
+  if (!/^[0-9]+$/.test(texto) || puerto < 1 || puerto > 65535) {
+    throw new RangeError(`PUERTO tiene que ser un número de 1 a 65535, y es ${JSON.stringify(texto)}`)
+  }
   return puerto
 }
 

@@ -139,20 +139,23 @@ test("RUT-019 devolver una lista también es JSON", async () => {
   assert.equal(r.cuerpo.toString(), '[1,"dos"]')
 })
 
-test("escuchar() sin puerto toma PUERTO y atiende en 127.0.0.1", async () => {
+test("HTTP-031 escuchar() sin puerto toma PUERTO, atiende en 127.0.0.1 y no arranca con uno malo", async () => {
   const antes = process.env["PUERTO"]
   try {
-    process.env["PUERTO"] = "0"
+    const libre = servidor()
+    const puerto = await libre.escuchar(0)
+    await libre.cerrar()
+    process.env["PUERTO"] = String(puerto)
     const s = servidor().get("/", () => "ok")
-    const puerto = await s.escuchar()
+    assert.equal(await s.escuchar(), puerto)
     try {
       assert.equal((await pedir(puerto, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")).estado, 200)
     } finally {
       await s.cerrar()
     }
-    for (const malo of ["abc", "-1", "70000", ""]) {
+    for (const malo of ["abc", "+8080", " 8080", "8080 ", "8080\n", "0", "-1", "65536", "1e3", "0x50", "", "٨٠٨٠"]) {
       process.env["PUERTO"] = malo
-      assert.throws(() => servidor().escuchar(), RangeError, malo)
+      assert.throws(() => servidor().escuchar(), { name: "RangeError", message: /PUERTO/ }, JSON.stringify(malo))
     }
   } finally {
     if (antes === undefined) delete process.env["PUERTO"]
