@@ -43,7 +43,7 @@ impl Limites {
     }
 }
 
-const TROZO: usize = 16 * 1024;
+const TROZO: usize = 1 << 20;
 const PIEZA: usize = 4 * 1024;
 
 pub fn mandar_todo(socket: &mut TcpStream, datos: &[u8], plazos: &Plazos) -> io::Result<()> {

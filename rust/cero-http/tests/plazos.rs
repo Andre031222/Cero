@@ -12,6 +12,7 @@ use cero_http::http2::trama::{
 };
 use cero_http::http2::{self, Ajustes, Error, Trama};
 use cero_http::peticion::{self, Rechazo};
+use cero_http::socket::mandar_todo;
 use cero_http::{Limites, Peticion, Plazos, Respuesta, Servidor};
 
 const GET_RAIZ: [u8; 3] = [0x82, 0x86, 0x84];
@@ -395,6 +396,25 @@ fn http_029_http_1_0_con_transfer_encoding_cierra() {
     thread::spawn(move || servidor(Plazos::default()).post("/", |_| "hola").puerto(puerto).escuchar());
     let trozos = "POST / HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n";
     assert_eq!(respuestas_a(puerto, &trozos.repeat(2)), 1, "HTTP-029: pide keep-alive y se cierra igual");
+}
+
+#[test]
+fn http_030_una_respuesta_avanza_un_mib_por_plazo() {
+    let oyente = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut lento = TcpStream::connect(oyente.local_addr().unwrap()).unwrap();
+    let (mut socket, _) = oyente.accept().unwrap();
+    let lector = thread::spawn(move || {
+        let mut hueco = vec![0u8; 32 << 10];
+        while lento.read(&mut hueco).is_ok_and(|n| n > 0) {
+            thread::sleep(ms(50));
+        }
+    });
+    let empezo = Instant::now();
+    let cortada = mandar_todo(&mut socket, &vec![b'x'; 6 << 20], &plazos(1_000, 30_000));
+    assert!(cortada.is_err(), "HTTP-030: a 640 KiB/s no se llega a 1 MiB por segundo");
+    assert!(empezo.elapsed() < ms(6_000), "HTTP-030: y se corta sin esperar a la respuesta entera");
+    drop(socket);
+    lector.join().unwrap();
 }
 
 #[test]

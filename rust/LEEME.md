@@ -102,12 +102,12 @@ dejaba al hilo que escribía parado en `write_all` con la respuesta entera en me
 reservaba entero sin tope.
 
 - **`Plazos`** (`socket.rs`), lo mismo que en C++: `sin_avance` (30 s sin mover un octeto),
-  `escritura` (60 s por cada 16 KiB) e `inactividad` (120 s). `Servidor::plazos` los cambia y
+  `escritura` (60 s por cada MiB, `HTTP-030`) e `inactividad` (120 s). `Servidor::plazos` los cambia y
   `escuchar` se niega a arrancar con uno a cero (`HTTP-025`); uno negativo no se puede escribir,
   porque `Duration` no lo admite, así que el `-1` de `ataques.py` lo rechaza el `conforme` al
   leer el argumento y no la biblioteca. `Limites` lleva el presupuesto de respuestas en vuelo
   (32 MiB) y el tope del cuerpo (10 MiB), con la misma regla: a cero no arranca. `mandar_todo` escribe en piezas de 4 KiB contra un plazo total por
-  cada 16 KiB, porque el de `set_write_timeout` vuelve a empezar cada vez que el cliente lee algo.
+  cada MiB o lo que falte, porque el de `set_write_timeout` vuelve a empezar cada vez que el cliente lee algo.
 - **HTTP/1.1** espera la siguiente petición `inactividad` y cierra sin responder (`HTTP-024`).
 - **`Servidor::direccion`**: por defecto `127.0.0.1`. El servidor del banco y las pruebas escuchan
   ahí también porque en macOS un comodín con `SO_REUSEADDR` —que `std` pone siempre— comparte
