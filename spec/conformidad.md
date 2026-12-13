@@ -111,8 +111,9 @@ ve ahí, y no por eso deja de estar mal. El presupuesto lo mide pidiendo con esa
 quien lee lo justo para que cada escritura termine a tiempo sostiene la respuesta, y la conexión,
 durante horas. Se pide un ritmo y no un plazo total proporcional al tamaño porque una respuesta
 que se genera mientras sale no sabe todavía cuánto ocupa. El banco lo comprueba con `/descarga`,
-32 MiB leídos a unos 256 KiB/s durante 4 s: con el plazo de un segundo del banco, el ritmo mínimo
-es de 1 MiB/s, y la respuesta tiene que cortarse.
+32 MiB leídos a 512 KiB/s durante 5 s: con el plazo de un segundo del banco, el ritmo mínimo
+es de 1 MiB/s, y la respuesta tiene que cortarse. Se lee a la mitad del mínimo y no más despacio
+para que un servidor que solo pide 16 o 64 KiB por plazo no pase por bueno.
 
 ## Persistencia
 

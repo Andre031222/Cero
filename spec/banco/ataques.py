@@ -585,9 +585,9 @@ def http_029(puerto: int):
 
 
 def http_030(puerto: int):
-    total = 32 << 20
+    total, ritmo = 32 << 20, (1 << 19) / PLAZO
     with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)
         s.settimeout(30)
         s.connect(("127.0.0.1", puerto))
         pedida = time.monotonic()
@@ -596,13 +596,14 @@ def http_030(puerto: int):
         if not cabeza.startswith(b"HTTP/1.1 200"):
             return False, f"/descarga no empieza: {cabeza[:60]!r}"
         recibidos = len(cabeza)
-        hasta = time.monotonic() + 4 * PLAZO
+        desde = time.monotonic()
         s.settimeout(10)
         try:
-            while trozo := s.recv(16384 if time.monotonic() < hasta else 1 << 16):
+            while trozo := s.recv(1 << 14):
                 recibidos += len(trozo)
-                if time.monotonic() < hasta:
-                    time.sleep(PLAZO / 16)
+                toca = desde + recibidos / ritmo
+                if time.monotonic() < desde + 5 * PLAZO:
+                    time.sleep(max(0, toca - time.monotonic()))
         except socket.timeout:
             return False, f"se queda parada con {recibidos >> 10} KiB de {total >> 10} y la conexión abierta"
         except OSError:
@@ -611,7 +612,7 @@ def http_030(puerto: int):
     if tardo < PLAZO:
         return False, f"se corta a los {tardo:.1f} s con {recibidos >> 10} KiB, antes de que pase un plazo"
     ok = recibidos < total
-    return ok, (f"lee unos 256 KiB/s durante {4 * PLAZO:.0f} s y después deprisa: "
+    return ok, (f"lee 512 KiB por plazo durante {5 * PLAZO:.0f} s y después deprisa: "
                 f"{'se corta' if ok else 'sale entera'} con {recibidos >> 10} KiB de {total >> 10}")
 
 
