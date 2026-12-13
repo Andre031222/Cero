@@ -30,12 +30,15 @@
 #include "cero/formato.hpp"
 #include "cero/http2/flujo.hpp"
 #include "cero/http2/ventanas.hpp"
+#include "cero/parada.hpp"
 #include "cero/socket.hpp"
 
 using namespace std;
 
 namespace cero::http2 {
 namespace {
+
+constexpr chrono::milliseconds kPaso{20};
 
 class Salida {
 public:
@@ -303,13 +306,13 @@ size_t DesdeSocket::leer(char* destino, size_t cuantos) {
     return copiados;
 }
 
-bool DesdeSocket::esperar(chrono::milliseconds cuanto) {
+bool DesdeSocket::esperar(chrono::milliseconds cuanto, bool hasta_la_parada) {
     if (i_ < tengo_) return true;
-    pollfd mira{descriptor_, POLLIN, 0};
+    pollfd mira[] = {{descriptor_, POLLIN, 0}, {hasta_la_parada ? aviso_de_parada() : -1, POLLIN, 0}};
     while (true) {
-        const int listo = poll(&mira, 1, static_cast<int>(cuanto.count()));
+        const int listo = poll(mira, 2, static_cast<int>(cuanto.count()));
         if (listo < 0 && errno == EINTR) continue;
-        return listo != 0;
+        return listo < 0 || mira[0].revents != 0;
     }
 }
 
@@ -460,11 +463,20 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
         return comun->en_vuelo > 0;
     };
     auto ociosa_desde = chrono::steady_clock::now();
+    optional<uint32_t> tope;
+    bool a_medias = false;
     bool seguir = true;
     while (seguir && !comun->calma) {
+        const bool parando = parada_pedida();
+        if (parando && !tope && !a_medias) {
+            tope = sesion.ultimo();
+            salida.mandar({Trama::goaway(*tope, Error::Ninguno)});
+        }
+        if (tope && en_curso.empty() && !ocupada()) break;
         const auto queda = chrono::duration_cast<chrono::milliseconds>(
             ociosa_desde + plazos.inactividad - chrono::steady_clock::now());
-        if (!entrada.esperar(max(queda, chrono::milliseconds{0}))) {
+        if (!entrada.esperar(clamp(queda, 0ms, parando ? kPaso : max(queda, 0ms)), !parando)) {
+            if (parada_pedida() && queda > kPaso) continue;
             if (ocupada()) {
                 ociosa_desde = chrono::steady_clock::now();
                 continue;
@@ -480,6 +492,7 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
             break;
         }
         if (comun->calma) break;
+        if (t->tipo == kHeaders || t->tipo == kContinuation) a_medias = !(t->banderas & kFinCabeceras);
         if (t->tipo == kHeaders || t->tipo == kContinuation || t->tipo == kData) {
             ociosa_desde = chrono::steady_clock::now();
         }
@@ -521,6 +534,11 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
                     } else if constexpr (is_same_v<A, Reajustar>) {
                         if (!ventanas.reajustar(a.delta)) desbordada();
                     } else if constexpr (is_same_v<A, Peticion>) {
+                        if (tope && a.flujo > *tope) {
+                            salida.mandar({Trama::rst(a.flujo, Error::Rechazado)});
+                            sesion.desechar(a.flujo);
+                            return;
+                        }
                         if (anuncia_de_mas(a.cabeceras, limites.cuerpo)) return cuerpo_de_mas(a.flujo);
                         ventanas.abrir(a.flujo);
                         en_curso[a.flujo] = EnCurso{std::move(a.cabeceras), {}};

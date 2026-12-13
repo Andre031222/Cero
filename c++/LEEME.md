@@ -7,9 +7,9 @@ conformidad, que son bytes sobre un socket y no saben en qué lenguaje está esc
 **Estado: hito 13, y el contrato está cubierto entero.** El framework sobre HTTP/1.1 y HTTP/2 en
 claro (h2c) por prefacio y por `Upgrade: h2c` en el mismo puerto, con control de flujo de salida,
 las defensas de HTTP/2 Bomb, middleware, manejo de fallos, contenedor de dependencias, validación y
-sesiones en disco. **23 de 23 vectores del banco**, **18 de 21 en los ataques**, **los 32 del
+sesiones en disco. **23 de 23 vectores del banco**, **20 de 20 en los ataques**, **los 32 del
 apéndice C del RFC 7541**, **145 de 146 en h2spec** —el que falta es el mismo que en Java y en
-Rust— y **los 182 requisitos aplicables**: 181 citados por una prueba y `HTTP-027`, que cubre
+Rust— y **los 186 requisitos aplicables**: 185 citados por una prueba y `HTTP-027`, que cubre
 `ataques.py`.
 
 | Hito | Qué cubre | Estado |
@@ -26,7 +26,8 @@ Rust— y **los 182 requisitos aplicables**: 181 citados por una prueba y `HTTP-
 | 10 | HTTP/2 · control de flujo de salida | `H2-040`, `H2-041` · h2spec 145 de 146 · 13 pruebas, y 6 de robustez |
 | 11 | Plazos, topes y HTTP/2 Bomb | `H2-050`–`H2-055`, `HTTP-024`–`HTTP-026` · 18 de 21 en `ataques.py` · 11 pruebas |
 | 12 | Ruteo, fallos, dependencias y validación | `RUT-014`–`RUT-031`, `RUT-035`, `SEG-027`, `SEG-028` · 24 pruebas |
-| 13 | Sesiones en disco, y `cero-data` | `SES-012` entre almacenes que no comparten memoria · **182 de 182** · 8 pruebas |
+| 13 | Sesiones en disco, y `cero-data` | `SES-012` entre almacenes que no comparten memoria · 182 de 182 · 8 pruebas |
+| 14 | Cierre, puerto y parada | `HTTP-029`–`HTTP-032` · 20 de 20 en `ataques.py` · **186 de 186** · 7 pruebas |
 
 ## Empezar en C++
 
@@ -88,9 +89,8 @@ sin socket.
 
 ## Cuántos requisitos citan las pruebas
 
-La cuenta que hace la integración continua, desde `c++/`: **181** requisitos distintos, que son
-todos los aplicables salvo cinco: `HTTP-027` y `HTTP-029`, que no los cita ninguna prueba y los cubre `ataques.py`, y
-`HTTP-030` a `HTTP-032`, que C++ todavía no cumple.
+La cuenta que hace la integración continua, desde `c++/`: **185** requisitos distintos, que son
+todos los aplicables salvo `HTTP-027`, que no lo cita ninguna prueba y lo cubre `ataques.py`.
 
 El contrato tiene 194. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
 él mismo. Otros siete se retiran por no poderse observar desde fuera, y aquí no se citan:
@@ -392,6 +392,14 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   para que ninguna llamada a `send` pueda durar más que eso. En macOS el plazo de `send` se reinicia
   dentro de la misma llamada con cada avance; un `send` grande no vencería nunca. Si no se puede
   crear el hilo de una conexión, se cierra esa conexión y el servidor sigue.
+- **`parada.hpp`.** `escuchar()` atiende `SIGTERM` (`HTTP-032`). El manejador solo anota la parada
+  y escribe un octeto en una tubería, que es lo que permite una señal; el bucle de `accept`, y cada
+  conexión que espera su siguiente petición, esperan con `poll` en el socket y en esa tubería, así
+  que se enteran al momento. Se deja de aceptar, se cierran las conexiones ociosas, lo que ya se
+  estaba leyendo o atendiendo termina y sale con `Connection: close`, y en h2 va un `GOAWAY
+  NO_ERROR` con el último flujo admitido y los nuevos reciben `REFUSED_STREAM`. `escuchar()`
+  devuelve 0 en cuanto acaba todo; si pasa el margen (`Plazos::apagado`, 10 s) con algo en marcha,
+  el proceso sale con 0 sin volver, porque volver destruiría el `Servidor` que esos hilos usan.
 - **`Servidor::direccion`.** Por defecto se escucha en `127.0.0.1`: abrir la máquina a la red es
   una decisión, no un descuido. Además, en macOS `SO_REUSEADDR` deja que un socket comodín
   comparta puerto con otro proceso que escucha en la dirección concreta. Admite lo mismo que

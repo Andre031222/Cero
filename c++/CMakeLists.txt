@@ -18,6 +18,7 @@ add_library(cero-http
     cero-http/src/observabilidad.cpp
     cero-http/src/seguridad.cpp
     cero-http/src/sesion.cpp
+    cero-http/src/parada.cpp
     cero-http/src/peticion.cpp
     cero-http/src/respuesta.cpp
     cero-http/src/ruta.cpp

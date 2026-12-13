@@ -25,7 +25,7 @@ public:
     int octeto() override;
     std::size_t leer(char* destino, std::size_t cuantos) override;
     bool asomar(std::string_view prefijo);
-    bool esperar(std::chrono::milliseconds cuanto);
+    bool esperar(std::chrono::milliseconds cuanto, bool hasta_la_parada = true);
     int descriptor() const { return descriptor_; }
 
 private:

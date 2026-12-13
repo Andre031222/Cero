@@ -1,7 +1,9 @@
 #include "cero/servidor.hpp"
 
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -12,6 +14,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <expected>
@@ -29,6 +32,7 @@
 #include "cero/formato.hpp"
 #include "cero/http2/conexion.hpp"
 #include "cero/http2/trama.hpp"
+#include "cero/parada.hpp"
 #include "cero/socket.hpp"
 
 using namespace std;
@@ -398,6 +402,8 @@ Respuesta Servidor::rematar(Respuesta r, const Peticion& p, string_view camino,
 
 namespace {
 
+constexpr int kCola = 128;
+
 int abrir_oyente(const string& direccion, unsigned short puerto) {
     addrinfo pista{};
     pista.ai_family = AF_UNSPEC;
@@ -420,7 +426,7 @@ int abrir_oyente(const string& direccion, unsigned short puerto) {
         }
         const int si = 1;
         setsockopt(oyente, SOL_SOCKET, SO_REUSEADDR, &si, sizeof si);
-        if (enlazar(oyente, a->ai_addr, a->ai_addrlen) == 0 && listen(oyente, 128) == 0) break;
+        if (enlazar(oyente, a->ai_addr, a->ai_addrlen) == 0 && listen(oyente, kCola) == 0) break;
         error = errno;
         close(oyente);
         oyente = -1;
@@ -444,6 +450,11 @@ optional<unsigned short> puerto_de_entorno() {
     return nullopt;
 }
 
+bool hay_conexion(int oyente) {
+    pollfd mira[] = {{oyente, POLLIN, 0}, {aviso_de_parada(), POLLIN, 0}};
+    return poll(mira, 2, -1) > 0 && mira[0].revents != 0;
+}
+
 string quien_es(const sockaddr_storage& quien, socklen_t cuanto) {
     char texto[NI_MAXHOST] = {};
     if (getnameinfo(reinterpret_cast<const sockaddr*>(&quien), cuanto, texto, sizeof texto,
@@ -459,6 +470,7 @@ void Servidor::conversar(int cliente, const string& desde, Plazos plazos, Limite
     plazo_de_lectura(cliente, plazos.inactividad);
     http2::DesdeSocket lector{cliente};
     const http2::Atender atender = [this, &desde](const Peticion& p) { return responder(p, desde); };
+    if (!lector.esperar(plazos.inactividad)) return;
     if (lector.asomar(http2::kPreambulo)) {
         http2::servir(lector, http2::Ajustes{}, atender, nullopt, plazos, limites);
         return;
@@ -474,9 +486,9 @@ void Servidor::conversar(int cliente, const string& desde, Plazos plazos, Limite
             http2::servir(lector, http2::Ajustes{}, atender, std::move(*peticion), plazos, limites);
             return;
         }
-        const bool cerrar = peticion->version == "HTTP/1.0" ||
-                            contiene_token(peticion->cabecera("connection").value_or(""), "close");
         const auto respuesta = responder(*peticion, desde);
+        const bool cerrar = parada_pedida() || peticion->version == "HTTP/1.0" ||
+                            contiene_token(peticion->cabecera("connection").value_or(""), "close");
         const bool cabeza = peticion->metodo == "HEAD";
         if (!mandar_todo(cliente, escribir(respuesta, cabeza, cerrar), plazos) || cerrar) return;
     }
@@ -493,16 +505,28 @@ int Servidor::escuchar(optional<unsigned short> elegido) const {
     }
     const auto puerto = elegido ? elegido : puerto_de_entorno();
     if (!puerto) return 1;
+    if (!atender_sigterm()) {
+        aviso("cero · no se puede atender SIGTERM: {}", strerror(errno));
+        return 1;
+    }
     const int oyente = abrir_oyente(direccion_, *puerto);
     if (oyente < 0) return 1;
+    fcntl(oyente, F_SETFL, O_NONBLOCK);
     linea("cero · escuchando en :{}", *puerto);
 
     const auto vivas = make_shared<atomic<size_t>>(0);
-    while (true) {
+    for (int en_cola = kCola; en_cola > 0;) {
+        const bool hay = hay_conexion(oyente);
+        if (parada_pedida()) --en_cola;
+        if (!hay) {
+            if (parada_pedida()) break;
+            continue;
+        }
         sockaddr_storage quien{};
         auto cuanto = static_cast<socklen_t>(sizeof quien);
         const int cliente = accept(oyente, reinterpret_cast<sockaddr*>(&quien), &cuanto);
         if (cliente < 0) continue;
+        fcntl(cliente, F_SETFL, 0);
         const auto desde = quien_es(quien, cuanto);
         sin_sigpipe(cliente);
         try {
@@ -521,6 +545,14 @@ int Servidor::escuchar(optional<unsigned short> elegido) const {
             close(cliente);
         }
     }
+    close(oyente);
+    const auto hasta = chrono::steady_clock::now() + plazos_.apagado;
+    while (*vivas > 0 && chrono::steady_clock::now() < hasta) this_thread::sleep_for(10ms);
+    if (*vivas > 0) {
+        fflush(stdout);
+        _Exit(0);
+    }
+    return 0;
 }
 
 }

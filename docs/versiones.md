@@ -552,6 +552,16 @@ cliente que esperaba el cierre se quedaba hasta el plazo de inactividad. `HTTP-0
 vector en `ataques.py`; C++ y Rust ya lo cumplen. Con `HTTP-029` a `HTTP-032`, el contrato pasa de 183
 requisitos a 194.
 
+### C++: cierre, puerto y parada (`HTTP-029` a `HTTP-032`)
+
+- Una prueba fija que HTTP/1.0 con `Transfer-Encoding` cierra la conexión aunque pida `keep-alive`.
+- Una respuesta de HTTP/1.1 tiene que avanzar 1 MiB, o lo que le falte, por plazo de escritura.
+  Antes bastaban 16 KiB, y un lector de unos 500 KiB/s la sostenía.
+- **`PUERTO` que no vale ya no arranca:** `escuchar()` lo dice en stderr y devuelve 1. Antes se
+  convertía en 8080 sin avisar. El servidor de conformidad sin argumentos llama a `escuchar()`.
+- **`SIGTERM` para con margen:** termina lo empezado, en HTTP/1.1 y en h2, y `escuchar()` devuelve 0.
+  `Plazos` gana el campo `apagado`, 10 s por defecto.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
