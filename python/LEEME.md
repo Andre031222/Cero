@@ -178,14 +178,13 @@ Un hilo por conexión significa que un cliente lento retiene un hilo, así que l
 de la decisión y no un detalle. Todos se ajustan al construir el servidor:
 
 ```python
-servidor(maximo_conexiones=256, por_cliente=64, espera=30, plazo_cabecera=10, plazo_cuerpo=60,
+servidor(maximo_conexiones=256, espera=30, plazo_cabecera=10, plazo_cuerpo=60,
          inactividad=10, limite_cuerpo=10 * 1024 * 1024, limite_json=1024 * 1024)
 ```
 
 | Límite | Defecto | Qué corta |
 |---|---|---|
 | `maximo_conexiones` | 256 | la siguiente recibe 503, y se lee lo que mandó antes de cerrar |
-| `por_cliente` | 64 | las conexiones de una misma dirección; la siguiente recibe 503. Detrás de un proxy todas llegan de la suya: hay que subirlo hasta `maximo_conexiones` |
 | `plazo_cabecera` | 10 s | la línea de petición y las cabeceras, **en total**: 408 |
 | `plazo_cuerpo` | 60 s | el cuerpo entero, en total: 408 |
 | `espera` | 30 s | cada lectura suelta, y cada escritura de la respuesta |
@@ -193,7 +192,7 @@ servidor(maximo_conexiones=256, por_cliente=64, espera=30, plazo_cabecera=10, pl
 | `limite_cuerpo` | 10 MiB | 413 y cierre, sin que corra la acción (`HTTP-026`) |
 | `limite_json` | 1 MiB | `peticion.json()` de un cuerpo mayor: 413 |
 
-Un valor de 0 o negativo en cualquiera de los ocho es un `ValueError` al construir el servidor
+Un valor de 0 o negativo en cualquiera de los siete es un `ValueError` al construir el servidor
 (`HTTP-025`): en un socket, 0 querría decir «sin plazo», y en una cuenta atrás, «ya pasó».
 `python3 -m cero.conforme <puerto> <plazo en ms>` usa ese plazo como `espera` y el doble como
 `inactividad`, que es como lo arranca `ataques.py`, y con un plazo de 0 o negativo sale con 2 sin

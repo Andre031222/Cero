@@ -41,11 +41,11 @@ class _Plazo(io.RawIOBase):
 
 class Servidor:
 
-    def __init__(self, *, maximo_conexiones=256, por_cliente=64, espera=30, plazo_cabecera=10,
+    def __init__(self, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
                  plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO, limite_json=LIMITE_JSON,
                  en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
                  limitador=None, registro=None, metricas=None, acceso=None):
-        _positivos(maximo_conexiones=maximo_conexiones, por_cliente=por_cliente, espera=espera,
+        _positivos(maximo_conexiones=maximo_conexiones, espera=espera,
                    plazo_cabecera=plazo_cabecera, plazo_cuerpo=plazo_cuerpo,
                    inactividad=inactividad, limite_cuerpo=limite_cuerpo, limite_json=limite_json,
                    en_vuelo=en_vuelo)
@@ -71,9 +71,6 @@ class Servidor:
         self.cupo = threading.BoundedSemaphore(maximo_conexiones)
         self.obreros = threading.BoundedSemaphore(4 * maximo_conexiones)
         self.rechazos = threading.BoundedSemaphore(16)
-        self.por_cliente = por_cliente
-        self.abiertas = {}
-        self.candado = threading.Lock()
         self.capas = []
         self.cadena = self._despachar
         self.manejadores = {}
@@ -240,44 +237,20 @@ class Servidor:
                 sumidero.cerrar()
 
     def _repartir(self, conexion):
-        try:
-            cliente = conexion.getpeername()[0]
-        except OSError:
-            conexion.close()
-            return
-        if not self._entrar(cliente):
-            self._despedir(conexion, "demasiadas conexiones desde esta dirección")
-            return
         if not self.cupo.acquire(blocking=False):
-            self._salir(cliente)
-            self._despedir(conexion, "demasiadas conexiones")
+            self._despedir(conexion)
             return
         try:
-            threading.Thread(target=self._atender, args=(conexion, cliente), daemon=True).start()
+            threading.Thread(target=self._atender, args=(conexion,), daemon=True).start()
         except RuntimeError:
             self.cupo.release()
-            self._salir(cliente)
             conexion.close()
 
-    def _entrar(self, cliente):
-        with self.candado:
-            if self.abiertas.get(cliente, 0) >= self.por_cliente:
-                return False
-            self.abiertas[cliente] = self.abiertas.get(cliente, 0) + 1
-            return True
-
-    def _salir(self, cliente):
-        with self.candado:
-            if self.abiertas[cliente] == 1:
-                del self.abiertas[cliente]
-            else:
-                self.abiertas[cliente] -= 1
-
-    def _despedir(self, conexion, motivo):
+    def _despedir(self, conexion):
         if not self.rechazos.acquire(blocking=False):
             conexion.close()
             return
-        respuesta = self._blindar(texto(503, motivo))
+        respuesta = self._blindar(texto(503, "demasiadas conexiones"))
 
         def despedida():
             try:
@@ -290,8 +263,9 @@ class Servidor:
             self.rechazos.release()
             conexion.close()
 
-    def _atender(self, conexion, cliente):
+    def _atender(self, conexion):
         try:
+            cliente = conexion.getpeername()[0]
             reloj = _Plazo(conexion, self.espera)
             with io.BufferedReader(reloj) as entrada:
                 seguir = self._una(conexion, reloj, entrada, cliente, True)
@@ -302,7 +276,6 @@ class Servidor:
         finally:
             conexion.close()
             self.cupo.release()
-            self._salir(cliente)
 
     def _ociosa(self, reloj, entrada):
         reloj.espera = self.inactividad

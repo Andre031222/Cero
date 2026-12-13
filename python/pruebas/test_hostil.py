@@ -318,20 +318,6 @@ class Agotamiento(unittest.TestCase):
                     colgada.close()
             self.assertLess(time.monotonic() - inicio, 1)
 
-    def test_una_direccion_no_se_queda_con_todas_las_conexiones(self):
-        servidor, hilo = arrancar(por_cliente=2)
-        self.addCleanup(hilo.join, 5)
-        self.addCleanup(servidor.cerrar)
-        primera = socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5)
-        with socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5):
-            time.sleep(0.2)
-            estado, _, cuerpo = pedir(servidor.puerto, GET)
-            self.assertEqual(estado, 503)
-            self.assertIn("desde esta dirección".encode(), cuerpo)
-            primera.close()
-            time.sleep(0.2)
-            self.assertEqual(pedir(servidor.puerto, GET)[0], 200)
-
 
 class Empaquetado(unittest.TestCase):
 
