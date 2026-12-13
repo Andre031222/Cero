@@ -2,6 +2,7 @@ package cero.core;
 
 import cero.http.ErrorReporter;
 import cero.http.Server;
+import cero.http.ServerOptions;
 
 import java.io.IOException;
 import java.net.URI;
@@ -54,18 +55,17 @@ final class AplicacionMinimaTests {
 
     private static void puerto() {
         Check.group("Aplicación mínima · el puerto de PUERTO");
-        Check.equal("sin PUERTO es 8080", Cero.puerto(null), 8080);
-        Check.equal("vacío también", Cero.puerto(""), 8080);
-        Check.equal("con PUERTO, ese", Cero.puerto("32418"), 32418);
-        Check.equal("el último puerto vale", Cero.puerto("65535"), 65535);
-        for (String malo : List.of("0", "65536", "99999999999", "+80", "-1", " 80", "80 ", "8o", "ochenta", "٨٠")) {
-            Check.raises("PUERTO=\"" + malo + "\" no arranca", IllegalArgumentException.class,
-                    () -> Cero.puerto(malo));
+        Check.equal("HTTP-031: sin PUERTO es 8080", ServerOptions.portFrom(null), 8080);
+        Check.equal("con PUERTO, ese", ServerOptions.portFrom("32418"), 32418);
+        Check.equal("el último puerto vale", ServerOptions.portFrom("65535"), 65535);
+        for (String malo : List.of("", "0", "65536", "99999999999", "+80", "-1", " 80", "80 ", "8o", "ochenta", "٨٠")) {
+            Check.raises("HTTP-031: PUERTO=\"" + malo + "\" no arranca", IllegalArgumentException.class,
+                    () -> ServerOptions.portFrom(malo));
         }
         try {
-            Cero.puerto("x");
+            ServerOptions.portFrom("x");
         } catch (IllegalArgumentException rechazo) {
-            Check.that("y el error nombra PUERTO", rechazo.getMessage().startsWith("PUERTO=\"x\""));
+            Check.that("HTTP-031: y el error nombra PUERTO", rechazo.getMessage().startsWith("PUERTO=\"x\""));
         }
     }
 

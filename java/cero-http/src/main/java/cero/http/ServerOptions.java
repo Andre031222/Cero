@@ -87,6 +87,25 @@ public record ServerOptions(
                 .gzipMinBytes(gzipMinBytes).requireHost(requireHost).behindProxy(behindProxy).trustProxy(trustedProxies).tls(tls);
     }
 
+    public static int portFrom(String puerto) {
+        if (puerto == null) {
+            return 8080;
+        }
+        int valor = 0;
+        for (int i = 0; i < puerto.length() && valor <= 65535; i++) {
+            char cifra = puerto.charAt(i);
+            if (cifra < '0' || cifra > '9') {
+                valor = -1;
+                break;
+            }
+            valor = valor * 10 + (cifra - '0');
+        }
+        if (valor < 1 || valor > 65535) {
+            throw new IllegalArgumentException("PUERTO=\"" + puerto + "\" no es un puerto entre 1 y 65535");
+        }
+        return valor;
+    }
+
     public static final class Builder {
 
         private String host = "0.0.0.0";
