@@ -432,12 +432,16 @@ int abrir_oyente(const string& direccion, unsigned short puerto) {
     return oyente;
 }
 
-unsigned short puerto_de_entorno() {
+optional<unsigned short> puerto_de_entorno() {
     const char* crudo = getenv("PUERTO");
-    const string_view texto = crudo != nullptr ? crudo : "";
+    if (crudo == nullptr) return 8080;
+    const string_view texto{crudo};
+    const auto final = texto.data() + texto.size();
     unsigned short valor = 0;
-    const auto [fin, error] = from_chars(texto.data(), texto.data() + texto.size(), valor);
-    return error == errc{} && fin == texto.data() + texto.size() && valor > 0 ? valor : 8080;
+    const auto [fin, error] = from_chars(texto.data(), final, valor);
+    if (error == errc{} && fin == final && valor > 0) return valor;
+    aviso("cero · PUERTO tiene que ser un número de 1 a 65535, solo con dígitos, y es «{}»", texto);
+    return nullopt;
 }
 
 string quien_es(const sockaddr_storage& quien, socklen_t cuanto) {
@@ -487,10 +491,11 @@ int Servidor::escuchar(optional<unsigned short> elegido) const {
         aviso("cero · los plazos y los topes tienen que ser mayores que cero");
         return 1;
     }
-    const auto puerto = elegido ? *elegido : puerto_de_entorno();
-    const int oyente = abrir_oyente(direccion_, puerto);
+    const auto puerto = elegido ? elegido : puerto_de_entorno();
+    if (!puerto) return 1;
+    const int oyente = abrir_oyente(direccion_, *puerto);
     if (oyente < 0) return 1;
-    linea("cero · escuchando en :{}", puerto);
+    linea("cero · escuchando en :{}", *puerto);
 
     const auto vivas = make_shared<atomic<size_t>>(0);
     while (true) {

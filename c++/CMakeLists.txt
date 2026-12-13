@@ -44,7 +44,7 @@ add_executable(conforme cero-http/src/conforme.cpp)
 target_link_libraries(conforme PRIVATE cero-http)
 
 enable_testing()
-foreach(suite conformidad dependencias despacho estaticos fallos forma_corta http2_control_flujo http2_flujos http2_hpack http2_tramas json observabilidad pipeline robustez ruteo seguridad sesiones validacion)
+foreach(suite arranque conformidad dependencias despacho estaticos fallos forma_corta http2_control_flujo http2_flujos http2_hpack http2_tramas json observabilidad pipeline robustez ruteo seguridad sesiones validacion)
     add_executable(pruebas-${suite} pruebas/${suite}.cpp)
     target_include_directories(pruebas-${suite} PRIVATE pruebas)
     target_link_libraries(pruebas-${suite} PRIVATE cero-http)

@@ -69,8 +69,9 @@ int main() {
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ./build/app
 ```
 
-`escuchar()` toma el puerto de `PUERTO`, o 8080, y atiende solo en `127.0.0.1`; `escuchar(9000)`
-fija otro puerto y `.direccion("0.0.0.0")` abre todas las interfaces. Es solo POSIX (Linux, macOS,
+`escuchar()` toma el puerto de `PUERTO`, o 8080 si no está, y atiende solo en `127.0.0.1`. `PUERTO`
+son solo dígitos, de 1 a 65535: con otra cosa, también vacío, lo dice en stderr y devuelve 1
+(`HTTP-031`). `escuchar(9000)` fija otro puerto y `.direccion("0.0.0.0")` abre todas las interfaces. Es solo POSIX (Linux, macOS,
 los BSD): en Windows no compila todavía, el soporte está previsto y mientras sirve WSL.
 
 Lo que devuelve la acción decide la respuesta: un `Objeto` o una `Lista` (o un `Json`) es JSON,
@@ -398,7 +399,7 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   escucha en la primera dirección que se deja. Si no vale o el puerto está ocupado, `escuchar`
   lo dice en stderr y devuelve 1.
 - **`conforme.cpp`.** El servidor del banco lee el cuerpo en `/eco`: sin eso los vectores de
-  encuadre no comprueban nada. `/grande` da 1 MiB para `H2-054`, y un segundo argumento fija los
+  encuadre no comprueban nada. Sin argumentos llama a `escuchar()` sin puerto. `/grande` da 1 MiB para `H2-054`, y un segundo argumento fija los
   plazos en milisegundos —el de inactividad, el doble—, que es como lo arranca `ataques.py`.
 - **`CMakeLists.txt`.** CMake es a C++ lo que Maven a Java y Cargo a Rust: construye, no se enlaza.
   Lo que se enlaza es la biblioteca estándar y nada más. Exporta `cero::http` y `cero::data`, y

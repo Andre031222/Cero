@@ -63,7 +63,8 @@ int main() {
 Devolver un `Objeto` es JSON, sin escribir ni el tipo ni el estado. El 400 del JSON mal formado lo
 pone `cuerpo_json()`: la aplicación no lleva `try`.
 
-`escuchar()` atiende en el puerto de `PUERTO` si es un número de 1 a 65535, y si no en el 8080. Por
+`escuchar()` atiende en el puerto de `PUERTO`, o en el 8080 si no está. `PUERTO` son solo dígitos, de
+1 a 65535: con otra cosa, también vacío, no arranca. Por
 omisión solo atiende en `127.0.0.1`, la propia máquina. Para atender en todas las interfaces —otra
 máquina, un contenedor—, se añade `.direccion("0.0.0.0")` antes de `.escuchar()`.
 

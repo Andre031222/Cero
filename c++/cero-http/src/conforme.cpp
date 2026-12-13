@@ -1,5 +1,6 @@
 #include <charconv>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -10,10 +11,10 @@ using namespace std;
 using namespace cero;
 
 int main(int argc, char** argv) {
-    unsigned short puerto = 8777;
+    optional<unsigned short> puerto;
     if (argc > 1) {
         const string_view arg{argv[1]};
-        from_chars(arg.data(), arg.data() + arg.size(), puerto);
+        if (from_chars(arg.data(), arg.data() + arg.size(), puerto.emplace()).ec != errc{}) return 2;
     }
     Plazos plazos;
     if (argc > 2) {
