@@ -351,13 +351,15 @@ servidor().get("/", lambda p: {"hola": "mundo"}).escuchar()
   `ruta(verbo, patrón, acción)` registran en él y lo devuelven. `Servidor` ya no recibe un `Router`
   y `Router` deja de ser público: `Router().get(...)` y `router.agregar(...)` salen.
 - `en_json` pasa a llamarse `json`.
-- `escuchar()` sin puerto lee `PUERTO` (de 1 a 65535, en cifras ASCII; si no, `ValueError` que lo
-  nombra) o usa 8080, en `127.0.0.1`.
+- `escuchar()` sin puerto lee `PUERTO` (de 1 a 65535, en cifras ASCII; si no, también vacío,
+  `ValueError` que lo nombra) o usa 8080, en `127.0.0.1`.
 - `peticion.variable(nombre)` lee una variable del patrón, o `None`.
 - `python3 -m cero.empaquetar carpeta app.pyz app` acepta un módulo como entrada, además de
   `modulo:funcion`.
 - `limite_json`, 1 MiB, limita lo que lee `peticion.json()`, y
   `Memoria(maximo=100_000)`, las sesiones en memoria.
+- Con `SIGTERM`, `escuchar()` termina lo empezado dentro de `margen_apagado`, 10 s, y vuelve. Una
+  respuesta avanza 1 MiB, o lo que le falte, en cada `espera`.
 - Un `Host` vacío o mal formado es 400, la autoridad de un destino absoluto sustituye a `Host`, y
   una respuesta que no se puede enviar es un 500 en vez de una conexión cortada.
 - `import cero` carga toda la API: el ejemplo pasa de 23,5 a 23,8 MiB en reposo.

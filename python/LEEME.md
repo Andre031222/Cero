@@ -6,9 +6,9 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 6.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad. **23 de 23 vectores del banco**, **16 de 16 ataques**, **h2spec 145 de 146**, 453
-pruebas propias y 180 requisitos citados: los 178 aplicables del contrato, más `HTTP-028` y
-`HTTP-029`, que el contrato incorpora en su próxima versión. Medido en un Apple M1 Pro con
+observabilidad. **23 de 23 vectores del banco**, **16 de 16 ataques**, **h2spec 145 de 146**, 458
+pruebas propias y 183 requisitos citados: los 178 aplicables del contrato, más `HTTP-028` a
+`HTTP-032`, que el contrato incorpora en su próxima versión. Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
 
 | Hito | Qué cubre | Estado |
@@ -20,7 +20,7 @@ Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --t
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
 | 4 bis | Plazos y topes | 4 de 4 · `HTTP-024`–`HTTP-027` · 8 de 8 ataques de HTTP/1.1 · 12 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
-| 6 | HTTP/2 | 55 de 55 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 100 pruebas |
+| 6 | HTTP/2 | 55 de 55 · `H2-001`–`H2-055` · h2spec 145 de 146 · 8 de 8 ataques de h2 · 101 pruebas |
 
 ## Empezar en Python
 
@@ -179,7 +179,8 @@ de la decisión y no un detalle. Todos se ajustan al construir el servidor:
 
 ```python
 servidor(maximo_conexiones=256, espera=30, plazo_cabecera=10, plazo_cuerpo=60,
-         inactividad=10, limite_cuerpo=10 * 1024 * 1024, limite_json=1024 * 1024)
+         inactividad=10, limite_cuerpo=10 * 1024 * 1024, limite_json=1024 * 1024,
+         margen_apagado=10)
 ```
 
 | Límite | Defecto | Qué corta |
@@ -187,13 +188,20 @@ servidor(maximo_conexiones=256, espera=30, plazo_cabecera=10, plazo_cuerpo=60,
 | `maximo_conexiones` | 256 | la siguiente recibe 503, y se lee lo que mandó antes de cerrar |
 | `plazo_cabecera` | 10 s | la línea de petición y las cabeceras, **en total**: 408 |
 | `plazo_cuerpo` | 60 s | el cuerpo entero, en total: 408 |
-| `espera` | 30 s | cada lectura suelta, y cada escritura de la respuesta |
+| `espera` | 30 s | cada lectura suelta, y cada 1 MiB de la respuesta, o lo que le falte: quien no lo lee en ese plazo pierde la conexión, y en h2 el flujo (`HTTP-030`) |
 | `inactividad` | 10 s | keep-alive sin una petición nueva: se cierra sin responder (`HTTP-024`) |
 | `limite_cuerpo` | 10 MiB | 413 y cierre, sin que corra la acción (`HTTP-026`) |
 | `limite_json` | 1 MiB | `peticion.json()` de un cuerpo mayor: 413 |
+| `margen_apagado` | 10 s | lo que se espera tras `SIGTERM` a las peticiones empezadas (`HTTP-032`) |
 
-Un valor de 0 o negativo en cualquiera de los siete es un `ValueError` al construir el servidor
+Un valor de 0 o negativo en cualquiera de los ocho es un `ValueError` al construir el servidor
 (`HTTP-025`): en un socket, 0 querría decir «sin plazo», y en una cuenta atrás, «ya pasó».
+
+Con `SIGTERM`, `escuchar()` deja de aceptar, cierra las conexiones ociosas, termina las peticiones
+empezadas y vuelve, así que el programa sale con 0. En h2 avisa con `GOAWAY` y termina los flujos
+abiertos. Python solo deja atender señales en el hilo principal: si `escuchar()` corre en otro, la
+señal es cosa de la aplicación, que puede llamar a `cerrar()`.
+
 `python3 -m cero.conforme <puerto> <plazo en ms>` usa ese plazo como `espera` y el doble como
 `inactividad`, que es como lo arranca `ataques.py`, y con un plazo de 0 o negativo sale con 2 sin
 llegar a escuchar.
@@ -951,10 +959,10 @@ Por una prueba que los cite en su nombre, y solo en `pruebas/`; así cuenta `./c
 grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u
 ```
 
-Hoy son 180: `HTTP-001`–`HTTP-029`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
+Hoy son 183: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
 `SEG-001`–`SEG-028`, `OBS-001`–`OBS-023` y `H2-001`–`H2-055`. Los 23 de HTTP/1.1 los cubre además
 el banco, y `pruebas/test_conformidad.py` los prueba contra el analizador, sin socket; los de h2, h2spec
-y `ataques.py`. `HTTP-028` y `HTTP-029` aún no están en `spec/conformidad.md`. De los 183 que sí
+y `ataques.py`. `HTTP-028` a `HTTP-032` aún no están en `spec/conformidad.md`. De los 183 que sí
 están faltan cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
 `RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde el hito 2 porque aquí sí se
 probaron, por dentro. Por bloque:
@@ -964,6 +972,6 @@ grep -rhoiE --include='*.py' 'RUT[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u 
 grep -rhoiE --include='*.py' 'SES[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 13
 grep -rhoiE --include='*.py' 'SEG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 28
 grep -rhoiE --include='*.py' 'OBS[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 23
-grep -rhoiE --include='*.py' 'HTTP[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l  # 29
+grep -rhoiE --include='*.py' 'HTTP[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l  # 32
 grep -rhoiE --include='*.py' 'H2[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l    # 55
 ```
