@@ -6,14 +6,13 @@ que es la parte donde una implementación descuidada se convierte en un agujero.
 **Origen:** cada requisito de aquí sale de un vector que ya corre en
 `java/cero-http/src/test/java/cero/http/ConformidadTests.java`. Ninguno está inventado: el orden y
 la redacción se han pasado a forma normativa, pero lo que exigen es exactamente lo que la
-implementación en Java hace hoy y verifica en cada compilación. Los cuatro de plazos y topes (`HTTP-024` a
-`HTTP-027`) y el de persistencia (`HTTP-028`) son posteriores y nacieron de un vector del banco o
-de una revisión, como los de HTTP/2 Bomb.
+implementación en Java hace hoy y verifica en cada compilación. Los de plazos y topes, persistencia, arranque
+y parada (`HTTP-024` a `HTTP-032`) son posteriores y nacieron de un vector del banco o de una revisión,
+como los de HTTP/2 Bomb.
 
 **Cómo leerlo.** `DEBE` y `NO DEBE` en el sentido del RFC 2119. La columna «RFC» cita el apartado
-que lo obliga. Una implementación conforme cumple los 28: veintitrés se comprueban con
-los vectores de `banco/conformidad-http1.json`, y los cuatro de plazos y topes y el de persistencia,
-con `banco/ataques.py`.
+que lo obliga. Una implementación conforme cumple los 32: veintitrés se comprueban con
+los vectores de `banco/conformidad-http1.json` y los nueve de `HTTP-024` a `HTTP-032` con `banco/ataques.py`.
 
 ## Forma de la petición
 

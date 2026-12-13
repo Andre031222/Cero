@@ -21,7 +21,7 @@ pasa por válido sin haber parseado nada.
 | `/` | GET | responder 200 |
 | `/eco` | GET, POST | **leer el cuerpo entero** y devolverlo |
 | `/grande` | GET | responder 1 MiB, que es lo que usa `H2-054` |
-| `/descarga` | GET | responder 32 MiB, para el vector legítimo de `H2-038` |
+| `/descarga` | GET | responder 32 MiB, para el vector legítimo de `H2-038` y para `HTTP-030` |
 
 Esto se aprendió fallando: el primer servidor de prueba contestaba `ok` a todo sin tocar el
 cuerpo, y el vector del trozo no hexadecimal daba 200 en vez de 400. La implementación estaba
@@ -36,13 +36,13 @@ estado que se espera.
 
 ## Los ataques: `ataques.py`
 
-Diecisiete vectores más, para los requisitos que solo se ven con el reloj en la mano, con un tope o con
-la memoria del proceso: los seis de HTTP/2 Bomb (`H2-050` a `H2-055`), los ocho de HTTP/1.1
-(`HTTP-024` a `HTTP-028`) y tres legítimos, para que el juez vigile también el exceso de defensa:
+Veintiún vectores más, para los requisitos que solo se ven con el reloj en la mano, con un tope, con
+la memoria del proceso o con el proceso mismo: los seis de HTTP/2 Bomb (`H2-050` a `H2-055`), los doce de HTTP/1.1
+(`HTTP-024` a `HTTP-032`) y tres legítimos, para que el juez vigile también el exceso de defensa:
 una descarga de 32 MiB tiene que terminar, anular una descarga a medias y pedir otra por la misma
 conexión no es pasarse del presupuesto, y una subida de 4 MiB tiene que volver entera. Este
 no se conecta a un servidor que ya corre: **lo arranca él**, porque necesita plazos cortos y porque
-`HTTP-025` comprueba justo que el servidor se niegue a arrancar.
+`HTTP-025` y `HTTP-031` comprueban justo que el servidor se niegue a arrancar, y `HTTP-032`, cómo se para.
 
 ```bash
 python3 spec/banco/ataques.py ./c++/build/conforme
@@ -54,7 +54,7 @@ python3 spec/banco/ataques.py java -cp java/cero-http/target/classes:java/cero-h
 ```
 
 `--solo-http1`, delante de la orden, es para una implementación que todavía no habla HTTP/2, como
-la de Python: corre los nueve de HTTP/1.1 y marca los ocho de h2 como «n/a», sin contarlos ni como
+la de Python: corre los trece de HTTP/1.1 y marca los ocho de h2 como «n/a», sin contarlos ni como
 pasados ni como fallados. El resumen lo dice en una línea aparte.
 
 A la orden le añade `<puerto> <plazo en ms>`, y se conecta a `127.0.0.1`: los tres servidores de
@@ -89,3 +89,7 @@ conexiones, y mucho más que lo que cuesta atenderlas. En Windows no hay `ps`, y
 | `HTTP-027` | hasta 64 conexiones que anuncian 10 MiB, una por `Content-Length` y la siguiente por tamaño de trozo, y mandan un octeto; cuando una recibe respuesta, la siguiente anuncia la mitad, hasta 1 KiB. Con ellas colgadas, `GET /` y dos `POST /eco` de 5 octetos y de 64 KiB | las tres reciben 200: lo anunciado no ocupa el presupuesto de nadie |
 | `HTTP-027` (legítimo) | 4 MiB a `/eco` con `Content-Length` y otros 4 en trozos de 64 KiB | los dos vuelven enteros |
 | `HTTP-025` | arrancar con un plazo de 0 y de -1 | el proceso termina con error y nadie escucha |
+| `HTTP-029` | `POST /eco` en HTTP/1.0 con `Connection: keep-alive` y `Transfer-Encoding: chunked`, y otra petición por la misma conexión | la conexión se cierra tras la primera respuesta |
+| `HTTP-030` | `GET /descarga` leído a unos 256 KiB/s durante 4 s, y después deprisa | la respuesta se corta: no llegan los 32 MiB |
+| `HTTP-031` | arrancar sin argumentos con `PUERTO` a `abc`, `+8080`, ` 8080`, `8080 `, `0`, `65536`, `-1`, vacío y `٨٠٨٠`; y con un puerto libre | los nueve terminan con error y un mensaje que nombra `PUERTO`; el bueno escucha en `127.0.0.1` |
+| `HTTP-032` | la mitad de un cuerpo a `/eco`, `SIGTERM` y, un tercio de plazo después, la otra mitad | la conexión nueva se rechaza, el eco vuelve entero y el proceso sale con 0 |

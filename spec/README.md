@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 190 requisitos numerados. Java los pasa todos;
-C++ y PHP, todos los que les aplican, y Rust, todos menos `HTTP-028`. En las áreas que
+**Estado: 0.2. Manda en lo que cubre.** 194 requisitos numerados. Java pasa los 190 anteriores a
+`HTTP-029`; C++ y PHP, todos los que de ellos les aplican, y Rust, todos menos `HTTP-028`. `HTTP-029` a `HTTP-032` son nuevos. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -43,7 +43,7 @@ parte es detalle de la implementación en Java.
 
 | Área | Grupos de prueba | Estado del contrato |
 |---|---|---|
-| Protocolo HTTP/1.1 | 6 | [conformidad.md](conformidad.md) · **28 requisitos** |
+| Protocolo HTTP/1.1 | 6 | [conformidad.md](conformidad.md) · **32 requisitos** |
 | Protocolo HTTP/2 | 3 | [http2.md](http2.md) · **61 requisitos + h2spec** |
 | Ruteo y despacho | 5 | [ruteo.md](ruteo.md) · **37 requisitos** |
 | Petición y respuesta | 9 | por escribir |
@@ -86,7 +86,7 @@ benchmarks/           mide, no especifica
 ## El banco ya no es una idea
 
 [`spec/banco/`](banco/) corre los 23 vectores de HTTP/1.1 contra cualquier servidor que escuche,
-en el lenguaje que sea, y los diecisiete ataques de plazos, topes, memoria y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
+en el lenguaje que sea, y los veintiún ataques de plazos, topes, memoria, arranque, parada y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
 dé, que arranca él mismo con plazos cortos. Y h2spec, que lo escribió otra gente, juzga HTTP/2
 igual de ciego.
 
