@@ -460,13 +460,6 @@ function prueba_h2_052_ventana_a_cero_y_goteo(): void
     igual(3, strlen($par->respuesta(1)['cuerpo']), 'y el goteo sale');
     $par->mandar(ventana(1, 1));
     igual(CANCELADO, corte($par->esperar(0.25), 1), 'un octeto por cuarto de segundo no reinicia el plazo');
-    $par = new Par(servidor_h2()->plazos(espera: 1), ajuste(4, 0));
-    $par->mandar(cab(1, bloque('/grande')));
-    for ($i = 0; $i < 4; $i++) {
-        $par->mandar(ventana(1, TRAMA) . ventana(0, TRAMA));
-        $par->esperar(0.6);
-    }
-    igual(null, corte($par->vistas, 1), 'una trama entera dentro del plazo sí lo reinicia');
 }
 
 function prueba_h2_053_lo_que_no_pide_trabajo_no_reinicia_la_inactividad(): void

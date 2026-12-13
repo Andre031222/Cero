@@ -2,6 +2,7 @@
 
 use Cero\Conexion;
 use Cero\Peticion;
+use const Cero\CANCELADO;
 use function Cero\{puerto_del_entorno, servidor};
 
 function prueba_http_001_origin_form(): void
@@ -362,25 +363,41 @@ function prueba_una_linea_vacia_delante_se_ignora(): void
     igual([200, 200], estados($salida), 'el CRLF de más tras un cuerpo');
 }
 
-function prueba_escritura_lenta_de_octeto_en_octeto_vence(): void
+function prueba_http_030_una_respuesta_avanza_1_mib_por_plazo_o_lo_que_le_falte(): void
 {
-    $servidor = servidor()->get('/', fn() => str_repeat('a', 100000))->plazos(espera: 1);
-    $c = new Conexion($servidor, 0.0);
-    $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
-    $ahora = 0.0;
-    for ($i = 0; $i < 10; $i++) {
-        $ahora += 0.9;
-        $c->escrito(1, $ahora);
+    $servidor = servidor()->get('/', fn() => str_repeat('a', 3 << 20))->plazos(espera: 1);
+    $pedida = function () use ($servidor) {
+        $c = new Conexion($servidor, 0.0);
+        $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
+        return $c;
+    };
+    $c = $pedida();
+    $c->escrito(1 << 19, 0.9);
+    cierto(!$c->vencida(0.95) && $c->vencida(1.0), '512 KiB en un plazo no bastan');
+    $c = $pedida();
+    foreach ([0.9, 1.8, 2.7] as $ahora) {
+        $c->escrito(1 << 20, $ahora);
+        cierto(!$c->vencida($ahora), 'con 1 MiB por plazo sigue');
     }
-    cierto($c->vencida($ahora), 'un octeto cada 0,9 s no basta: cada 16 KiB tiene su plazo');
-    $c = new Conexion($servidor, 0.0);
-    $c->recibir("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0.0);
-    $ahora = 0.0;
-    for ($i = 0; $i < 5; $i++) {
-        $ahora += 0.9;
-        $c->escrito(16384, $ahora);
-        cierto(!$c->vencida($ahora), 'leyendo 16 KiB por plazo sigue');
+    vaciar($c, 2.8);
+    cierto(!$c->vencida(4.0), 'lo que faltaba salió dentro de su plazo');
+}
+
+function prueba_http_030_un_flujo_de_http2_avanza_lo_mismo(): void
+{
+    $abierto = fn() => new Par(servidor()->get('/', fn() => str_repeat('a', 3 << 20))->plazos(espera: 1), ajuste(4, 0));
+    $par = $abierto();
+    $par->mandar(ventana(0, 8 << 20) . cab(1, bloque('/')));
+    $par->esperar(0.9);
+    $par->mandar(ventana(1, 1 << 19));
+    igual(CANCELADO, corte($par->esperar(0.2), 1), '512 KiB en un plazo no bastan');
+    $par = $abierto();
+    $par->mandar(ventana(0, 8 << 20) . cab(1, bloque('/')));
+    for ($i = 0; $i < 3; $i++) {
+        igual(null, corte($par->esperar(0.9), 1), 'con 1 MiB por plazo sigue');
+        $par->mandar(ventana(1, 1 << 20));
     }
+    igual(3 << 20, strlen($par->respuesta(1)['cuerpo']), 'y llega entera');
 }
 
 function prueba_el_presupuesto_de_memoria_rechaza_con_503_y_se_recupera(): void

@@ -752,7 +752,7 @@ final class Http2 extends Enlace
         }
         $flujo = $this->flujos[$id];
         $flujo->respuesta = $cuerpo;
-        $flujo->debe = min(largo($cuerpo), $this->tramaDeDatos());
+        $flujo->debe = min(largo($cuerpo), AVANCE);
         $flujo->limite = $this->ahora + $this->servidor->espera;
         $this->retenido += $retenido;
     }
@@ -784,7 +784,7 @@ final class Http2 extends Enlace
             $flujo->desde = 0;
         }
         if ($resta === 0 && isset($this->flujos[$id])) {
-            $flujo->debe = min(strlen($flujo->respuesta), $this->maxTrama);
+            $flujo->debe = min(strlen($flujo->respuesta), AVANCE);
             $flujo->limite = $this->ahora + $this->servidor->espera;
         }
         $this->repartir();
@@ -872,7 +872,7 @@ final class Http2 extends Enlace
                 } elseif ($n === $resta) {
                     $flujo->limite = INF;
                 } elseif (($flujo->debe -= $n) <= 0) {
-                    $flujo->debe = min($resta - $n, $this->tramaDeDatos());
+                    $flujo->debe = min($resta - $n, AVANCE);
                     $flujo->limite = $this->ahora + $this->servidor->espera;
                 }
                 if (strlen($this->salida) >= LLENO || $this->ventana <= 0) {

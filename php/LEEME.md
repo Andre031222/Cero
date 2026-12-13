@@ -190,7 +190,7 @@ no se ha medido todavía.
 | `maximoConexiones` | `topes(conexiones:)` | 256 | la siguiente recibe 503 y se cierra |
 | `plazoCabecera` | `plazos(cabecera:)` | 10 s | la línea de petición y las cabeceras, en total: 408. Una conexión que no manda nada se cierra sin responder |
 | `plazoCuerpo` | `plazos(cuerpo:)` | 60 s | el cuerpo entero, en total: 408 |
-| `espera` | `plazos(espera:)` | 30 s | sin que el cliente acepte un solo octeto de la respuesta: se cierra |
+| `espera` | `plazos(espera:)` | 30 s | lo que tiene una respuesta para avanzar 1 MiB, o lo que le falte: si no, se cierra (`HTTP-030`) |
 | `inactividad` | `plazos(inactividad:)` | 10 s | keep-alive sin una petición nueva: se cierra sin responder (`HTTP-024`) |
 | `limiteCuerpo` | `topes(cuerpo:)` | 10 MiB | 413 y cierre, sin que corra la acción ni se espere al cuerpo (`HTTP-026`) |
 | `memoria` | `topes(memoria:)` | la mitad de `memory_limit`, o 512 MiB si es `-1` | 503 y cierre al cuerpo que ya no cabe en el proceso |
@@ -235,8 +235,12 @@ Medido con 16 subidas de 10 MiB a la vez y `memory_limit` de 128 MiB: 6 se atien
 de antes de contar también las respuestas y el montón real.
 
 La respuesta se escribe por partes, sin copiar el cuerpo junto a la cabecera. `espera` vuelve a
-empezar cada 16 KiB enviados, no en cada escritura, así que un cliente que lee muy despacio sí puede
-tener abierta una respuesta grande; es lo mismo que hace Java, que pone el plazo por escritura.
+empezar cada 1 MiB enviado, no en cada escritura, así que quien lee despacio no sostiene una respuesta
+grande (`HTTP-030`): con los 30 s por defecto el ritmo mínimo es de unos 35 KiB/s. Medido con un plazo
+de 1 s y un cliente que lee `/descarga` a 500 KiB/s: se corta a los 2,9 s, y antes, con 16 KiB, la
+conexión seguía abierta a los 10 s. En HTTP/2 el ritmo se pide a cada flujo, y el que no llega recibe
+`RST_STREAM`; quien pide muchas respuestas grandes a la vez por una línea lenta tiene que subir
+`espera`. En WebSocket y en los eventos, lo que falta es lo que hay en la cola.
 
 Una respuesta final con un estado fuera de 200–599, o una cabecera con un carácter de control que no
 sea el tabulador, no se envía: la conexión recibe 500 con la ruta y se cierra. Es la misma regla de
@@ -338,7 +342,7 @@ hace esperar a una de dos octetos pedida después—, no en la ejecución.
 | control sin abrir flujos | 1 000 SETTINGS, PING, PRIORITY o WINDOW_UPDATE sin ningún flujo vivo; un flujo rechazado no reinicia la cuenta | GOAWAY `ENHANCE_YOUR_CALM` (`H2-038`) |
 | tramas vacías | 100 DATA, HEADERS o CONTINUATION sin carga ni fin | GOAWAY `ENHANCE_YOUR_CALM` |
 | RST que mandamos | 1 000 por conexión, también los `REFUSED_STREAM`; sin contar los plazos | GOAWAY `ENHANCE_YOUR_CALM` |
-| una trama DATA sin salir | `espera`, por trama de hasta 16 KiB, no por octeto | RST `CANCEL` (`H2-052`) |
+| una respuesta que no avanza | `espera`, por cada 1 MiB o lo que le falte, no por octeto | RST `CANCEL` (`H2-052`, `HTTP-030`) |
 | inactividad | `inactividad`; solo HEADERS, CONTINUATION y DATA la reinician, y no corre mientras haya una respuesta en marcha | GOAWAY `NO_ERROR` (`H2-053`) |
 | respuestas en vuelo | `respuestasEnVuelo`, 32 MiB por conexión; una sola respuesta lo puede pasar | GOAWAY `ENHANCE_YOUR_CALM` (`H2-054`) |
 | cuerpo | `limiteCuerpo`, 10 MiB | 413 y RST `NO_ERROR`, antes de la acción si se anuncia (`H2-055`) |
@@ -1635,7 +1639,7 @@ Cada archivo de `cero/` tiene una tarea, y lo que comparten HTTP/1.1 y HTTP/2 es
 | Archivo | Qué tiene |
 |---|---|
 | `Servidor.php` | la configuración, el bucle (`escuchar`, `vuelta`, `vigilar`, `atender`), `responder` —guardia, middleware, sesión, manejadores de error— y `rehusada()`, de donde sale toda respuesta de error que no escribe la aplicación. `positivos()` comprueba los ajustes numéricos de servidor, sesiones, limitador y salud |
-| `Enlace.php` | lo que comparten `Conexion` y `Http2`: la cuenta en el presupuesto del proceso, el plazo de escritura que se reinicia cada 16 KiB, y el camino de una respuesta (`contestar`, `rechazada`): validación de estado y cabeceras con `$respuesta->campos`, presupuesto y observación, una línea de acceso y sus métricas por petición o por flujo |
+| `Enlace.php` | lo que comparten `Conexion` y `Http2`: la cuenta en el presupuesto del proceso, el plazo de escritura que se reinicia cada 1 MiB, y el camino de una respuesta (`contestar`, `rechazada`): validación de estado y cabeceras con `$respuesta->campos`, presupuesto y observación, una línea de acceso y sus métricas por petición o por flujo |
 | `Http.php` | el parser de HTTP/1.1 (`cabeza`, `Trozos`) y las reglas que usa también HTTP/2: el método (`token`, `destino`), el destino, el `Content-Length` (`longitud`) y los caracteres de control (`CONTROL`) |
 | `Tls.php` | `Tls`, las opciones del contexto y la comprobación del par al arrancar, y `Saludo`, la conexión mientras dura el saludo TLS |
 | `Conexion.php` | una conexión HTTP/1.1, como máquina de estados: recibe octetos y una hora, deja en cola lo que sale y, si ve el preámbulo o un `Upgrade: h2c`, deja el relevo en `$relevo`, que `$servidor->atender` pone en su lugar en el mismo turno |

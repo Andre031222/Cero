@@ -4,7 +4,7 @@ namespace Cero;
 
 use InvalidArgumentException;
 
-const TRAMO = 16384;
+const AVANCE = 1 << 20;
 
 abstract class Enlace
 {
@@ -53,15 +53,20 @@ abstract class Enlace
     {
         if (!$this->pendiente()) {
             $this->limiteEscritura = $ahora + $this->servidor->espera;
-            $this->hito = TRAMO;
+            $this->hito = $this->meta();
         }
+    }
+
+    protected function meta(): int
+    {
+        return AVANCE;
     }
 
     protected function avance(int $octetos, float $ahora): void
     {
         $this->hito -= $octetos;
         if ($this->hito <= 0) {
-            $this->hito = TRAMO;
+            $this->hito = $this->meta();
             $this->limiteEscritura = $ahora + $this->servidor->espera;
         }
         if (!$this->pendiente()) {

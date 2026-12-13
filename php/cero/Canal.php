@@ -103,6 +103,11 @@ abstract class Canal extends Enlace
         parent::soltar();
     }
 
+    protected function meta(): int
+    {
+        return max(1, min(AVANCE, $this->pendientes));
+    }
+
     protected function abrir(): void
     {
         $this->abierto = true;
