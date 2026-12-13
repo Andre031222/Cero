@@ -15,7 +15,6 @@ public final class Csrf implements Middleware {
     public static final String HEADER = "X-CSRF-Token";
     public static final String FIELD = "_csrf";
 
-    private static final String SESSION_KEY = "cero.csrf";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final List<String> exempt = new ArrayList<>();
@@ -34,14 +33,14 @@ public final class Csrf implements Middleware {
 
     public static String token(Context context) {
         Session session = context.session();
-        Object existing = session.get(SESSION_KEY);
+        Object existing = session.get(Session.CSRF);
         if (existing instanceof String token && !token.isEmpty()) {
             return token;
         }
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        session.set(SESSION_KEY, token);
+        session.set(Session.CSRF, token);
         return token;
     }
 
@@ -56,7 +55,7 @@ public final class Csrf implements Middleware {
         }
 
         Session session = context.session(false);
-        Object expected = session == null ? null : session.get(SESSION_KEY);
+        Object expected = session == null ? null : session.get(Session.CSRF);
         if (!(expected instanceof String token) || token.isEmpty()) {
             throw new HttpException(403, "no hay token CSRF en la sesión");
         }

@@ -206,6 +206,8 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   (`IllegalArgumentException`).
 - **`Db.page` y `Repository.findPage` admiten hasta 1000 filas por página** (`Page.MAX_SIZE`); más es
   una `IllegalArgumentException`. El desplazamiento se calcula en 64 bits y ya no sale negativo.
+- **`regenerateId()` descarta el token CSRF**, también en servlet: quien lo vio antes de entrar no lo
+  puede usar después. Tras el inicio de sesión hay que pedirlo otra vez con `Csrf.token(context)`.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

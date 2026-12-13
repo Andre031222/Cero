@@ -64,6 +64,7 @@ final class SessionOverServlet implements Session {
     public void regenerateId() {
         requerirValida();
         peticion.changeSessionId();
+        nativa.removeAttribute(CSRF);
     }
 
     @Override

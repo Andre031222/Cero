@@ -194,6 +194,7 @@ final class Sessions {
             String nuevo = owner.newId();
             synchronized (values) {
                 id = nuevo;
+                values.remove(CSRF);
                 owner.store.save(nuevo,
                         new SessionStore.Datos(new HashMap<>(values), createdAt, lastAccessAt));
             }

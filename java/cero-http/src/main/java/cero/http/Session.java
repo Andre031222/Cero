@@ -4,6 +4,8 @@ import java.util.Set;
 
 public interface Session {
 
+    String CSRF = "cero.csrf";
+
     String id();
 
     Object get(String key);

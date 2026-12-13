@@ -24,7 +24,8 @@ final class SessionTests {
     private static void rotacion() throws Exception {
         var store = new Sessions(60_000);
         Sessions.Entry entry = store.create();
-        entry.set("csrf", "abc123");
+        entry.set("usuario", "ana");
+        entry.set(Session.CSRF, "abc123");
         String antes = entry.id();
 
         entry.regenerateId();
@@ -33,8 +34,8 @@ final class SessionTests {
         Check.that("rotar cambia el identificador", !antes.equals(despues));
         Check.equal("el identificador viejo deja de valer", store.find(antes), null);
         Check.equal("el nuevo encuentra la sesión", store.find(despues).id(), despues);
-        Check.equal("y conserva el contenido, incluido el token CSRF",
-                store.find(despues).get("csrf"), "abc123");
+        Check.equal("y conserva el contenido", store.find(despues).get("usuario"), "ana");
+        Check.equal("menos el token CSRF, que se pide de nuevo", store.find(despues).get(Session.CSRF), null);
         Check.that("hay que reemitir la cookie", entry.idRotado());
 
         entry.cookieEmitida();
