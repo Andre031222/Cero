@@ -95,7 +95,7 @@ public static class Robustez
             foreach (var malo in new[] { "", "abc", "0", "65536", "-1", "+8080", " 8080", "8080 ", "8080\n", "8,080", "0x50", "٨٠٨٠", "99999999999" })
             {
                 Environment.SetEnvironmentVariable("PUERTO", malo);
-                var fallo = Afirmar.Lanza<ArgumentException>(() => new Servidor().Escuchar());
+                var fallo = Afirmar.Lanza<ArgumentException>(() => Servidor.PuertoDelEntorno());
                 Afirmar.Verdad(fallo.Message.Contains("PUERTO"), $"el mensaje nombra PUERTO: {fallo.Message}");
             }
         }
@@ -105,16 +105,31 @@ public static class Robustez
         }
     }
 
+    static string Conforme => Path.Combine(AppContext.BaseDirectory.Replace($"{Path.DirectorySeparatorChar}Pruebas{Path.DirectorySeparatorChar}", $"{Path.DirectorySeparatorChar}Conforme{Path.DirectorySeparatorChar}"), "Conforme.dll");
+
+    public static async Task Http_031_un_PUERTO_malo_sale_con_1_y_una_linea()
+    {
+        foreach (var malo in new[] { "", "abc", "8080\n" })
+        {
+            var arranque = new ProcessStartInfo("dotnet", [Conforme]) { RedirectStandardError = true };
+            arranque.Environment["PUERTO"] = malo;
+            using var proceso = Process.Start(arranque)!;
+            var errores = await proceso.StandardError.ReadToEndAsync();
+            await proceso.WaitForExitAsync();
+            Afirmar.Igual(1, proceso.ExitCode, "sale con:");
+            Afirmar.Verdad(errores.Contains("PUERTO") && errores.TrimEnd('\r', '\n').Split('\n').Length == 1, $"una línea que nombra PUERTO: {errores}");
+        }
+    }
+
     public static async Task Sin_descriptores_libres_el_proceso_sigue_vivo()
     {
         if (OperatingSystem.IsWindows())
             return;
-        var conforme = AppContext.BaseDirectory.Replace($"{Path.DirectorySeparatorChar}Pruebas{Path.DirectorySeparatorChar}", $"{Path.DirectorySeparatorChar}Conforme{Path.DirectorySeparatorChar}");
         var libre = new TcpListener(IPAddress.Loopback, 0);
         libre.Start();
         var puerto = ((IPEndPoint)libre.LocalEndpoint).Port;
         libre.Stop();
-        var arranque = new ProcessStartInfo("sh", ["-c", $"ulimit -n 256 && exec dotnet \"{Path.Combine(conforme, "Conforme.dll")}\" {puerto}"])
+        var arranque = new ProcessStartInfo("sh", ["-c", $"ulimit -n 256 && exec dotnet \"{Conforme}\" {puerto}"])
         {
             RedirectStandardError = true,
         };

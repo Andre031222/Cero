@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace Cero;
 
@@ -163,7 +164,16 @@ public sealed class Servidor : IDisposable
             contexto.Cancel = true;
             Apagar();
         });
-        Arrancar(puerto ?? PuertoDelEntorno());
+        try
+        {
+            puerto ??= PuertoDelEntorno();
+        }
+        catch (ArgumentException fallo)
+        {
+            Console.Error.WriteLine($"cero: {fallo.Message}");
+            Environment.Exit(1);
+        }
+        Arrancar(puerto.Value);
         bucle.GetAwaiter().GetResult();
     }
 
@@ -174,7 +184,7 @@ public sealed class Servidor : IDisposable
             return 8080;
         return int.TryParse(valor, NumberStyles.None, CultureInfo.InvariantCulture, out var puerto) && puerto is > 0 and <= IPEndPoint.MaxPort
             ? puerto
-            : throw new ArgumentException($"PUERTO tiene que ser un número de 1 a 65535, solo con dígitos, y es «{valor}»");
+            : throw new ArgumentException($"PUERTO tiene que ser un número de 1 a 65535, solo con dígitos, y es {JsonSerializer.Serialize(valor, Formato.Json)}");
     }
 
     internal void Apagar() => apagado.Cancel();

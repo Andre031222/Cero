@@ -93,7 +93,7 @@ new Servidor()
 
 Una sola línea trae Cero. `Escuchar()` toma el puerto de la variable `PUERTO`, o 8080, y atiende en
 `127.0.0.1`. `PUERTO` son solo dígitos, de 1 a 65535; con cualquier otro valor, también vacío, no
-arranca y el error nombra `PUERTO` (`HTTP-031`). `Escuchar(9000)` fija otro puerto y `.Direccion("0.0.0.0")` abre todas las interfaces.
+arranca: una línea de error nombra `PUERTO` y el proceso sale con 1 (`HTTP-031`). `Escuchar(9000)` fija otro puerto y `.Direccion("0.0.0.0")` abre todas las interfaces.
 El ejemplo, con su prueba de punta a punta y su memoria medida, está en
 [`ejemplos/csharp/`](../ejemplos/csharp/).
 
