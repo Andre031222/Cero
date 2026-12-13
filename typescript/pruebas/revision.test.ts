@@ -287,3 +287,25 @@ test("un fallo de la aplicación se anota con el verbo, el patrón y la clase, s
   assert.deepEqual(anotado, ["cero: GET /f/{x} falló: TypeError"])
   assert.doesNotMatch(r.cuerpo.toString(), /SECRETO/)
 })
+
+async function descargar(puerto: number, pausa: number): Promise<number> {
+  const socket = await conectar(puerto)
+  let recibidos = 0
+  socket.on("data", (trozo) => {
+    recibidos += trozo.length
+    if (!pausa) return
+    socket.pause()
+    setTimeout(() => socket.resume(), pausa)
+  })
+  socket.write("GET /descarga HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+  await once(socket, "close")
+  return recibidos
+}
+
+test("HTTP-030 quien lee despacio no sostiene la respuesta, y quien lee al ritmo la recibe entera", async () => {
+  const total = 16 << 20
+  await conServidor((s) => s.get("/descarga", () => Buffer.alloc(total)), async (p) => {
+    assert.ok((await descargar(p, 60)) < total)
+    assert.ok((await descargar(p, 0)) > total)
+  }, { espera: 500 })
+})

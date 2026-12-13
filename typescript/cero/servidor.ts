@@ -1,6 +1,6 @@
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net"
 import { Agotado, Rechazo } from "./errores.ts"
-import { Lector } from "./lector.ts"
+import { Lector, ahora } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
 import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion } from "./ruta.ts"
@@ -25,6 +25,7 @@ const DEFECTO: Ajustes = {
   plazoAccion: 30_000,
 }
 const PORCION = 64 * 1024
+const AVANCE = 1024 * 1024
 const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
 
 function drenar(socket: Socket, espera: number): Promise<void> {
@@ -44,10 +45,18 @@ function drenar(socket: Socket, espera: number): Promise<void> {
 }
 
 async function escribir(socket: Socket, partes: Buffer[], espera: number) {
+  let limite = ahora() + espera
+  let avance = 0
   for (const datos of partes) {
     for (let i = 0; i < datos.length; i += PORCION) {
       if (socket.destroyed) throw new Error("la conexión se cerró")
-      if (!socket.write(datos.subarray(i, i + PORCION))) await drenar(socket, espera)
+      const porcion = datos.subarray(i, i + PORCION)
+      if (!socket.write(porcion)) await drenar(socket, limite - ahora())
+      avance += porcion.length
+      if (avance >= AVANCE) {
+        limite = ahora() + espera
+        avance = 0
+      }
     }
   }
 }

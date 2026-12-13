@@ -57,7 +57,7 @@ escuchar. Los plazos y topes se pasan en milisegundos a `servidor({ ... })`:
 |---|---|---|
 | `plazoCabecera` | 10 000 | la línea de petición y las cabeceras, enteras |
 | `plazoCuerpo` | 60 000 | el cuerpo entero |
-| `espera` | 30 000 | cada lectura y cada escritura que no avanza |
+| `espera` | 30 000 | cada lectura, y cada MiB de la respuesta, o lo que le falte (`HTTP-030`) |
 | `inactividad` | 10 000 | una conexión keep-alive sin la siguiente petición |
 | `limiteCuerpo` | 10 MiB | el cuerpo, declarado o por trozos (`HTTP-026`) |
 | `maximoConexiones` | 256 | las conexiones abiertas; la siguiente recibe 503 |
@@ -124,8 +124,9 @@ que bloquea la CPU detiene a todas. Lo que tarde tiene que ser `await`.
 **Ante cada ambigüedad, rechazar y cerrar.** 400, 501 o 505 con `Connection: close`; después se
 cierra la escritura, se descarta lo que siga llegando durante un segundo como mucho y se destruye
 el socket, para que la respuesta no se pierda con un RST. La cabecera y el cuerpo de la respuesta se
-escriben por separado, sin copiar el cuerpo, en porciones de 64 KiB esperando a `drain`; una porción
-que no sale en `espera` corta la conexión.
+escriben por separado, sin copiar el cuerpo, en porciones de 64 KiB esperando a `drain`. Si en una
+`espera` no sale 1 MiB, o lo que falte, se corta la conexión (`HTTP-030`): con un plazo por porción,
+quien leía 64 KiB cada poco sostenía la respuesta durante horas.
 
 **Las cabeceras de respuesta se comprueban antes de salir.** El nombre tiene que ser un *token* y el
 valor no puede llevar controles (salvo el tabulador) ni caracteres por encima de `\xff`: la cabeza
@@ -192,7 +193,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 48: `HTTP-001` a `HTTP-027`, `HTTP-029`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 49: `HTTP-001` a `HTTP-027`, `HTTP-029`, `HTTP-030`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
