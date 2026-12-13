@@ -110,7 +110,7 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
+| [Java](java/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 194 |
 | [Rust](rust/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
 | [C++](c++/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
 | [Python](python/) | sin TLS ni ALPN | 23 de 23 | 21 de 21 | 145 de 146 | 183 de 188 aplicables, faltan `H2-056` a `H2-058`, `H2-060` y `H2-061` |

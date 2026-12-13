@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 194 requisitos numerados. Rust pasa todos los
-que le aplican; a Java, C++ y PHP les faltan `HTTP-030` a `HTTP-032`. En las áreas que
+**Estado: 0.2. Manda en lo que cubre.** 194 requisitos numerados. Java los pasa todos, y
+Rust, C++ y PHP, todos los que les aplican; a Python le faltan cinco del cambio a h2c. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -92,7 +92,7 @@ igual de ciego.
 
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
-| `java/` | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
+| `java/` | 23 de 23 | 21 de 21 | 145 de 146 | los 194 |
 | `rust/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
 | `c++/` | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
 | `python/` | 23 de 23 | 21 de 21 | 145 de 146 | 183 de 188 aplicables, faltan `H2-056` a `H2-058`, `H2-060` y `H2-061` |
