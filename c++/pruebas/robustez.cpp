@@ -627,6 +627,37 @@ PRUEBA(los_cuerpos_a_medias_de_una_conexion_comparten_presupuesto) {
     hilo.join();
 }
 
+
+PRUEBA(un_camino_con_barras_de_mas_no_esquiva_un_guardia) {
+    const auto puerto = static_cast<unsigned short>(base() + 15'001);
+    thread{[puerto] {
+        (void)Servidor{}
+            .get("/admin", [](const Contexto&) { return "secreto"; })
+            .get("/libre", [](const Contexto&) { return "hola"; })
+            .usar([](const Contexto& c, const Accion& sigue) {
+                return c.peticion.camino().starts_with("/admin") ? Respuesta::codigo(403) : sigue(c);
+            })
+            .escuchar(puerto);
+    }}.detach();
+    for (const auto& [camino, espera] : {pair{"/admin", "403"}, {"/admin/", "403"}, {"//admin", "400"},
+                                         {"admin", "400"}, {"/libre/", "200"}, {"/libre?a=//b", "200"}}) {
+        prueba::Cliente uno{conectar(puerto)};
+        uno.mandar(formato("GET {} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", camino));
+        COMPRUEBA(uno.linea().starts_with(formato("HTTP/1.1 {}", espera)), camino);
+
+        prueba::Cliente dos{conectar(puerto)};
+        dos.abrir_h2();
+        auto campos = prueba::get();
+        for (auto& [nombre, valor] : campos) {
+            if (nombre == ":path") valor = camino;
+        }
+        dos.mandar(http2::Trama{http2::kHeaders, http2::kFinCabeceras | http2::kFinFlujo, 1,
+                                http2::codificar(campos)});
+        const auto r = dos.hasta(http2::kHeaders);
+        COMPRUEBA(r && prueba::estado(*r) == espera, camino);
+    }
+}
+
 }
 
 PRUEBAS_MAIN

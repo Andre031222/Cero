@@ -244,6 +244,10 @@ Respuesta Servidor::despachar(const Peticion& p, string_view cliente) const {
     const auto empezo = chrono::steady_clock::now();
     const string camino{p.camino()};
 
+    if (camino != "*" && (!camino.starts_with('/') || camino.contains("//"))) {
+        return rematar(Respuesta::codigo(400, "camino mal formado"), p, camino, empezo, nullopt);
+    }
+
     if (salud_) {
         const auto informe = camino == "/cero/vivo"  ? optional{salud_->vivo()}
                              : camino == "/cero/listo" ? optional{salud_->listo()}
