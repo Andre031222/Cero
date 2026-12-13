@@ -8,14 +8,14 @@ responde.
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
-**23 de 23 vectores del banco**, 17 de 17 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
+**23 de 23 vectores del banco**, 18 de 21 ataques, con `HTTP-030` a `HTTP-032` por cumplir, h2spec 145 de 146 en claro y 146 de 146 sobre
 TLS, 462 pruebas propias y 185 requisitos citados en ellas, todos los aplicables. El framework
 son 27 archivos y 6 283 líneas en `cero/`; las pruebas, 23 archivos y 7 059 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 9 de 9 ataques · `HTTP-001`–`HTTP-028`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 10 de 13 ataques · `HTTP-001`–`HTTP-028`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Vinculación por tipo, descargas, middleware, manejadores de error, manejador por defecto y dependencias | `RUT-014`–`RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`, `RUT-035` |
 | 3 | Sesiones en memoria o en SQLite, rotación, caducidad y escrituras que no se pierden | `SES-001`–`SES-013` |
 | 4 | Cabeceras de seguridad, CORS, CSRF, límite de peticiones, saneado y validación | `SEG-001`–`SEG-028` |
@@ -256,7 +256,7 @@ y el manejador por defecto se comportan igual en los dos protocolos.
 | Juez | Resultado |
 |---|---|
 | h2spec 2.6 | **146 tests, 145 passed, 0 skipped, 1 failed**, el mismo que Java, Rust y C++ |
-| `ataques.py` sin `--solo-http1` | **17 de 17**, los ocho de HTTP/2 y los nueve de HTTP/1.1 |
+| `ataques.py` sin `--solo-http1` | **18 de 21**, los ocho de HTTP/2 y diez de los trece de HTTP/1.1; faltan `HTTP-030` a `HTTP-032` |
 | banco | 23 de 23, sin cambios |
 | requisitos | `H2-001`–`H2-061`, los 61: `H2-001`–`H2-055` en `prueba_http2.php` y `prueba_hpack.php`, `H2-056`–`H2-061` en `prueba_h2c.php` y `H2-059` también en `prueba_tls.php` |
 
@@ -1701,7 +1701,7 @@ h2spec -h 127.0.0.1 -p 8777 --timeout 5
 retrasan a la siguiente, un cliente que no lee, el tope de conexiones, el puerto ocupado y los
 descriptores agotados. Las demás llaman a `Conexion` y a `$servidor->responder` sin socket.
 
-`ataques.py` corre los nueve vectores de HTTP/1.1 (`HTTP-024` a `HTTP-028`) y los ocho de HTTP/2;
+`ataques.py` corre los trece vectores de HTTP/1.1 (`HTTP-024` a `HTTP-032` y uno legítimo) y los ocho de HTTP/2;
 lo que dan, y h2spec, está en [HTTP/2](#http2). `./cero verificar` desde la raíz corre todo eso y
 cuenta los requisitos.
 

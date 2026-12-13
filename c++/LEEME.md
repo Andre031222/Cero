@@ -7,7 +7,7 @@ conformidad, que son bytes sobre un socket y no saben en qué lenguaje está esc
 **Estado: hito 13, y el contrato está cubierto entero.** El framework sobre HTTP/1.1 y HTTP/2 en
 claro (h2c) por prefacio y por `Upgrade: h2c` en el mismo puerto, con control de flujo de salida,
 las defensas de HTTP/2 Bomb, middleware, manejo de fallos, contenedor de dependencias, validación y
-sesiones en disco. **23 de 23 vectores del banco**, **17 de 17 en los ataques**, **los 32 del
+sesiones en disco. **23 de 23 vectores del banco**, **18 de 21 en los ataques**, **los 32 del
 apéndice C del RFC 7541**, **145 de 146 en h2spec** —el que falta es el mismo que en Java y en
 Rust— y **los 182 requisitos aplicables**: 181 citados por una prueba y `HTTP-027`, que cubre
 `ataques.py`.
@@ -24,7 +24,7 @@ Rust— y **los 182 requisitos aplicables**: 181 citados por una prueba y `HTTP-
 | 8 | HTTP/2 · HPACK | `H2-015`, `H2-016`, `H2-033`, `H2-039` · 20 pruebas con los vectores del RFC |
 | 9 | HTTP/2 · flujos y h2c | la máquina de estados y el conductor · h2spec 138 de 146 · 50 pruebas |
 | 10 | HTTP/2 · control de flujo de salida | `H2-040`, `H2-041` · h2spec 145 de 146 · 13 pruebas, y 6 de robustez |
-| 11 | Plazos, topes y HTTP/2 Bomb | `H2-050`–`H2-055`, `HTTP-024`–`HTTP-026` · 17 de 17 en `ataques.py` · 11 pruebas |
+| 11 | Plazos, topes y HTTP/2 Bomb | `H2-050`–`H2-055`, `HTTP-024`–`HTTP-026` · 18 de 21 en `ataques.py` · 11 pruebas |
 | 12 | Ruteo, fallos, dependencias y validación | `RUT-014`–`RUT-031`, `RUT-035`, `SEG-027`, `SEG-028` · 24 pruebas |
 | 13 | Sesiones en disco, y `cero-data` | `SES-012` entre almacenes que no comparten memoria · **182 de 182** · 8 pruebas |
 
@@ -88,9 +88,10 @@ sin socket.
 ## Cuántos requisitos citan las pruebas
 
 La cuenta que hace la integración continua, desde `c++/`: **181** requisitos distintos, que son
-todos los aplicables salvo `HTTP-027`, que no lo cita ninguna prueba y lo cubre `ataques.py`.
+todos los aplicables salvo cinco: `HTTP-027` y `HTTP-029`, que no los cita ninguna prueba y los cubre `ataques.py`, y
+`HTTP-030` a `HTTP-032`, que C++ todavía no cumple.
 
-El contrato tiene 190. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
+El contrato tiene 194. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
 él mismo. Otros siete se retiran por no poderse observar desde fuera, y aquí no se citan:
 `RUT-032`, `RUT-033`, `RUT-034`, `RUT-036` y `RUT-037` hablan de la forma del API del contenedor
 de dependencias; `SES-011`, de que consultar la cookie pendiente la marque como emitida; `SES-013`,

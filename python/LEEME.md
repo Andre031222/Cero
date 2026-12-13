@@ -6,7 +6,7 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 5.** HTTP/1.1, ruteo y despacho, sesiones, seguridad transversal y observabilidad.
-**23 de 23 vectores del banco**, 9 de 9 ataques de HTTP/1.1, 327 pruebas propias y 122 requisitos
+**23 de 23 vectores del banco**, 9 de 13 ataques de HTTP/1.1, 327 pruebas propias y 122 requisitos
 citados: todos los del contrato salvo los 61 de HTTP/2, `HTTP-027`, `HTTP-028` y cinco que se retiran. Medido con
 `./cero verificar --sin-motores` en un Apple M1 Pro con Python 3.14.
 
@@ -17,7 +17,7 @@ citados: todos los del contrato salvo los 61 de HTTP/2, `HTTP-027`, `HTTP-028` y
 | 2 | Sesiones | 13 de 13, `SES-010` sin la mitad de HTTP/2 · 51 pruebas |
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 83 pruebas |
 | 4 | Observabilidad | 23 de 23 · `OBS-001`–`OBS-023` · 48 pruebas |
-| 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 9 de 9 ataques de HTTP/1.1 · 10 pruebas |
+| 4 bis | Plazos y topes | 3 de 3 · `HTTP-024`–`HTTP-026` · 9 de 13 ataques de HTTP/1.1 · 10 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
 | — | HTTP/2 | pendiente · `H2-001`–`H2-055` |
 
@@ -129,7 +129,7 @@ python3 ../spec/banco/ataques.py --solo-http1 python3 -m cero.conforme
 ```
 
 `ataques.py` arranca el servidor él mismo, con plazos de un segundo. Con `--solo-http1` corre los
-tres vectores de HTTP/1.1 (`HTTP-024` a `HTTP-026`) y marca los ocho de HTTP/2 como «n/a»: esta
+trece vectores de HTTP/1.1 (`HTTP-024` a `HTTP-032` y uno legítimo) y marca los ocho de HTTP/2 como «n/a»: esta
 implementación todavía no habla h2, y h2spec tampoco aplica.
 
 ## Usar librerías de terceros con Cero
@@ -865,8 +865,8 @@ grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | t
 
 Hoy son 122: `HTTP-001`–`HTTP-026`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
 `SEG-001`–`SEG-028` y `OBS-001`–`OBS-023`. Los 23 de HTTP/1.1 los cubre además el banco, y
-`pruebas/test_conformidad.py` los prueba contra el analizador, sin socket. De los 190 del contrato
-faltan los 61 de HTTP/2, `HTTP-027` y `HTTP-028`, que cubre `ataques.py`, y cinco de los siete que se retiran
+`pruebas/test_conformidad.py` los prueba contra el analizador, sin socket. De los 194 del contrato
+faltan los 61 de HTTP/2, `HTTP-027` y `HTTP-028`, que cubre `ataques.py`, `HTTP-029` a `HTTP-032`, que Python todavía no cumple, y cinco de los siete que se retiran
 (`RUT-032` a `RUT-034`, `RUT-036` y `RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde
 el hito 2 porque aquí sí se probaron, por dentro; C++ no los cita.
 Por bloque:

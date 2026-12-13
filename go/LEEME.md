@@ -4,12 +4,12 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 8 de 8 ataques de
+**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 13 de 13 ataques de
 HTTP/1.1 y 84 pruebas propias, que citan 48 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 8 de 8 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 13 de 13 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
 | 2 | Sesiones | por empezar |
 | 3 | Seguridad transversal | por empezar |
 | 4 | Observabilidad | por empezar |
@@ -162,7 +162,7 @@ a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 `/grande` y `/descarga` como pide [`spec/banco/LEEME.md`](../spec/banco/LEEME.md). Con un plazo de
 0 o negativo sale con 1 sin escuchar.
 
-Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 8 de 8 ataques de HTTP/1.1
+Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 13 de 13 ataques de HTTP/1.1
 (los ocho de HTTP/2 salen «n/a») y 84 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 

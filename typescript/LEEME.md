@@ -10,7 +10,7 @@ HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 8 de 8 ataques de HTTP/1.1 · 52 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 13 de 13 ataques de HTTP/1.1 · 52 requisitos citados |
 
 ## Cómo se usa
 
