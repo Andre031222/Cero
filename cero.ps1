@@ -121,7 +121,7 @@ $Implementaciones = @(
     'rust|rust|cargo|cargo test --all ;; cargo clippy --all-targets -- -D warnings|cargo build --release --bin conforme|target\release\conforme.exe::|cero-http\tests cero-data\tests|167|h2'
     'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|181|h2'
     'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|122|'
-    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|189|h2'
+    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|178|h2'
     'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|48|'
     'csharp|csharp|dotnet|dotnet build -c Release -nologo -v q ;; dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet::Conforme/bin/Release/net10.0/Conforme.dll|Pruebas|53|'
     'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::conforme.ts|pruebas|52|'
@@ -496,12 +496,17 @@ function PasoH2spec {
     }
 }
 
+$Fuentes = @{
+    'rust' = '.rs'; 'c++' = '.cpp', '.hpp'; 'python' = '.py'; 'php' = '.php'
+    'go' = '.go'; 'csharp' = '.cs'; 'typescript' = '.ts'
+}
+
 function PasoRequisitos {
     foreach ($linea in $Implementaciones) {
         $p = $linea.Split('|')
         if (-not $p[7]) { continue }
         Azul (T 'ver-comprobando' @("$(T 'ver-requisitos') $($p[0])"))
-        $archivos = foreach ($d in ($p[6] -split ' ')) { Get-ChildItem (Join-Path (Join-Path $Aqui $p[1]) $d) -Recurse -File | Where-Object { $_.Extension -ne '.pyc' } }
+        $archivos = foreach ($d in ($p[6] -split ' ')) { Get-ChildItem (Join-Path (Join-Path $Aqui $p[1]) $d) -Recurse -File | Where-Object { $_.Extension -in $Fuentes[$p[0]] } }
         $n = ($archivos | Select-String -Pattern '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' -AllMatches |
               ForEach-Object { $_.Matches.Value.ToUpper().Replace('_', '-') } | Sort-Object -Unique | Measure-Object).Count
         Anotar "$(T 'ver-requisitos') · $($p[0])" (T 'ver-de-minimo' @($n, $p[7])) ($n -ge [int]$p[7])

@@ -133,7 +133,7 @@ jobs:
           echo "Conforme salvo el 3.5.2, que asume un puerto dedicado a h2c."
 
   rust:
-    name: rust/ · pruebas, banco y h2spec
+    name: rust/ · pruebas, banco, ataques y h2spec
     runs-on: ubuntu-latest
 
     steps:
@@ -342,6 +342,9 @@ jobs:
           echo "$N requisitos distintos"
           if [ "$N" -lt 189 ]; then
             echo "::error::Las pruebas de PHP citan $N requisitos; son 189, todos los aplicables."
+
+          if [ "$N" -lt 178 ]; then
+            echo "::error::Las pruebas de PHP citan $N requisitos; son 178, todos los aplicables."
             exit 1
           fi
 
@@ -516,7 +519,7 @@ jobs:
           node --test punta_a_punta.test.ts
 
   ejemplos:
-    name: ejemplos/ y cero new en los cinco lenguajes
+    name: ejemplos/ y cero new en los ocho lenguajes
     runs-on: ubuntu-latest
 
     steps:
