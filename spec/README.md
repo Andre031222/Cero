@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
 **Estado: 0.2. Manda en lo que cubre.** 194 requisitos numerados. Java los pasa todos, y
-Rust, C++ y PHP, todos los que les aplican; a Python le faltan cinco del cambio a h2c. En las áreas que
+Rust, C++, PHP y Python, todos los que les aplican. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
