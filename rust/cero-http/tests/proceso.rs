@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -41,7 +42,10 @@ fn puerto_libre() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
+static ARRANQUE: Mutex<()> = Mutex::new(());
+
 fn arrancar() -> (Proceso, u16) {
+    let _uno_a_uno = ARRANQUE.lock();
     let puerto = puerto_libre();
     let hijo = Command::new(env!("CARGO_BIN_EXE_conforme"))
         .env("PUERTO", puerto.to_string())
