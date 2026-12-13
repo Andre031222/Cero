@@ -71,8 +71,9 @@ fn main() -> io::Result<()> {
 ```
 
 Y `cargo run --release`. `curl 127.0.0.1:8080/saludo/ana` responde `{"saludo":"hola, ana"}`.
-`escuchar()` toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`; un `PUERTO` que no es
-un número de 1 a 65535 es un `Err` y no se abre nada. `.puerto(9000)` fija el puerto sin mirar el
+`escuchar()` toma el puerto de `PUERTO`, o 8080, y atiende en `127.0.0.1`; un `PUERTO` que no
+son solo dígitos con un valor de 1 a 65535, también el vacío, es un `Err` que lo nombra y no se abre
+nada (`HTTP-031`). `.puerto(9000)` fija el puerto sin mirar el
 entorno, y `.direccion("0.0.0.0")` atiende en todas las interfaces.
 
 `get`, `post`, `put`, `delete` y `patch` registran la ruta y la acción a la vez, con un nombre
@@ -384,7 +385,7 @@ saberlo antes de desplegar: una conexión keep-alive ociosa se cierra a los 30 s
 
 ```bash
 cargo run --release --bin ejemplo         # una aplicación de punta a punta, en PUERTO o 8080
-cargo run --release --bin conforme 8777  # y el servidor del banco de conformidad
+cargo run --release --bin conforme 8777  # y el servidor del banco de conformidad; sin puerto, el de PUERTO o 8080
 python3 ../spec/banco/ataques.py ./target/release/conforme   # los ataques, con plazos de un segundo
 ```
 

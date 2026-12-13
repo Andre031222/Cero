@@ -6,7 +6,7 @@ use cero_http::{servidor, Contexto, Plazos, Respuesta};
 
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
-    let puerto: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(8777);
+    let puerto = args.next();
     let plazos = match args.next() {
         None => Plazos::default(),
         Some(ms) => {
@@ -16,13 +16,18 @@ fn main() -> io::Result<()> {
         }
     };
     let eco = |c: &Contexto| Respuesta { cuerpo: c.peticion.cuerpo.clone(), ..Respuesta::texto("") };
-    servidor()
+    let conforme = servidor()
         .get("/", |_| "cero, conforme\n")
         .get("/eco", eco)
         .post("/eco", eco)
         .get("/grande", |_| "x".repeat(1 << 20))
         .get("/descarga", |_| "x".repeat(32 << 20))
-        .plazos(plazos)
-        .puerto(puerto)
-        .escuchar()
+        .plazos(plazos);
+    match puerto {
+        None => conforme.escuchar(),
+        Some(p) => {
+            let p = p.parse().map_err(|_| Error::new(ErrorKind::InvalidInput, "puerto"))?;
+            conforme.puerto(p).escuchar()
+        }
+    }
 }

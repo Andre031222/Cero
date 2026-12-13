@@ -3,7 +3,7 @@ use crate::fallo::{EnRespuesta, Fallo};
 use crate::observabilidad::{self, Log, Metricas, Nivel, Salud, SIN_RUTA};
 use crate::http2;
 use crate::json;
-use crate::peticion::{self, Peticion};
+use crate::peticion::{self, decimal, Peticion};
 use crate::registro::Registro;
 use crate::ruta::{Captura, Patron, Resolucion, Router};
 use crate::seguridad::{self, Cabeceras, Cors, Decision, Limitador};
@@ -225,7 +225,7 @@ impl Servidor {
     pub fn escuchar(self) -> io::Result<()> {
         let puerto = match self.puerto {
             Some(p) => p,
-            None => puerto_del_entorno(env::var("PUERTO").ok().as_deref())?,
+            None => puerto_del_entorno()?,
         };
         if let Some(motivo) = self.patrones_mal_escritos() {
             return Err(io::Error::new(ErrorKind::InvalidInput, motivo));
@@ -477,13 +477,16 @@ fn motivo(panico: &(dyn Any + Send)) -> String {
     format!("pánico: {}", texto.unwrap_or("sin mensaje"))
 }
 
-fn puerto_del_entorno(texto: Option<&str>) -> io::Result<u16> {
-    match texto {
-        None | Some("") => Ok(8080),
-        Some(t) => t.parse().ok().filter(|p| *p > 0).ok_or_else(|| {
-            io::Error::new(ErrorKind::InvalidInput, format!("PUERTO={t:?} no es un puerto entre 1 y 65535"))
-        }),
-    }
+fn puerto_del_entorno() -> io::Result<u16> {
+    let Some(valor) = env::var_os("PUERTO") else { return Ok(8080) };
+    valor
+        .to_str()
+        .and_then(decimal)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p > 0)
+        .ok_or_else(|| {
+            io::Error::new(ErrorKind::InvalidInput, format!("PUERTO={valor:?} no es un puerto entre 1 y 65535"))
+        })
 }
 
 fn cierra(p: &Peticion) -> bool {
