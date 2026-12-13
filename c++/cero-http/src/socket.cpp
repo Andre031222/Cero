@@ -28,7 +28,7 @@ constexpr int kSinSenal = MSG_NOSIGNAL;
 constexpr int kSinSenal = 0;
 #endif
 
-constexpr size_t kTrozo = 16 * 1024;
+constexpr size_t kTrozo = 1024 * 1024;
 constexpr size_t kPieza = 4 * 1024;
 
 void plazo(int descriptor, int opcion, chrono::milliseconds cuanto) {

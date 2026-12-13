@@ -199,6 +199,32 @@ PRUEBA(http_029_http_1_0_con_transfer_encoding_cierra_aunque_pida_keep_alive) {
     COMPRUEBA(chrono::steady_clock::now() - empezo < 1s, "HTTP-029: y la conexión se cierra");
 }
 
+PRUEBA(http_030_quien_lee_a_500_kib_por_segundo_no_sostiene_la_respuesta) {
+    const auto puerto = static_cast<unsigned short>(base() + 9);
+    constexpr size_t kTodo = size_t{16} << 20;
+    thread{[puerto] {
+        (void)Servidor{}
+            .get("/", [](const Contexto&) { return string(kTodo, 'x'); })
+            .plazos({.sin_avance = 1s, .escritura = 1s, .inactividad = 30s})
+            .escuchar(puerto);
+    }}.detach();
+    const auto descargar = [puerto](chrono::milliseconds lento) {
+        prueba::Cliente c{conectar(puerto)};
+        c.mandar("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+        const auto hasta = chrono::steady_clock::now() + lento;
+        string trozo(50 * 1024, '\0');
+        size_t leido = 0;
+        while (true) {
+            const auto n = read(c.descriptor(), trozo.data(), trozo.size());
+            if (n <= 0) return leido;
+            leido += static_cast<size_t>(n);
+            if (chrono::steady_clock::now() < hasta) this_thread::sleep_for(100ms);
+        }
+    };
+    COMPRUEBA(descargar(0ms) > kTodo, "HTTP-030: quien lee deprisa la recibe entera");
+    COMPRUEBA(descargar(5s) < kTodo, "HTTP-030: a 500 KiB/s no se llega a 1 MiB por plazo y la conexión se cierra");
+}
+
 PRUEBA(http_025_un_plazo_de_cero_o_negativo_no_arranca) {
     const auto puerto = static_cast<unsigned short>(base() + 2);
     const auto arranca = [&](Plazos p) {

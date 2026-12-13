@@ -378,7 +378,7 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   ventana (`H2-054`); el hilo que lee se entera en la siguiente trama o cuando el cliente cierra.
 - **`socket.hpp`.** Lo que comparten HTTP/1.1 y h2 al escribir: sin `SIGPIPE` —un cliente que corta
   a mitad de respuesta mataba el proceso entero— y con `Plazos`, que son ajustes del `Servidor`
-  (`.plazos(...)`): `sin_avance` (30 s sin mover un octeto), `escritura` (60 s por cada 16 KiB) e
+  (`.plazos(...)`): `sin_avance` (30 s sin mover un octeto), `escritura` (60 s por cada 1 MiB de HTTP/1.1, o lo que falte, `HTTP-030`) e
   `inactividad` (120 s sin una petición nueva, en HTTP/1.1, y sin `HEADERS` ni `DATA`, en h2). Un
   plazo de 0 o negativo no arranca: `escuchar` devuelve 1 sin abrir el puerto (`HTTP-025`), porque 0
   en un socket quiere decir «sin plazo» y en una cuenta atrás «ya pasó». `Limites`
@@ -387,7 +387,7 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   que dijera `Content-Length`) y en h2 con `RST_STREAM NO_ERROR` (`H2-055`), en cuanto llega un
   `content-length` de más o en cuanto lo acumulado pasa del tope, siempre antes de la acción. El plazo de `SO_SNDTIMEO` vuelve a empezar cada vez que
   el cliente lee algo, así que solo no basta: un cliente que lee un octeto antes de que venza retiene
-  la conexión sin fin. Por eso cada 16 KiB tiene su plazo total, y se escribe en piezas de 4 KiB
+  la conexión sin fin. Por eso cada 1 MiB tiene su plazo total, y se escribe en piezas de 4 KiB
   para que ninguna llamada a `send` pueda durar más que eso. En macOS el plazo de `send` se reinicia
   dentro de la misma llamada con cada avance; un `send` grande no vencería nunca. Si no se puede
   crear el hilo de una conexión, se cierra esa conexión y el servidor sigue.
