@@ -323,3 +323,17 @@ test("HTTP-028 close entre los elementos de Connection cierra, en cualquier posi
     }
   })
 })
+
+test("HTTP-030 con Connection: close la última porción llega aunque el cliente tarde más de un segundo en leer", async () => {
+  const todo = Buffer.alloc(4 << 20, "a")
+  await conServidor((s) => s.get("/{n}", (p) => todo.subarray(0, Number(p.variable("n")))), async (p) => {
+    const tamanos = Array.from({ length: 64 }, (_, i) => (i + 1) * 64 * 1024 - 1)
+    const faltan = await Promise.all(tamanos.map(async (n) => {
+      const socket = await conectar(p)
+      socket.write(`GET /${n} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)
+      await new Promise((listo) => setTimeout(listo, 2000))
+      return n - (await leerRespuesta(socket)).cuerpo.length
+    }))
+    assert.deepEqual(faltan.filter((n) => n), [])
+  }, { espera: 10_000 })
+})

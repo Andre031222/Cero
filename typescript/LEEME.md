@@ -126,7 +126,8 @@ que bloquea la CPU detiene a todas. Lo que tarde tiene que ser `await`.
 **Ante cada ambigüedad, rechazar y cerrar.** 400, 501 o 505 con `Connection: close`; después se
 cierra la escritura, se descarta lo que siga llegando durante un segundo como mucho y se destruye
 el socket, para que la respuesta no se pierda con un RST. La cabecera y el cuerpo de la respuesta se
-escriben por separado, sin copiar el cuerpo, en porciones de 64 KiB esperando a `drain`. Si en una
+escriben por separado, sin copiar el cuerpo, en porciones de 64 KiB, y cada una, también la última, espera a que
+Node la entregue al sistema: sin eso, cerrar cortaba la cola de la respuesta a quien lee despacio. Si en una
 `espera` no sale 1 MiB, o lo que falte, se corta la conexión (`HTTP-030`): con un plazo por porción,
 quien leía 64 KiB cada poco sostenía la respuesta durante horas.
 

@@ -31,19 +31,13 @@ const AVANCE = 1024 * 1024
 const REPASO = 50
 const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
 
-function drenar(socket: Socket, espera: number): Promise<void> {
+function enviar(socket: Socket, porcion: Buffer, plazo: number): Promise<void> {
   return new Promise((listo, mal) => {
-    const fin = (fallo?: Error) => {
+    const reloj = setTimeout(() => mal(new Agotado()), plazo)
+    socket.write(porcion, (fallo) => {
       clearTimeout(reloj)
-      socket.off("drain", drenado)
-      socket.off("close", cerrado)
       fallo ? mal(fallo) : listo()
-    }
-    const drenado = () => fin()
-    const cerrado = () => fin(new Error("la conexión se cerró"))
-    const reloj = setTimeout(() => fin(new Agotado()), espera)
-    socket.on("drain", drenado)
-    socket.on("close", cerrado)
+    })
   })
 }
 
@@ -52,9 +46,8 @@ async function escribir(socket: Socket, partes: Buffer[], espera: number) {
   let avance = 0
   for (const datos of partes) {
     for (let i = 0; i < datos.length; i += PORCION) {
-      if (socket.destroyed) throw new Error("la conexión se cerró")
       const porcion = datos.subarray(i, i + PORCION)
-      if (!socket.write(porcion)) await drenar(socket, limite - ahora())
+      await enviar(socket, porcion, limite - ahora())
       avance += porcion.length
       if (avance >= AVANCE) {
         limite = ahora() + espera
@@ -64,8 +57,8 @@ async function escribir(socket: Socket, partes: Buffer[], espera: number) {
   }
 }
 
-function cortar(socket: Socket, respuesta: Respuesta) {
-  for (const parte of serializar(respuesta, false, "close")) socket.write(parte)
+function cortar(socket: Socket, respuesta: Respuesta, espera: number) {
+  return escribir(socket, serializar(respuesta, false, "close"), espera)
 }
 
 const AGOTADA = Symbol("agotada")
@@ -219,8 +212,7 @@ export class Servidor {
     socket.on("error", () => socket.destroy())
     if (this.abiertas.size >= this.ajustes.maximoConexiones) {
       socket.resume()
-      cortar(socket, texto("demasiadas conexiones", 503))
-      despedir(socket, 50)
+      cortar(socket, texto("demasiadas conexiones", 503), 50).catch(() => {}).finally(() => despedir(socket, 50))
       return
     }
     const lector = new Lector(socket)
@@ -254,8 +246,8 @@ export class Servidor {
       }
       peticion.cuerpo = await leerCuerpo(lector, forma, limiteCuerpo)
     } catch (fallo) {
-      if (fallo instanceof Rechazo) cortar(socket, texto(fallo.message, fallo.estado))
-      else if (fallo instanceof Agotado) cortar(socket, texto("la petición tardó demasiado", 408))
+      if (fallo instanceof Rechazo) await cortar(socket, texto(fallo.message, fallo.estado), espera)
+      else if (fallo instanceof Agotado) await cortar(socket, texto("la petición tardó demasiado", 408), espera)
       else throw fallo
       return false
     }
@@ -272,7 +264,7 @@ export class Servidor {
       datos = serializar(respuesta, peticion.verbo === "HEAD", modo)
     } catch (fallo) {
       this.avisar(`cero: ${peticion.verbo}: respuesta imposible de enviar: ${(fallo as Error).message}`)
-      cortar(socket, texto("error interno", 500))
+      await cortar(socket, texto("error interno", 500), espera)
       return false
     }
     await escribir(socket, datos, espera)
