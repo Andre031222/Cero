@@ -487,7 +487,8 @@ fn puerto_del_entorno(texto: Option<&str>) -> io::Result<u16> {
 }
 
 fn cierra(p: &Peticion) -> bool {
-    p.version == "HTTP/1.0" || p.cabecera("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"))
+    p.version == "HTTP/1.0"
+        || p.cabecera("connection").is_some_and(|c| c.split(',').any(|t| t.trim().eq_ignore_ascii_case("close")))
 }
 
 fn escribir(flujo: &mut TcpStream, r: &Respuesta, p: Option<&Peticion>, plazos: &Plazos) -> io::Result<()> {

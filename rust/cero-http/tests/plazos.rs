@@ -350,17 +350,50 @@ fn servidor(p: Plazos) -> Servidor {
     cero_http::servidor().get("/", |_| "hola").plazos(p)
 }
 
-#[test]
-fn http_024_una_conexion_ociosa_entre_peticiones_se_cierra() {
-    let puerto = puerto_libre();
-    thread::spawn(move || servidor(plazos(30_000, 400)).puerto(puerto).escuchar());
-    let mut c = (0..100)
+fn conectar(puerto: u16) -> TcpStream {
+    let c = (0..100)
         .find_map(|_| TcpStream::connect(("127.0.0.1", puerto)).ok().or_else(|| {
             thread::sleep(ms(50));
             None
         }))
         .expect("escucha");
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c
+}
+
+fn respuestas_a(puerto: u16, octetos: &str) -> usize {
+    let mut c = conectar(puerto);
+    c.write_all(octetos.as_bytes()).unwrap();
+    let mut todo = String::new();
+    c.read_to_string(&mut todo).expect("la conexión se cierra");
+    assert!(todo.contains("Connection: close"), "la última respuesta avisa del cierre");
+    todo.matches("HTTP/1.1 200").count()
+}
+
+#[test]
+fn http_028_close_cierra_en_cualquier_posicion_de_connection() {
+    let puerto = puerto_libre();
+    thread::spawn(move || servidor(Plazos::default()).puerto(puerto).escuchar());
+    let pedir = |conexion: &str| format!("GET / HTTP/1.1\r\nHost: a\r\n{conexion}\r\n");
+    let fin = pedir("Connection: close\r\n");
+    for cierra in [
+        "Connection: close\r\n",
+        "Connection: keep-alive, close\r\n",
+        "Connection: CLOSE ,\tupgrade\r\n",
+        "Connection: keep-alive\r\nConnection: Close\r\n",
+    ] {
+        assert_eq!(respuestas_a(puerto, &(pedir(cierra) + &fin)), 1, "HTTP-028: {cierra:?}");
+    }
+    for sigue in ["", "Connection: keep-alive\r\n", "Connection: closed, no-close\r\n"] {
+        assert_eq!(respuestas_a(puerto, &(pedir(sigue) + &fin)), 2, "HTTP-028: {sigue:?} no cierra");
+    }
+}
+
+#[test]
+fn http_024_una_conexion_ociosa_entre_peticiones_se_cierra() {
+    let puerto = puerto_libre();
+    thread::spawn(move || servidor(plazos(30_000, 400)).puerto(puerto).escuchar());
+    let mut c = conectar(puerto);
     let mut respuesta = [0u8; 512];
     c.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
     let n = c.read(&mut respuesta).unwrap();
