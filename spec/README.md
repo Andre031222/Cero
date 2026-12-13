@@ -75,7 +75,7 @@ spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
 rust/                 segunda implementación · 188 de 188 aplicables
 c++/                  tercera implementación · los 186 aplicables
-python/               cuarta implementación · 183 de 188 aplicables
+python/               cuarta implementación · 188 de 188 aplicables
 php/                  quinta implementación · los 189 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 csharp/               séptima implementación · en marcha, hito 1, sin HTTP/2
@@ -95,7 +95,7 @@ igual de ciego.
 | `java/` | 23 de 23 | 21 de 21 | 145 de 146 | los 194 |
 | `rust/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
 | `c++/` | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
-| `python/` | 23 de 23 | 21 de 21 | 145 de 146 | 183 de 188 aplicables, faltan `H2-056` a `H2-058`, `H2-060` y `H2-061` |
+| `python/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
 | `php/` | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | `go/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 48 citados en pruebas |
 | `csharp/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |

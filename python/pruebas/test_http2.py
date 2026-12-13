@@ -259,7 +259,7 @@ class ErroresDeConexion(Base):
 
     def test_h2_001_tras_el_ascenso_un_preambulo_malo_es_un_goaway(self):
         ascenso = (b"GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\n"
-                   b"HTTP2-Settings: \r\n\r\n")
+                   b"HTTP2-Settings: AAQAAP__\r\n\r\n")
         c = Cliente(self.servidor.puerto, inicio=ascenso, leer_settings=False)
         self.addCleanup(c.cerrar)
         while b"\r\n\r\n" not in c.buf:
@@ -791,6 +791,65 @@ class Ascenso(Base):
         self.assertEqual(bytes(c.respuesta(1).cuerpo), b"hola")
         c.mandar(cab(3, bloque()))
         self.assertEqual(bytes(c.respuesta(3).cuerpo), b"ok")
+
+    def cambio(self, cuerpo=b"", upgrade=b"Upgrade: h2c", conexion=b"Upgrade, HTTP2-Settings",
+               ajustes=b"HTTP2-Settings: AAQAAP__", troceado=False, detras=b""):
+        marco = b"Transfer-Encoding: chunked" if troceado else b"Content-Length: %d" % len(cuerpo)
+        if troceado:
+            cuerpo = b"%x\r\n%b\r\n0\r\n\r\n" % (len(cuerpo), cuerpo)
+        lineas = [b"POST /eco HTTP/1.1", b"Host: x", marco, upgrade, b"Connection: " + conexion, ajustes]
+        return self.ascender(b"\r\n".join(filter(None, lineas)) + b"\r\n\r\n" + cuerpo + detras)
+
+    def test_h2_056_el_cuerpo_y_lo_que_llega_detras_en_la_misma_escritura(self):
+        for troceado in (False, True):
+            with self.subTest(troceado=troceado):
+                cabeza, c = self.cambio(b"hola", troceado=troceado, detras=PREAMBULO
+                                        + trama(SETTINGS, 0, 0, b"") + cab(3, bloque()))
+                self.assertTrue(cabeza.startswith(b"HTTP/1.1 101"), cabeza)
+                self.assertEqual(bytes(c.respuesta(1).cuerpo), b"hola")
+                self.assertEqual(bytes(c.respuesta(3).cuerpo), b"ok")
+
+    def test_h2_057_solo_cambia_con_upgrade_h2c_y_connection_que_lo_nombre(self):
+        self.assertTrue(self.cambio(upgrade=b"Upgrade: H2C")[0].startswith(b"HTTP/1.1 101"))
+        for caso in ({"upgrade": b"Upgrade: h2c, websocket"}, {"upgrade": b"Upgrade: h2c, h2c"},
+                     {"upgrade": b"Upgrade: h2c\r\nUpgrade: websocket"}, {"upgrade": b"Upgrade: h2"},
+                     {"conexion": b"Upgrade"}, {"conexion": b"HTTP2-Settings"}):
+            with self.subTest(caso=caso):
+                self.assertTrue(self.cambio(b"hola", **caso)[0].startswith(b"HTTP/1.1 200"))
+
+    def test_h2_058_sin_un_http2_settings_valido_no_cambia(self):
+        for valor in (b"", b"AAQAAP__AAQ=", b"AAQAAA==", b"AAQAAP_+", b"AAQAAP__A", b"AAQA", b"AAQA AP_"):
+            with self.subTest(valor=valor):
+                cabeza, _ = self.cambio(b"hola", ajustes=b"HTTP2-Settings: " + valor)
+                self.assertTrue(cabeza.startswith(b"HTTP/1.1 200"), cabeza)
+        for ajustes in (b"", b"HTTP2-Settings: AAQAAP__\r\nHTTP2-Settings: AAQAAP__"):
+            with self.subTest(ajustes=ajustes):
+                cabeza, _ = self.cambio(b"hola", ajustes=ajustes)
+                self.assertTrue(cabeza.startswith(b"HTTP/1.1 200"), cabeza)
+
+    def test_h2_060_un_cuerpo_de_mas_de_65535_octetos_no_cambia(self):
+        for troceado in (False, True):
+            for largo, estado in ((65535, b"101"), (65536, b"200")):
+                with self.subTest(troceado=troceado, largo=largo):
+                    cabeza, c = self.cambio(b"a" * largo, troceado=troceado)
+                    self.assertTrue(cabeza.startswith(b"HTTP/1.1 " + estado), cabeza)
+                    if estado == b"200":
+                        while len(c.buf) < largo and (trozo := c.s.recv(65536)):
+                            c.buf += trozo
+                        self.assertEqual(bytes(c.buf), b"a" * largo)
+
+    def test_h2_061_un_ajuste_imposible_cierra_con_protocol_error_tras_el_preambulo(self):
+        contadas = len(CONTADAS)
+        for id, valor in ((2, 2), (VENTANA_INICIAL, 1 << 31), (5, 1)):
+            with self.subTest(id=id):
+                carga = base64.urlsafe_b64encode(ajuste(id, valor))
+                cabeza, c = self.ascender(b"POST /contar HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n"
+                                          b"Connection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\n"
+                                          b"HTTP2-Settings: " + carga + b"\r\n\r\na")
+                self.assertTrue(cabeza.startswith(b"HTTP/1.1 101"), cabeza)
+                c.mandar(PREAMBULO + trama(SETTINGS, 0, 0, b""))
+                self.assertEqual(c.goaway(), PROTOCOLO)
+        self.assertEqual(len(CONTADAS), contadas)
 
     def test_h2c_sin_ajustes_validos_o_desde_http10_no_asciende(self):
         for peticion in (

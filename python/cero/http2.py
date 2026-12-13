@@ -1,5 +1,4 @@
 import base64
-import binascii
 import queue
 import re
 import selectors
@@ -39,7 +38,7 @@ TOPE = 512 * 1024
 DE_CONEXION = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"}
 PSEUDO = {":method", ":scheme", ":path", ":authority"}
 NOMBRE = re.compile(TOKEN.pattern.replace("A-Z", ""))
-BASE64URL = re.compile(r"[A-Za-z0-9_-]*")
+BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 SELECTOR = getattr(selectors, "PollSelector", selectors.SelectSelector)
 AJUSTES = struct.pack(">HIHIHIHIHI", 2, 0, 3, FLUJOS, 4, VENTANA, 5, TRAMA, 6, LISTA)
 
@@ -115,8 +114,12 @@ class Conexion:
         if primera is not None:
             self._poner(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n")
         self._poner(trama(SETTINGS, 0, 0, AJUSTES))
-        if primera is not None:
+        try:
             self._aplicar(ajustes)
+            self.imposible = False
+        except FalloH2:
+            self.imposible = True
+        if primera is not None and not self.imposible:
             flujo = self.flujos[1] = Flujo(self.inicial, self.ahora)
             flujo.remoto = flujo.cabeceras = True
             flujo.peticion = ascendida(primera)
@@ -314,6 +317,8 @@ class Conexion:
                 return
             del entrada[:len(PREAMBULO)]
             self.preambulo = False
+            if self.imposible:
+                raise FalloH2(PROTOCOLO, "HTTP2-Settings con un ajuste imposible")
         leido = 0
         while not self.cerrando and len(entrada) - leido >= 9:
             largo = int.from_bytes(entrada[leido:leido + 3])
@@ -816,20 +821,13 @@ def fichas(valor):
 
 def ascenso(peticion):
     ajustes = peticion.todas("http2-settings")
-    if peticion.version != "HTTP/1.1" or len(ajustes) != 1 or "h2c" not in fichas(peticion.cabecera("upgrade")) \
-            or not {"upgrade", "http2-settings"} <= fichas(peticion.cabecera("connection")):
+    if peticion.version != "HTTP/1.1" or len(ajustes) != 1 or len(peticion.cuerpo) > VENTANA \
+            or (peticion.cabecera("upgrade") or "").lower() != "h2c" \
+            or not {"upgrade", "http2-settings"} <= fichas(peticion.cabecera("connection")) \
+            or not BASE64URL.fullmatch(ajustes[0]) or len(ajustes[0]) % 4 == 1:
         return None
-    texto = ajustes[0].strip(" \t").rstrip("=")
-    if not BASE64URL.fullmatch(texto) or len(texto) % 4 == 1:
-        return None
-    try:
-        crudo = base64.urlsafe_b64decode(texto + "=" * (-len(texto) % 4))
-        if len(crudo) % 6:
-            return None
-        valores(crudo)
-    except (binascii.Error, FalloH2):
-        return None
-    return crudo
+    crudo = base64.urlsafe_b64decode(ajustes[0] + "=" * (-len(ajustes[0]) % 4))
+    return None if len(crudo) % 6 else crudo
 
 
 def ascendida(peticion):

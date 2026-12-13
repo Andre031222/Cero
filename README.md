@@ -113,7 +113,7 @@ Tres principios:
 | [Java](java/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 194 |
 | [Rust](rust/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
 | [C++](c++/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
-| [Python](python/) | sin TLS ni ALPN | 23 de 23 | 21 de 21 | 145 de 146 | 183 de 188 aplicables, faltan `H2-056` a `H2-058`, `H2-060` y `H2-061` |
+| [Python](python/) | sin TLS ni ALPN | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
 | [PHP](php/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
@@ -131,7 +131,7 @@ Tres principios:
 - **Python** habla HTTP/1.1 y HTTP/2 en el mismo puerto, por conocimiento previo o por
   `Upgrade: h2c`, sin que la aplicación escriba nada. Le falta TLS, y con él ALPN: h2 solo entra en
   claro. No cita los cinco de `RUT-` que se retiran ni `H2-059`, porque no termina TLS;
-  de ahí 188. Le faltan las reglas nuevas del cambio a h2c: `H2-056` a `H2-058`, `H2-060` y `H2-061`.
+  de ahí 188.
 - **PHP** cumple 186 de los 189 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
   `RUT-037`); de ahí 189 y no 194. Sus 462 pruebas propias citan 185, y `HTTP-029` lo cubre `ataques.py`. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
