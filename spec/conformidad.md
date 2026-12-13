@@ -141,7 +141,7 @@ de la máquina.
 `HTTP-032` es lo que hace `docker stop`, systemd o Kubernetes al desplegar una versión nueva:
 mandan `SIGTERM` y, pasado un tiempo, `SIGKILL`. Un servidor que muere con la primera señal corta
 las peticiones a medias en cada despliegue. El banco manda la mitad de un cuerpo a `/eco`, la
-señal, y la otra mitad un tercio de plazo después: la conexión nueva tiene que rechazarse, el eco
+señal, y la otra mitad cuando el servidor ya no acepta, o a los 5 s: la conexión nueva tiene que rechazarse, el eco
 tiene que volver entero y el proceso tiene que salir con 0.
 
 ## Lo que falta en este bloque

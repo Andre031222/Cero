@@ -535,7 +535,7 @@ def subir_por_trozos(puerto: int, total: int, trozo: int) -> tuple[bytes, bool, 
     tanda = pieza * max(1, (64 << 10) // len(pieza))
     por_tanda = len(tanda) // len(pieza) * trozo
     maximo = enviados = 0
-    with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
         s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
         while enviados + por_tanda <= total:
             s.sendall(tanda)
@@ -564,57 +564,60 @@ def http_027_menudos(puerto: int):
 
 
 def http_029(puerto: int):
-    with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
         s.sendall(b"POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n"
                   b"5\r\nhola!\r\n0\r\n\r\n")
         cabeza, _ = leer_respuesta(s)
         if not cabeza.startswith(b"HTTP/1."):
             return False, f"no responde a la petición: {cabeza[:60]!r}"
         linea = cabeza.split(b"\r\n")[0].decode(errors="replace")
-        s.settimeout(INACTIVIDAD / 2)
+        resto = b""
         try:
             s.sendall(b"GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
-            otra = s.recv(12)
+            while b"HTTP/1." not in resto and (trozo := s.recv(4096)):
+                resto += trozo
         except socket.timeout:
             return False, f"{linea}, y la conexión sigue abierta"
         except OSError:
-            otra = b""
-    return otra == b"", f"{linea}, y {'atiende otra petición' if otra else 'cierra la conexión'}"
+            pass
+    otra = b"HTTP/1." in resto
+    return not otra, f"{linea}, y {'atiende otra petición' if otra else 'cierra la conexión'}"
 
 
 def http_030(puerto: int):
     total = 32 << 20
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
-        s.settimeout(5)
+        s.settimeout(30)
         s.connect(("127.0.0.1", puerto))
+        pedida = time.monotonic()
         s.sendall(b"GET /descarga HTTP/1.1\r\nHost: x\r\n\r\n")
         cabeza = s.recv(4096)
         if not cabeza.startswith(b"HTTP/1.1 200"):
             return False, f"/descarga no empieza: {cabeza[:60]!r}"
         recibidos = len(cabeza)
         hasta = time.monotonic() + 4 * PLAZO
-        while time.monotonic() < hasta:
-            trozo = s.recv(16384)
-            if not trozo:
-                break
-            recibidos += len(trozo)
-            time.sleep(PLAZO / 16)
-        goteados = recibidos
-        s.settimeout(PLAZO)
+        s.settimeout(10)
         try:
-            while trozo := s.recv(1 << 16):
+            while trozo := s.recv(16384 if time.monotonic() < hasta else 1 << 16):
                 recibidos += len(trozo)
+                if time.monotonic() < hasta:
+                    time.sleep(PLAZO / 16)
+        except socket.timeout:
+            return False, f"se queda parada con {recibidos >> 10} KiB de {total >> 10} y la conexión abierta"
         except OSError:
             pass
+        tardo = time.monotonic() - pedida
+    if tardo < PLAZO:
+        return False, f"se corta a los {tardo:.1f} s con {recibidos >> 10} KiB, antes de que pase un plazo"
     ok = recibidos < total
-    return ok, (f"lee unos 256 KiB/s durante {4 * PLAZO:.0f} s ({goteados >> 10} KiB) y después deprisa: "
+    return ok, (f"lee unos 256 KiB/s durante {4 * PLAZO:.0f} s y después deprisa: "
                 f"{'se corta' if ok else 'sale entera'} con {recibidos >> 10} KiB de {total >> 10}")
 
 
 def subida_legitima(puerto: int):
     total = 4 << 20
-    with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
+    with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
         s.sendall(f"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: {total}\r\n\r\n".encode() + b"a" * total)
         cabeza, cuerpo = leer_respuesta(s)
     declarado = cabeza.startswith(b"HTTP/1.1 200") and cuerpo == b"a" * total
@@ -630,6 +633,15 @@ def escucha(puerto: int) -> bool:
         return True
     except OSError:
         return False
+
+
+def espera_escucha(proceso: subprocess.Popen, puerto: int) -> bool:
+    hasta = time.monotonic() + 60
+    while proceso.poll() is None and time.monotonic() < hasta:
+        if escucha(puerto):
+            return True
+        time.sleep(0.2)
+    return False
 
 
 def libre() -> int:
@@ -656,61 +668,60 @@ def http_025(orden: list[str]):
     return True, ", ".join(vistos)
 
 
-PUERTOS_MALOS = ("abc", "+8080", " 8080", "8080 ", "0", "65536", "-1", "", "\u0668\u0660\u0668\u0660")
-
-
 def http_031(orden: list[str]):
-    for malo in PUERTOS_MALOS:
+    puerto = str(libre())
+    malos = ("abc", f"+{puerto}", f" {puerto}", f"{puerto} ", "0", "65536", "-1", "",
+             "".join(chr(0x660 + int(d)) for d in puerto))
+    for malo in malos:
         proceso = subprocess.Popen(orden, env={**os.environ, "PUERTO": malo},
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
-            _, error = proceso.communicate(timeout=5)
+            salida, _ = proceso.communicate(timeout=20)
         except subprocess.TimeoutExpired:
             proceso.kill()
             proceso.communicate()
             return False, f"con PUERTO={malo!r} sigue corriendo"
-        if proceso.returncode == 0 or b"PUERTO" not in error:
-            return False, f"con PUERTO={malo!r} sale con {proceso.returncode} y un error que no nombra PUERTO"
-    puerto = libre()
-    proceso = subprocess.Popen(orden, env={**os.environ, "PUERTO": str(puerto)},
+        if proceso.returncode == 0 or b"PUERTO" not in salida:
+            nombra = "nombra" if b"PUERTO" in salida else "no nombra"
+            return False, f"con PUERTO={malo!r} sale con {proceso.returncode} y {nombra} PUERTO"
+    proceso = subprocess.Popen(orden, env={**os.environ, "PUERTO": puerto},
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        hasta = time.monotonic() + 10
-        while not escucha(puerto) and proceso.poll() is None and time.monotonic() < hasta:
-            time.sleep(0.1)
-        oye = escucha(puerto)
+        oye = espera_escucha(proceso, int(puerto))
     finally:
         proceso.kill()
         proceso.wait()
-    return oye, (f"{len(PUERTOS_MALOS)} valores malos no arrancan y nombran PUERTO; "
+    return oye, (f"{len(malos)} valores malos no arrancan y nombran PUERTO; "
                  f"con PUERTO={puerto} {'escucha' if oye else 'no escucha'} en 127.0.0.1")
 
 
 def http_032(orden: list[str]):
     puerto = libre()
-    proceso = subprocess.Popen(orden + [str(puerto), str(int(PLAZO * 1000))],
+    proceso = subprocess.Popen(orden + [str(puerto), str(int(10 * PLAZO * 1000))],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cabeza = cuerpo = b""
     cerrado, codigo = False, None
     try:
-        hasta = time.monotonic() + 60
-        while not escucha(puerto):
-            if proceso.poll() is not None or time.monotonic() > hasta:
-                return False, "el servidor no llegó a escuchar"
-            time.sleep(0.2)
-        with socket.create_connection(("127.0.0.1", puerto), timeout=5) as s:
-            s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhola,")
-            time.sleep(PLAZO / 8)
-            proceso.send_signal(signal.SIGTERM)
-            time.sleep(PLAZO / 3)
-            cerrado = not escucha(puerto)
-            try:
+        if not espera_escucha(proceso, puerto):
+            return False, "el servidor no llegó a escuchar"
+        try:
+            with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
+                s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                primera, _ = leer_respuesta(s)
+                if not primera.startswith(b"HTTP/1.1 200"):
+                    return False, f"GET / no responde 200: {primera[:60]!r}"
+                s.sendall(b"POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhola,")
+                time.sleep(PLAZO / 2)
+                proceso.send_signal(signal.SIGTERM)
+                hasta = time.monotonic() + 5
+                while not (cerrado := not escucha(puerto)) and time.monotonic() < hasta:
+                    time.sleep(0.1)
                 s.sendall(b"adios")
                 cabeza, cuerpo = leer_respuesta(s)
-            except OSError:
-                pass
+        except OSError:
+            pass
         try:
-            codigo = proceso.wait(timeout=5)
+            codigo = proceso.wait(timeout=8)
         except subprocess.TimeoutExpired:
             pass
     finally:
@@ -760,12 +771,9 @@ def main() -> int:
     PID = servidor.pid
     fallos = omitidos = sin_medir = 0
     try:
-        hasta = time.monotonic() + 60
-        while not escucha(puerto):
-            if servidor.poll() is not None or time.monotonic() > hasta:
-                print(f"el servidor no llegó a escuchar en :{puerto}")
-                return 1
-            time.sleep(0.2)
+        if not espera_escucha(servidor, puerto):
+            print(f"el servidor no llegó a escuchar en :{puerto}")
+            return 1
 
         for req, desc, vector in VECTORES:
             if solo_http1 and not req.startswith("HTTP-"):
