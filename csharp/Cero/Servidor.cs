@@ -9,6 +9,7 @@ public sealed class Servidor : IDisposable
 {
     const int ReservaDescriptores = 64;
     const int MaximoRechazos = 16;
+    const int Cola = 512;
 
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
@@ -124,7 +125,7 @@ public sealed class Servidor : IDisposable
         try
         {
             socket.Bind(new IPEndPoint(ip, puerto));
-            socket.Listen(512);
+            socket.Listen(Cola);
         }
         catch (SocketException fallo) when (fallo.SocketErrorCode == SocketError.AddressAlreadyInUse)
         {
@@ -160,7 +161,7 @@ public sealed class Servidor : IDisposable
         using var senal = PosixSignalRegistration.Create(PosixSignal.SIGTERM, contexto =>
         {
             contexto.Cancel = true;
-            apagado.Cancel();
+            Apagar();
         });
         Arrancar(puerto ?? PuertoDelEntorno());
         bucle.GetAwaiter().GetResult();
@@ -176,9 +177,11 @@ public sealed class Servidor : IDisposable
             : throw new ArgumentException($"PUERTO tiene que ser un número de 1 a 65535, solo con dígitos, y es «{valor}»");
     }
 
+    internal void Apagar() => apagado.Cancel();
+
     public void Dispose()
     {
-        apagado.Cancel();
+        Apagar();
         parada.Cancel();
         oyente?.Dispose();
     }
@@ -186,6 +189,7 @@ public sealed class Servidor : IDisposable
     async Task Atender(Socket socket, SemaphoreSlim cupo, int tope)
     {
         await Aceptar(socket, cupo);
+        Vaciar(socket, cupo);
         socket.Dispose();
         using var margen = CancellationTokenSource.CreateLinkedTokenSource(parada.Token);
         margen.CancelAfter(margenApagado);
@@ -218,15 +222,39 @@ public sealed class Servidor : IDisposable
                 await Task.Delay(100);
                 continue;
             }
-            if (cupo.Wait(0))
-                _ = Task.Run(() => Atender(conexion, cupo));
-            else if (Interlocked.Increment(ref rechazando) <= MaximoRechazos)
-                _ = Task.Run(() => Lleno(conexion));
-            else
+            Recibir(conexion, cupo);
+        }
+    }
+
+    void Vaciar(Socket socket, SemaphoreSlim cupo)
+    {
+        for (var i = 0; i < Cola && !parada.IsCancellationRequested; i++)
+        {
+            try
             {
-                Interlocked.Decrement(ref rechazando);
-                conexion.Dispose();
+                socket.Blocking = false;
+                Recibir(socket.Accept(), cupo);
             }
+            catch (SocketException fallo) when (fallo.SocketErrorCode != SocketError.WouldBlock)
+            {
+            }
+            catch (Exception fallo) when (fallo is SocketException or ObjectDisposedException)
+            {
+                return;
+            }
+        }
+    }
+
+    void Recibir(Socket conexion, SemaphoreSlim cupo)
+    {
+        if (cupo.Wait(0))
+            _ = Task.Run(() => Atender(conexion, cupo));
+        else if (Interlocked.Increment(ref rechazando) <= MaximoRechazos)
+            _ = Task.Run(() => Lleno(conexion));
+        else
+        {
+            Interlocked.Decrement(ref rechazando);
+            conexion.Dispose();
         }
     }
 

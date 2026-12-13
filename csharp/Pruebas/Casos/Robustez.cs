@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Cero;
 
 namespace Casos;
@@ -237,5 +238,37 @@ public static class Robustez
         await fin.WaitAsync(TimeSpan.FromSeconds(5));
         Afirmar.Verdad(reloj.Elapsed >= margen * 0.9, $"espera el margen: {reloj.Elapsed.TotalMilliseconds:0} ms");
         Afirmar.Verdad(await cliente.Cerrada(TimeSpan.FromSeconds(1)), "lo que queda se corta");
+    }
+
+    public static void Http_032_la_cola_del_sistema_se_atiende_antes_de_cerrar()
+    {
+        using var banco = Banco.Nuevo();
+        ThreadPool.GetMinThreads(out var hilos, out _);
+        using var suelta = new ManualResetEventSlim();
+        var ocupan = Enumerable.Range(0, hilos * 2).Select(_ => Task.Run(suelta.Wait)).ToArray();
+        Thread.Sleep(300);
+        var clientes = Enumerable.Range(0, 20).Select(_ => new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveTimeout = 5000 }).ToList();
+        foreach (var cliente in clientes)
+        {
+            cliente.Connect("127.0.0.1", banco.Puerto);
+            cliente.Send("GET / HTTP/1.1\r\nHost: x\r\n\r\n"u8);
+        }
+        banco.Apagar();
+        suelta.Set();
+        Task.WaitAll(ocupan);
+        var atendidas = clientes.Count(cliente =>
+        {
+            using (cliente)
+                try
+                {
+                    var trozo = new byte[512];
+                    return Encoding.ASCII.GetString(trozo, 0, cliente.Receive(trozo)).StartsWith("HTTP/1.1 200");
+                }
+                catch (SocketException)
+                {
+                    return false;
+                }
+        });
+        Afirmar.Igual(clientes.Count, atendidas, "las que esperaban en la cola:");
     }
 }

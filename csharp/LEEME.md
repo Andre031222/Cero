@@ -53,7 +53,8 @@ Una respuesta avanza al menos 1 MiB, o lo que le falte, en cada plazo de `.Esper
 cabeza y el cuerpo juntos (`HTTP-030`). Con los 30 s por defecto son unos 35 KiB/s: quien lee más
 despacio pierde la conexión, aunque cada lectura suya llegue a tiempo.
 
-Con `SIGTERM`, `Escuchar()` deja de aceptar, cierra enseguida las conexiones ociosas, termina las
+Con `SIGTERM`, `Escuchar()` atiende las conexiones que ya esperaban en la cola del sistema, deja de
+aceptar, cierra las ociosas que no manden nada en 100 ms, termina las
 peticiones que ya habían empezado a llegar, también las canalizadas, y vuelve; el proceso sale con 0
 (`HTTP-032`). Lo que siga a medias al acabar el margen se corta. La aplicación no escribe nada para
 esto.

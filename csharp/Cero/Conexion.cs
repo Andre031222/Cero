@@ -7,6 +7,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
 {
     const int Porcion = 64 * 1024;
     const int AvanceMinimo = 1 << 20;
+    static readonly TimeSpan UltimaEspera = TimeSpan.FromMilliseconds(100);
 
     readonly byte[] buffer = new byte[16 * 1024];
     int inicio, fin;
@@ -100,7 +101,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         }
         catch (TimeoutException)
         {
-            return apagado.IsCancellationRequested && Pendiente;
+            return apagado.IsCancellationRequested && await Asomar(UltimaEspera, default);
         }
     }
 
