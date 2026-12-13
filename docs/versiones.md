@@ -175,6 +175,13 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   inquilinos; su `sujeto()` es ahora `tid/sub`, porque `sub` solo es único dentro de un inquilino.
   Un `id_token` sin `exp`, o con `nbf` o `iat` por venir (30 s de holgura), se rechaza.
   `comoPrincipal()` usa el correo solo si `email_verified` es verdadero; si no, el sujeto.
+- **`Mail` no manda la clave en claro.** Con `startTls(true)`, que es lo que viene, un servidor que
+  no anuncia STARTTLS es un `MailException` antes de `AUTH`; antes se seguía sin cifrar. Para un
+  servidor local sin TLS, `startTls(false)`. El certificado se comprueba contra el nombre del
+  servidor, con `ssl(true)` y tras STARTTLS.
+- **`Mail` rechaza CR, LF, `<` y `>`** en el destinatario y en la dirección del remitente
+  (`IllegalArgumentException`), y un CR o un LF suelto en el cuerpo pasa a CRLF antes de doblar el
+  punto, para que nadie cuele una segunda orden SMTP.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

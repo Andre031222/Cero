@@ -25,6 +25,39 @@ final class MailTests {
         elPuntoSeDobla();
         asuntoConTildes();
         unRechazoSeNota();
+        sinStartTlsNoSeAutentica();
+        direccionesConSaltos();
+        saltosSueltosEnElCuerpo();
+    }
+
+    private static void sinStartTlsNoSeAutentica() throws Exception {
+        try (Servidor servidor = Servidor.arrancar()) {
+            Check.raises("con startTls y sin STARTTLS anunciado no se envía", Mail.MailException.class,
+                    () -> Mail.smtp("127.0.0.1", servidor.puerto()).credentials("andre", "secreta")
+                            .send(Mail.Mensaje.texto("a@b.pe", "x", "y")));
+            Check.that("y la clave no llegó a salir", !servidor.recibido().contains("AUTH LOGIN"));
+        }
+    }
+
+    private static void direccionesConSaltos() {
+        Mail correo = Mail.smtp("127.0.0.1", 1).startTls(false);
+        Check.raises("un destinatario con CRLF se rechaza", IllegalArgumentException.class,
+                () -> correo.send(Mail.Mensaje.texto("a@b.pe\r\nBcc: otro@c.pe", "x", "y")));
+        Check.raises("un destinatario con < o > se rechaza", IllegalArgumentException.class,
+                () -> correo.send(Mail.Mensaje.texto("a@b.pe>\r\nRCPT TO:<otro@c.pe", "x", "y")));
+        Check.raises("un remitente con salto de línea se rechaza", IllegalArgumentException.class,
+                () -> Mail.smtp("127.0.0.1", 1).startTls(false).from("Ana\nBcc: otro@c.pe <a@b.pe>")
+                        .send(Mail.Mensaje.texto("a@b.pe", "x", "y")));
+    }
+
+    private static void saltosSueltosEnElCuerpo() throws Exception {
+        try (Servidor servidor = Servidor.arrancar()) {
+            Mail.smtp("127.0.0.1", servidor.puerto()).startTls(false)
+                    .send(Mail.Mensaje.texto("a@b.pe", "x", "uno\r.\rMAIL FROM:<x@y>\ndos\r\n.\r\ntres"));
+            String cuerpo = servidor.mensaje();
+            Check.that("un CR suelto es fin de línea y el punto se dobla", cuerpo.contains("uno\n..\nMAIL FROM"));
+            Check.that("y el mensaje sigue entero", cuerpo.contains("tres"));
+        }
     }
 
     private static void conversacionCompleta() throws Exception {

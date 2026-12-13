@@ -3,6 +3,7 @@ package cero.core;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Locale;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import java.io.BufferedReader;
@@ -69,10 +70,15 @@ public final class Mail {
     }
 
     public void send(Mensaje mensaje) {
+        String desde = direccion(direccionDe(remitente), "el remitente");
+        direccion(mensaje.para(), "el destinatario");
+        if (remitente.indexOf('\r') >= 0 || remitente.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("el remitente lleva un salto de línea");
+        }
         try (Sesion sesion = Sesion.abrir(this)) {
             sesion.saludar();
             sesion.autenticar(usuario, clave);
-            sesion.enviar(direccionDe(remitente), mensaje, remitente);
+            sesion.enviar(desde, mensaje, remitente);
         } catch (IOException fallo) {
             throw new MailException("no se pudo enviar el correo a " + mensaje.para(), fallo);
         }
@@ -88,6 +94,13 @@ public final class Mail {
                     fallo.getMessage());
             return false;
         }
+    }
+
+    private static String direccion(String valor, String que) {
+        if (valor == null || valor.isBlank() || valor.chars().anyMatch(c -> c == '\r' || c == '\n' || c == '<' || c == '>')) {
+            throw new IllegalArgumentException(que + " no es una dirección de correo válida");
+        }
+        return valor;
     }
 
     private static String direccionDe(String remitente) {
@@ -131,14 +144,27 @@ public final class Mail {
 
         static Sesion abrir(Mail config) throws IOException {
             var sesion = new Sesion(config);
-            Socket bruto = config.ssl
-                    ? SSLSocketFactory.getDefault().createSocket()
-                    : new Socket();
-            bruto.connect(new InetSocketAddress(config.host, config.puerto), config.timeoutMillis);
-            bruto.setSoTimeout(config.timeoutMillis);
-            sesion.usar(bruto);
-            sesion.esperar(220);
+            var bruto = new Socket();
+            try {
+                bruto.connect(new InetSocketAddress(config.host, config.puerto), config.timeoutMillis);
+                bruto.setSoTimeout(config.timeoutMillis);
+                sesion.usar(config.ssl ? sesion.cifrar(bruto) : bruto);
+                sesion.esperar(220);
+            } catch (IOException | RuntimeException fallo) {
+                bruto.close();
+                throw fallo;
+            }
             return sesion;
+        }
+
+        private Socket cifrar(Socket bruto) throws IOException {
+            var seguro = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                    .createSocket(bruto, config.host, config.puerto, true);
+            SSLParameters parametros = seguro.getSSLParameters();
+            parametros.setEndpointIdentificationAlgorithm("HTTPS");
+            seguro.setSSLParameters(parametros);
+            seguro.startHandshake();
+            return seguro;
         }
 
         private void usar(Socket nuevo) throws IOException {
@@ -150,15 +176,15 @@ public final class Mail {
 
         void saludar() throws IOException {
             List<String> capacidades = decir("EHLO " + local(), 250);
-            if (!config.ssl && config.startTls && anuncia(capacidades, "STARTTLS")) {
-                decir("STARTTLS", 220);
-                var fabrica = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                var seguro = (SSLSocket) fabrica.createSocket(
-                        socket, config.host, config.puerto, true);
-                seguro.startHandshake();
-                usar(seguro);
-                decir("EHLO " + local(), 250);
+            if (config.ssl || !config.startTls) {
+                return;
             }
+            if (!anuncia(capacidades, "STARTTLS")) {
+                throw new MailException("el servidor no ofrece STARTTLS; para mandar sin cifrar, startTls(false)");
+            }
+            decir("STARTTLS", 220);
+            usar(cifrar(socket));
+            decir("EHLO " + local(), 250);
         }
 
         void autenticar(String usuario, String clave) throws IOException {
@@ -191,12 +217,11 @@ public final class Mail {
                     .append("; charset=UTF-8\r\n");
             trama.append("Content-Transfer-Encoding: 8bit\r\n\r\n");
 
-            for (String linea : mensaje.cuerpo().split("\n", -1)) {
-                String limpia = linea.endsWith("\r") ? linea.substring(0, linea.length() - 1) : linea;
-                if (limpia.startsWith(".")) {
+            for (String linea : mensaje.cuerpo().replace("\r\n", "\n").replace('\r', '\n').split("\n", -1)) {
+                if (linea.startsWith(".")) {
                     trama.append('.');
                 }
-                trama.append(limpia).append("\r\n");
+                trama.append(linea).append("\r\n");
             }
             trama.append(".\r\n");
             return trama.toString();
