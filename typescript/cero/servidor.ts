@@ -13,7 +13,7 @@ export type Ajustes = {
   inactividad: number
   limiteCuerpo: number
   plazoAccion: number
-  margenApagado: number
+  apagado: number
 }
 
 const DEFECTO: Ajustes = {
@@ -24,7 +24,7 @@ const DEFECTO: Ajustes = {
   inactividad: 10_000,
   limiteCuerpo: LIMITE_CUERPO,
   plazoAccion: 30_000,
-  margenApagado: 10_000,
+  apagado: 10_000,
 }
 const PORCION = 64 * 1024
 const AVANCE = 1024 * 1024
@@ -212,7 +212,7 @@ export class Servidor {
 
   private parar = async () => {
     this.parando = true
-    const reloj = setTimeout(() => this.cortarTodas(), this.ajustes.margenApagado)
+    const reloj = setTimeout(() => this.cortarTodas(), this.ajustes.apagado)
     await this.vaciarCola()
     const cerrado = this.dejarDeAceptar()
     setTimeout(() => {

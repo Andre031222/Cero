@@ -56,7 +56,7 @@ test("HTTP-032 SIGTERM deja de aceptar, termina lo que leía y lo que atendía, 
 })
 
 test("HTTP-032 agotado el margen se corta lo que falte y se sale con 0", async () => {
-  await conProceso("{ margenApagado: 300 }", async (puerto, parar, salida) => {
+  await conProceso("{ apagado: 300 }", async (puerto, parar, salida) => {
     const socket = await conectar(puerto)
     socket.write("GET /nunca HTTP/1.1\r\nHost: x\r\n\r\n")
     await pausa(100)

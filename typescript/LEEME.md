@@ -63,7 +63,7 @@ escuchar. Los plazos y topes se pasan en milisegundos a `servidor({ ... })`:
 | `limiteCuerpo` | 10 MiB | el cuerpo, declarado o por trozos (`HTTP-026`) |
 | `maximoConexiones` | 256 | las conexiones abiertas; la siguiente recibe 503 |
 | `plazoAccion` | 30 000 | lo que tarda una acción en responder |
-| `margenApagado` | 10 000 | lo que espera `SIGTERM` a que acaben las peticiones en curso (`HTTP-032`) |
+| `apagado` | 10 000 | lo que espera `SIGTERM` a que acaben las peticiones en curso (`HTTP-032`) |
 
 Un valor de 0, negativo, `NaN` o infinito lanza `RangeError` al construir el servidor (`HTTP-025`).
 
@@ -93,7 +93,7 @@ npm install https://github.com/Andre031222/Cero/releases/download/<versión>/cer
 ```
 
 Comprobado con el `.tgz` en local (`npm pack` y `npm install ./cero-0.9.0.tgz` en un proyecto
-vacío: 15 archivos, 17,9 kB empaquetado y 62,7 kB instalado; responde `{"hola":"mundo"}` y `tsc`
+vacío: 15 archivos, 18,0 kB empaquetado y 63,0 kB instalado; responde `{"hola":"mundo"}` y `tsc`
 encuentra los tipos). La URL no existe hasta que el autor publique esa versión.
 
 **Sin tarball**, se trae la carpeta, se empaqueta y se enlaza:
@@ -174,7 +174,7 @@ eso Node no garantiza que el proceso esté sano.
 aceptan las conexiones que ya esperaban en la cola del sistema (Node toma una por vuelta, y cerrar
 antes las cortaba; como mucho 511, lo que cabe en la cola), se deja de aceptar, a los 50 ms se cierran las conexiones ociosas (lo que tardaría en leerse una petición que llegó junto a
 la señal), las que ya mandaron algo terminan con
-`Connection: close`, y el proceso sale con 0 cuando acaban o cuando vence `margenApagado`. Vale para
+`Connection: close`, y el proceso sale con 0 cuando acaban o cuando vence `apagado`. Vale para
 todos los servidores del proceso. `cerrar()` sigue cortando en el acto.
 
 **La comprobación de comentarios conoce `.ts`.** `herramientas/comentarios.py` sigue las plantillas
