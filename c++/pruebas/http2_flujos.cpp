@@ -989,6 +989,25 @@ PRUEBA(un_campo_con_caracteres_de_control_corta_el_flujo) {
     COMPRUEBA(pedir(s, 1, campos, true).cortado.has_value(), "dos content-length distintos no");
 }
 
+
+PRUEBA(h2_038_las_tramas_vacias_o_ignoradas_tambien_tienen_tope) {
+    const auto corta = [](const Trama& primera, const Trama& repetida) {
+        auto s = sesion();
+        (void)s.recibir(primera);
+        for (int i = 0; i < 1'001; ++i) {
+            if (const auto r = s.recibir(repetida); !r) return r.error().codigo == Error::Calma;
+        }
+        return false;
+    };
+    const auto abierto = t(kHeaders, kFinCabeceras, 1, codificar(get()));
+    COMPRUEBA(corta(abierto, t(kData, 0, 1, "")), "DATA vacías");
+    COMPRUEBA(corta(t(kHeaders, 0, 1, codificar(get())), t(kContinuation, 0, 1, "")), "CONTINUATION vacías");
+    COMPRUEBA(corta(abierto, t(kPing, kReconoce, 0, "12345678")), "ACK de PING");
+    COMPRUEBA(corta(abierto, t(kSettings, kReconoce, 0, "")), "ACK de SETTINGS");
+    COMPRUEBA(corta(abierto, t(99, 0, 0, "x")), "tipos desconocidos");
+    COMPRUEBA(!corta(abierto, t(kData, 0, 1, "x")), "DATA con datos no cuenta");
+}
+
 }
 
 PRUEBAS_MAIN

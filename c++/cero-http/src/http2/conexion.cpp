@@ -493,8 +493,8 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
             break;
         }
         if (comun->calma) break;
-        if (t->tipo == kHeaders || t->tipo == kContinuation) a_medias = !(t->banderas & kFinCabeceras);
-        if (t->tipo == kHeaders || t->tipo == kContinuation || t->tipo == kData) {
+        if (t->tipo == kHeaders || (t->tipo == kContinuation && !t->carga.empty()) ||
+            (t->tipo == kData && (!t->carga.empty() || t->fin_flujo()))) {
             ociosa_desde = chrono::steady_clock::now();
         }
 

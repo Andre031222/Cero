@@ -188,6 +188,13 @@ Resultado<Digerido> Sesion::recibir(const Trama& t) {
         return conexion(Error::Protocolo, "trama por medio de un bloque de cabeceras");
     }
 
+    const bool ack = (t.tipo == kSettings || t.tipo == kPing) && (t.banderas & kReconoce) != 0;
+    const bool vacia = t.carga.empty() && ((t.tipo == kData && !t.fin_flujo()) ||
+                                           (t.tipo == kContinuation && !t.fin_cabeceras()));
+    if (ack || vacia || t.tipo == kGoaway || t.tipo > kContinuation) {
+        if (auto r = control(); !r) return Fallo{r.error()};
+    }
+
     switch (t.tipo) {
         case kSettings: return settings(t);
         case kPing: return ping(t);
