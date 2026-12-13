@@ -316,6 +316,34 @@ func TestConnectionCloseYHTTP10Cierran(t *testing.T) {
 	}
 }
 
+func TestHTTP_028_CloseEntreLosTokensDeConnectionCierra(t *testing.T) {
+	direccion := arrancar(t, demo())
+	for _, cabeceras := range []string{
+		"Connection: close",
+		"Connection: CLOSE",
+		"Connection: keep-alive, close",
+		"Connection: Close ,\tkeep-alive",
+		"connection: upgrade,,close,x",
+		"Connection: keep-alive\r\nConnection: close",
+		"Connection: close\r\nX-A: b\r\nCONNECTION: keep-alive",
+	} {
+		c := conectar(t, direccion)
+		io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n"+cabeceras+"\r\n\r\n")
+		r := bufio.NewReader(c)
+		if v := respuesta(t, r, true); v.estado != 200 || v.cabeceras["connection"] != "close" {
+			t.Fatalf("%q: visto %+v", cabeceras, v)
+		}
+		if _, err := r.ReadByte(); err != io.EOF {
+			t.Fatalf("%q: la conexión sigue abierta", cabeceras)
+		}
+	}
+	c := conectar(t, direccion)
+	io.WriteString(c, strings.Repeat("GET / HTTP/1.1\r\nHost: x\r\nConnection: closed, not-close\r\n\r\n", 2))
+	r := bufio.NewReader(c)
+	respuesta(t, r, true)
+	respuesta(t, r, true)
+}
+
 func TestHTTP_024_LaConexionOciosaSeCierra(t *testing.T) {
 	plazo := 200 * time.Millisecond
 	c := conectar(t, arrancar(t, demo().ConPlazos(Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo, Cuerpo: 4 * plazo})))
