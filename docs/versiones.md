@@ -112,7 +112,7 @@ comportan exactamente como en la 0.8.0:
 Quien pase de `.start().await()` a `.listen()` en un contenedor tiene que poner `.host("0.0.0.0")`
 o `server.host`: si no, nadie de fuera llega. `PUERTO` tiene que ser solo cifras ASCII, de 1 a
 65535, sin signo ni espacios, como en Go, PHP y C#; si no, `listen()` no arranca y el error nombra
-`PUERTO`. Vacío es como no tenerlo.
+`PUERTO`. Vacío también es un error (`HTTP-031`).
 
 Lo que cambia de comportamiento, también para la forma larga:
 
@@ -262,6 +262,17 @@ cumplía. Lo que cambia para quien lo usa:
 - **`SIGTERM` ya no corta las peticiones a medias** (`HTTP-032`): `Escuchar()` deja de aceptar, las
   termina en 10 s como mucho y el proceso sale con 0. `.Apagado(margen)` cambia ese margen.
   `Servir(oyente)` hace lo mismo al cerrarse el oyente, en vez de volver en el acto.
+
+### Java cumple de `HTTP-029` a `HTTP-032`
+
+Una respuesta HTTP/1.1 tiene que avanzar 1 MiB, o lo que le falte, por cada `writeTimeoutMillis`;
+antes un lector lento recibía los 32 MiB a su ritmo. Solo cuenta el tiempo que la escritura pasa
+bloqueada, así que una respuesta que se genera despacio, como SSE, no se corta. `PUERTO` vacío es
+un error al arrancar, y `ServerOptions.portFrom(texto)` es la regla que usan `listen()` y el
+servidor de conformidad. Con `SIGTERM`, `listen()` y `Server.awaitSigterm()` dejan de aceptar,
+cierran las conexiones ociosas, terminan lo empezado dentro de `shutdownGraceMillis`, 10 s por
+defecto, y el proceso sale con 0; antes salía con 143. `start()` sigue como en la 0.8.0: no toca
+la señal.
 
 ### La orden y los dos instaladores hablan inglés
 

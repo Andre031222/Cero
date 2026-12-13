@@ -8,6 +8,11 @@ La aplicación mínima, con las rutas encadenadas en `Cero.app()` y `listen()`, 
 [`ejemplos/java`](../ejemplos/java) y se explica en [`cero-core`](cero-core/LEEME.md#la-aplicación-mínima),
 con la forma larga que sale en la 1.0.
 
+`listen()` sin puerto lee `PUERTO` (`HTTP-031`) y, con `SIGTERM`, deja de aceptar, termina lo
+empezado dentro de `shutdownGraceMillis` y sale con 0 (`HTTP-032`), con `sun.misc.Signal` del
+propio JDK: con `-Xrs` no arranca. Una respuesta HTTP/1.1 avanza al menos 1 MiB por
+`writeTimeoutMillis` o pierde la conexión (`HTTP-030`).
+
 ## Estilo
 
 - **`void main()` de instancia** (JEP 512, Java 25) en los programas que lanza `java` y que no
