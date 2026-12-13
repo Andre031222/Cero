@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -97,6 +98,30 @@ class Encuadre(unittest.TestCase):
         for destino in ("http:///a", "http://u@h/", "http://?x=1"):
             with self.subTest(destino=destino), self.assertRaises(Rechazo):
                 leer(f"GET {destino} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+
+    def test_http_027_la_memoria_del_cuerpo_crece_con_lo_que_llega(self):
+        anunciado = 10 * 1024 * 1024
+        for cabeza in (f"Content-Length: {anunciado}\r\n\r\n",
+                       f"Transfer-Encoding: chunked\r\n\r\n{anunciado:x}\r\n"):
+            crudo = f"POST / HTTP/1.1\r\nHost: x\r\n{cabeza}pocos".encode()
+            with self.subTest(cabeza=cabeza):
+                tracemalloc.start()
+                self.addCleanup(tracemalloc.stop)
+                with self.assertRaises(Rechazo):
+                    leer(crudo, anunciado)
+                self.assertLess(tracemalloc.get_traced_memory()[1], 1024 * 1024)
+                tracemalloc.stop()
+
+    def test_http_027_los_trozos_diminutos_ocupan_lo_que_sus_datos(self):
+        crudo = (b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+                 + b"1\r\na\r\n" * 50_000 + b"0\r\n\r\n")
+        entrada = io.BufferedReader(io.BytesIO(crudo))
+        leida = leer_cabecera(entrada)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        leer_cuerpo(entrada, leida, encuadre(leida))
+        self.assertEqual(len(leida.cuerpo), 50_000)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 512 * 1024)
 
     def test_el_limite_del_cuerpo_se_configura(self):
         with self.assertRaises(Rechazo) as fallo:
