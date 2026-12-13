@@ -113,47 +113,17 @@ final class OutgoingResponse implements Response {
 
     @Override
     public void redirect(String location) {
-        if (esExterna(location)) {
-            throw new HttpException(400, "redirección externa no permitida: " + location
-                    + " — usa redirectExternal si es a propósito");
-        }
-        enviarRedireccion(location);
+        Response.exigirInterna(location);
+        redirectExternal(location);
     }
 
     @Override
     public void redirectExternal(String location) {
-        enviarRedireccion(location);
-    }
-
-    private void enviarRedireccion(String location) {
         if (status == 200) {
             status = 302;
         }
         header("Location", location);
         commit(NO_BODY);
-    }
-
-    static boolean esExterna(String location) {
-        if (location == null) {
-            return false;
-        }
-        String limpio = location.trim();
-        if (limpio.startsWith("//")) {
-            return true;
-        }
-        int puntos = limpio.indexOf(':');
-        if (puntos <= 0) {
-            return false;
-        }
-        for (int i = 0; i < puntos; i++) {
-            char c = limpio.charAt(i);
-            boolean valido = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'));
-            if (!valido) {
-                return false;
-            }
-        }
-        return true;
     }
 
     @Override

@@ -97,6 +97,11 @@ final class TestSuite {
             return Result.redirect("/api/texto");
         }
 
+        @Get("/fuera")
+        public Object fuera() {
+            return Result.redirect("/\\otro.sitio/robar");
+        }
+
         @Delete("/notas/{id}")
         public Object borrar(@Path("id") int id) {
             return Result.noContent();
@@ -213,6 +218,9 @@ final class TestSuite {
         Doble.Respuesta mudanza = llamar(servlet, peticion("GET", "/api/mudanza"));
         check("redirect da 302", mudanza.estado == 302);
         check("con Location", "/api/texto".equals(mudanza.cabeceras.get("Location")));
+
+        check("una redirección a /\\host da 400",
+                llamar(servlet, peticion("GET", "/api/fuera")).estado == 400);
 
         Doble.Respuesta objeto = llamar(servlet, peticion("GET", "/api/notas/3"));
         check("un objeto sale como JSON", objeto.contentType.startsWith("application/json"));

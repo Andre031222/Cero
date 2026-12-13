@@ -88,17 +88,15 @@ final class Http2Respuesta implements Response {
 
     @Override
     public void redirect(String location) {
-        if (location == null || location.startsWith("//") || location.contains("://")) {
-            throw new HttpException(500, "redirección abierta: usa redirectExternal si es a propósito");
-        }
-        estado = 302;
-        header("location", location);
-        send(new byte[0]);
+        Response.exigirInterna(location);
+        redirectExternal(location);
     }
 
     @Override
     public void redirectExternal(String location) {
-        estado = 302;
+        if (estado == 200) {
+            estado = 302;
+        }
         header("location", location);
         send(new byte[0]);
     }

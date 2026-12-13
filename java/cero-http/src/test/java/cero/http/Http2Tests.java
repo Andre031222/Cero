@@ -371,6 +371,8 @@ final class Http2Tests {
     private static void rutas(Request peticion, Response respuesta) throws Exception {
         switch (peticion.path()) {
             case "/" -> respuesta.text("hola por " + peticion.protocol());
+            case "/fuera" -> respuesta.redirect("/\\otro.sitio/robar");
+            case "/mudado" -> respuesta.status(301).redirect("/destino");
             case "/eco" -> respuesta.send(peticion.bodyBytes());
             case "/lento" -> {
                 Thread.sleep(120);
@@ -425,6 +427,11 @@ final class Http2Tests {
 
             Http2Cliente.Respuesta noExiste = c.respuestaDe(c.pedir("GET", "/noexiste"));
             Check.equal("un 404 es un 404", noExiste.estado(), 404);
+
+            Check.equal("una redirección a /\\host da 400, como en HTTP/1.1",
+                    c.respuestaDe(c.pedir("GET", "/fuera")).estado(), 400);
+            Check.equal("y una redirección conserva el 301 puesto antes",
+                    c.respuestaDe(c.pedir("GET", "/mudado")).estado(), 301);
 
             Http2Cliente.Respuesta conCab = c.respuestaDe(c.pedir("GET", "/cabeceras"));
             Check.equal("las cabeceras salen en minúscula",

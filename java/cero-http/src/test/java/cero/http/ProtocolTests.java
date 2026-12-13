@@ -119,6 +119,9 @@ final class ProtocolTests {
             case "/fuera" -> response.redirect("https://otro.sitio/robar");
             case "/js" -> response.redirect("javascript:alert(1)");
             case "/doblebarra" -> response.redirect("//otro.sitio/robar");
+            case "/barrainversa" -> response.redirect("/\\otro.sitio/robar");
+            case "/dosinversas" -> response.redirect("\\\\otro.sitio/robar");
+            case "/tabulador" -> response.redirect("/\t/otro.sitio/robar");
             case "/oauth" -> response.redirectExternal("https://accounts.example/authorize");
             case "/no-existe" -> throw new HttpException(404, "no encontrado");
             case "/revienta" -> throw new IllegalStateException("fallo del handler");
@@ -342,6 +345,11 @@ final class ProtocolTests {
         Check.that("y la forma //host",
                 Fixture.raw(port, "GET /doblebarra HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
                         .startsWith("HTTP/1.1 400"));
+        for (String ruta : new String[] {"/barrainversa", "/dosinversas", "/tabulador"}) {
+            Check.that("y la forma que el navegador lee como //host, " + ruta,
+                    Fixture.raw(port, "GET " + ruta + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                            .startsWith("HTTP/1.1 400"));
+        }
         Check.that("una redirección declarada como externa sí sale",
                 Fixture.raw(port, "GET /oauth HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
                         .contains("Location: https://accounts.example/authorize"));

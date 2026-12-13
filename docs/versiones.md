@@ -182,6 +182,9 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`Mail` rechaza CR, LF, `<` y `>`** en el destinatario y en la dirección del remitente
   (`IllegalArgumentException`), y un CR o un LF suelto en el cuerpo pasa a CRLF antes de doblar el
   punto, para que nadie cuele una segunda orden SMTP.
+- **`redirect()` rechaza también `/\host`, `\\host` y un tabulador en medio**, que el navegador lee
+  como `//host`. La regla es una sola para HTTP/1.1, HTTP/2 y servlet, siempre con 400: HTTP/2 daba
+  500 y el adaptador de servlet no miraba nada. HTTP/2 respeta además el 301 o el 303 puesto antes.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

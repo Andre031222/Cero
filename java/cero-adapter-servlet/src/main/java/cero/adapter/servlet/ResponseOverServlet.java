@@ -94,16 +94,17 @@ final class ResponseOverServlet implements Response {
 
     @Override
     public void redirect(String destino) {
+        Response.exigirInterna(destino);
+        redirectExternal(destino);
+    }
+
+    @Override
+    public void redirectExternal(String destino) {
         if (estado == 200) {
             estado = 302;
         }
         header("Location", destino);
         volcar(new byte[0]);
-    }
-
-    @Override
-    public void redirectExternal(String destino) {
-        redirect(destino);
     }
 
     @Override
