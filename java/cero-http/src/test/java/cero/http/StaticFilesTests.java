@@ -71,6 +71,7 @@ final class StaticFilesTests {
                     post.headers().firstValue("allow").orElse(null), "GET, HEAD");
         }
 
+        enlaces();
         prefijo(root);
         rangos();
         tipos();
@@ -78,6 +79,29 @@ final class StaticFilesTests {
         spa();
 
         Files.deleteIfExists(fuera);
+    }
+
+    private static void enlaces() throws Exception {
+        Path base = Files.createTempDirectory("cero-enlaces").toRealPath();
+        Path real = Files.createDirectory(base.resolve("publico"));
+        Path ajeno = Files.createDirectory(base.resolve("privado"));
+        Files.writeString(ajeno.resolve("clave.txt"), "no debe verse");
+        Files.writeString(ajeno.resolve("index.html"), "no debe verse");
+        Files.createDirectory(real.resolve("css"));
+        Files.writeString(real.resolve("css/a.css"), "a{}");
+        Files.createSymbolicLink(real.resolve("fuera"), ajeno);
+        Files.createSymbolicLink(real.resolve("estilos"), real.resolve("css"));
+        Path raiz = Files.createSymbolicLink(base.resolve("actual"), real);
+        try (Server server = Server.start(ServerOptions.builder().host("127.0.0.1").port(0).build(),
+                StaticFiles.from(raiz), ErrorReporter.silent())) {
+            String url = "http://127.0.0.1:" + server.port();
+            Check.equal("una carpeta enlazada hacia fuera de la raíz da 404",
+                    Fixture.get(url + "/fuera/clave.txt").statusCode(), 404);
+            Check.equal("y su índice también", Fixture.get(url + "/fuera/").statusCode(), 404);
+            Check.equal("una carpeta enlazada dentro de la raíz se sirve",
+                    Fixture.get(url + "/estilos/a.css").body(), "a{}");
+            Check.equal("y la raíz puede ser un enlace", Fixture.get(url + "/css/a.css").body(), "a{}");
+        }
     }
 
     private static void cacheDelClasspath() throws Exception {

@@ -342,12 +342,12 @@ public final class StaticFiles implements Handler {
         if (relative.isEmpty()) {
             return root;
         }
-        Path candidate;
         try {
-            candidate = root.resolve(relative).normalize();
-        } catch (RuntimeException invalid) {
+            Path candidate = root.resolve(relative).normalize();
+            return candidate.startsWith(root) && candidate.toRealPath().startsWith(root.toRealPath())
+                    ? candidate : null;
+        } catch (IOException | RuntimeException invalid) {
             return null;
         }
-        return candidate.startsWith(root) ? candidate : null;
     }
 }

@@ -200,6 +200,8 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`AccessLog` escapa los caracteres de control** (`\u000a`) en la ruta, la consulta, `Referer` y
   `User-Agent`, y cambia `"` por `'`: nadie escribe una línea falsa en el registro. Los valores de
   `code`, `state`, `_csrf` y `token` salen como `***`, también en el `Referer`.
+- **`StaticFiles` compara rutas reales.** Una carpeta enlazada (`symlink`) hacia fuera de la raíz da
+  404; enlazada hacia dentro, o la propia raíz enlazada, se sirve como antes.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
