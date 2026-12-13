@@ -37,6 +37,7 @@ export class Lector {
   inicio = 0
   cerrado = false
   tirar = false
+  ociosa = true
   limite = 0
   espera = 0
   restante = Number.POSITIVE_INFINITY
@@ -46,6 +47,7 @@ export class Lector {
     this.socket = socket
     socket.on("data", (trozo: Buffer) => {
       if (this.tirar) return
+      this.ociosa = false
       this.pendiente = this.quedan() ? Buffer.concat([this.pendiente.subarray(this.inicio), trozo]) : trozo
       this.inicio = 0
       if (this.pendiente.length >= TOPE) socket.pause()

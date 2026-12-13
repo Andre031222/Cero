@@ -5,12 +5,12 @@ no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
 **Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los ocho ataques de
-HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 47 requisitos. Todavía no habla
+HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 51 requisitos. Todavía no habla
 HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 8 de 8 ataques de HTTP/1.1 · 47 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 8 de 8 ataques de HTTP/1.1 · 51 requisitos citados |
 
 ## Cómo se usa
 
@@ -63,6 +63,7 @@ escuchar. Los plazos y topes se pasan en milisegundos a `servidor({ ... })`:
 | `limiteCuerpo` | 10 MiB | el cuerpo, declarado o por trozos (`HTTP-026`) |
 | `maximoConexiones` | 256 | las conexiones abiertas; la siguiente recibe 503 |
 | `plazoAccion` | 30 000 | lo que tarda una acción en responder |
+| `margenApagado` | 10 000 | lo que espera `SIGTERM` a que acaben las peticiones en curso (`HTTP-032`) |
 
 Un valor de 0, negativo, `NaN` o infinito lanza `RangeError` al construir el servidor (`HTTP-025`).
 
@@ -92,7 +93,7 @@ npm install https://github.com/Andre031222/Cero/releases/download/<versión>/cer
 ```
 
 Comprobado con el `.tgz` en local (`npm pack` y `npm install ./cero-0.9.0.tgz` en un proyecto
-vacío: 15 archivos, 17,2 kB empaquetado y 59,9 kB instalado; responde `{"hola":"mundo"}` y `tsc`
+vacío: 15 archivos, 17,9 kB empaquetado y 62,7 kB instalado; responde `{"hola":"mundo"}` y `tsc`
 encuentra los tipos). La URL no existe hasta que el autor publique esa versión.
 
 **Sin tarball**, se trae la carpeta, se empaqueta y se enlaza:
@@ -168,6 +169,12 @@ su mensaje, y sigue atendiendo. Una
 excepción lanzada fuera de toda promesa —en un `setTimeout`, por ejemplo— sí lo tumba: después de
 eso Node no garantiza que el proceso esté sano.
 
+**`SIGTERM` no corta peticiones a medias (`HTTP-032`).** `escuchar` instala una vez la señal: se deja
+de aceptar, a los 50 ms se cierran las conexiones ociosas (lo que tardaría en leerse una petición que llegó junto a
+la señal), las que ya mandaron algo terminan con
+`Connection: close`, y el proceso sale con 0 cuando acaban o cuando vence `margenApagado`. Vale para
+todos los servidores del proceso. `cerrar()` sigue cortando en el acto.
+
 **La comprobación de comentarios conoce `.ts`.** `herramientas/comentarios.py` sigue las plantillas
 entre acentos graves y, dentro, cada `${…}` como código, con sus propias cadenas, plantillas y
 comentarios. Distingue una expresión regular literal de una división por lo que la precede: tras
@@ -195,7 +202,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 50: `HTTP-001` a `HTTP-027`, `HTTP-029` a `HTTP-031`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 51: `HTTP-001` a `HTTP-027`, `HTTP-029` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y

@@ -13,6 +13,7 @@ export type Ajustes = {
   inactividad: number
   limiteCuerpo: number
   plazoAccion: number
+  margenApagado: number
 }
 
 const DEFECTO: Ajustes = {
@@ -23,9 +24,11 @@ const DEFECTO: Ajustes = {
   inactividad: 10_000,
   limiteCuerpo: LIMITE_CUERPO,
   plazoAccion: 30_000,
+  margenApagado: 10_000,
 }
 const PORCION = 64 * 1024
 const AVANCE = 1024 * 1024
+const REPASO = 50
 const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
 
 function drenar(socket: Socket, espera: number): Promise<void> {
@@ -87,6 +90,18 @@ function vigilarPromesasSueltas(avisar: (mensaje: string) => void) {
   })
 }
 
+const enMarcha = new Set<() => Promise<void>>()
+let atento = false
+
+function atenderSigterm() {
+  if (atento) return
+  atento = true
+  process.on("SIGTERM", async () => {
+    await Promise.all([...enMarcha].map((parar) => parar()))
+    process.exit(0)
+  })
+}
+
 function despedir(socket: Socket, espera = 1000) {
   const reloj = setTimeout(() => socket.destroy(), espera)
   socket.once("close", () => clearTimeout(reloj))
@@ -111,7 +126,8 @@ export class Servidor {
   private ajustes: Ajustes
   private anfitrion = "127.0.0.1"
   private oyente: Server | undefined
-  private abiertas = new Set<Socket>()
+  private abiertas = new Map<Socket, Lector>()
+  private parando = false
   avisar = (mensaje: string) => console.error(mensaje)
 
   constructor(ajustes: Partial<Ajustes> = {}) {
@@ -156,6 +172,7 @@ export class Servidor {
 
   escuchar(puerto = puertoDelEntorno()): Promise<number> {
     vigilarPromesasSueltas((mensaje) => this.avisar(mensaje))
+    atenderSigterm()
     const oyente = createServer({ noDelay: true, allowHalfOpen: true },(socket) => this.conectar(socket))
     this.oyente = oyente
     return new Promise((listo, mal) => {
@@ -168,14 +185,34 @@ export class Servidor {
       })
       oyente.listen({ host: this.anfitrion, port: puerto }, () => {
         oyente.on("error", (fallo) => this.avisar(`cero: el oyente falló: ${fallo.message}`))
+        enMarcha.add(this.parar)
         listo((oyente.address() as AddressInfo).port)
       })
     })
   }
 
   cerrar(): Promise<void> {
-    for (const socket of this.abiertas) socket.destroy()
+    enMarcha.delete(this.parar)
+    this.cortarTodas()
+    return this.dejarDeAceptar()
+  }
+
+  private cortarTodas() {
+    for (const socket of this.abiertas.keys()) socket.destroy()
+  }
+
+  private dejarDeAceptar(): Promise<void> {
     return new Promise((listo) => (this.oyente ? this.oyente.close(() => listo()) : listo()))
+  }
+
+  private parar = async () => {
+    this.parando = true
+    const reloj = setTimeout(() => this.cortarTodas(), this.ajustes.margenApagado)
+    setTimeout(() => {
+      for (const [socket, lector] of this.abiertas) if (lector.ociosa) socket.destroySoon()
+    }, REPASO)
+    await this.dejarDeAceptar()
+    clearTimeout(reloj)
   }
 
   private conectar(socket: Socket) {
@@ -186,13 +223,13 @@ export class Servidor {
       despedir(socket, 50)
       return
     }
-    this.abiertas.add(socket)
+    const lector = new Lector(socket)
+    this.abiertas.set(socket, lector)
     socket.on("close", () => this.abiertas.delete(socket))
-    this.atender(socket).catch(() => socket.destroy())
+    this.atender(socket, lector).catch(() => socket.destroy())
   }
 
-  private async atender(socket: Socket) {
-    const lector = new Lector(socket)
+  private async atender(socket: Socket, lector: Lector) {
     try {
       while ((await this.una(socket, lector)) && (await lector.hayMas(this.ajustes.inactividad)));
     } finally {
@@ -222,14 +259,14 @@ export class Servidor {
       else throw fallo
       return false
     }
-    const seguir = peticion.persistente()
-    const modo = !seguir ? "close" : peticion.version === "HTTP/1.0" ? "keep-alive" : undefined
     const respuesta = await conPlazo(this.responder(peticion), this.ajustes.plazoAccion)
     if (respuesta === AGOTADA) {
       this.avisar(`cero: ${peticion.verbo} no respondió en ${this.ajustes.plazoAccion} ms`)
       socket.destroy()
       return false
     }
+    const seguir = peticion.persistente() && !(this.parando && !lector.quedan())
+    const modo = !seguir ? "close" : peticion.version === "HTTP/1.0" ? "keep-alive" : undefined
     let datos: Buffer[]
     try {
       datos = serializar(respuesta, peticion.verbo === "HEAD", modo)
@@ -239,6 +276,7 @@ export class Servidor {
       return false
     }
     await escribir(socket, datos, espera)
-    return seguir
+    lector.ociosa = !lector.quedan()
+    return seguir && !(this.parando && lector.ociosa)
   }
 }
