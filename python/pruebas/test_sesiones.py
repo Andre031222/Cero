@@ -155,6 +155,18 @@ class EnMemoria(CicloDeVida, unittest.TestCase):
     def almacen(self):
         return Memoria()
 
+    def test_llena_olvida_la_que_lleva_mas_sin_usarse(self):
+        a = Memoria(maximo=3)
+        primera, segunda, tercera = (a.crear().id for _ in range(3))
+        self.assertIsNotNone(a.recuperar(primera))
+        cuarta = a.crear().id
+        self.assertIsNone(a.recuperar(segunda))
+        self.assertEqual(list(a.filas), [tercera, primera, cuarta])
+
+    def test_un_maximo_de_cero_no_se_admite(self):
+        with self.assertRaises(ValueError):
+            Memoria(maximo=0)
+
 
 def archivo_temporal(prueba):
     carpeta = tempfile.TemporaryDirectory()

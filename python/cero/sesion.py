@@ -9,6 +9,7 @@ from contextlib import closing
 COOKIE = "cero_sid"
 CLAVE_CSRF = "csrf"
 INACTIVIDAD = 30 * 60
+MAXIMO = 100_000
 IDENTIFICADOR = re.compile(r"[0-9a-f]{64}")
 NOMBRE_TABLA = re.compile(r"(?!(?i:sqlite_))[A-Za-z_][A-Za-z0-9_]{0,62}")
 QUITADA = object()
@@ -95,8 +96,11 @@ class Sesion:
 
 class Memoria:
 
-    def __init__(self, inactividad=INACTIVIDAD):
+    def __init__(self, inactividad=INACTIVIDAD, maximo=MAXIMO):
+        if not maximo > 0:
+            raise ValueError(f"maximo tiene que ser mayor que 0, y es {maximo}")
         self.inactividad = inactividad
+        self.maximo = maximo
         self.filas = {}
         self.candado = threading.Lock()
         self.barrido = time.time()
@@ -114,6 +118,8 @@ class Memoria:
                 self.filas = {k: f for k, f in self.filas.items()
                               if ahora - f[1] <= self.inactividad}
                 self.barrido = ahora
+            while len(self.filas) >= self.maximo:
+                del self.filas[next(iter(self.filas))]
             id = self._nuevo_id()
             self.filas[id] = [{}, ahora]
         return Sesion(self, id, {}, nueva=True)
@@ -128,6 +134,7 @@ class Memoria:
                 del self.filas[id]
                 return None
             fila[1] = ahora
+            self.filas[id] = self.filas.pop(id)
             return Sesion(self, id, dict(fila[0]))
 
     def guardar(self, sesion):
