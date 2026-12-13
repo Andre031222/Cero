@@ -325,6 +325,17 @@ php/empaquetar.php`, `Prueba` para probar una aplicación sin socket, y su traba
 continua y en `./cero verificar`. La aplicación se arma con funciones del espacio `Cero`, sin
 `::`: `servidor()->get(...)`, `json(...)`, `prueba($servidor)`.
 
+### PHP cumple de `HTTP-029` a `HTTP-032`
+
+- **El lector lento se corta:** una respuesta avanza 1 MiB, o lo que le falte, en cada plazo `espera`,
+  y no 16 KiB. En HTTP/2 se pide a cada flujo.
+- **`PUERTO` son solo dígitos de 1 a 65535:** `0` y el valor vacío ya no arrancan.
+- **`SIGTERM` para con margen:** `escuchar()` termina lo empezado y vuelve, así que su tipo pasa de
+  `never` a `void`. El margen es `plazos(apagado:)`, 10 s. Necesita `pcntl`; sin ella, `SIGTERM` corta en el
+  acto y el servidor lo avisa al arrancar.
+
+Pasa los 20 ataques y cita 189 requisitos, en 469 pruebas.
+
 ### PHP: el registro tiene formato propio
 
 `$servidor->registro(fn(string $linea) => ...)` sigue aceptando una función, pero la línea que

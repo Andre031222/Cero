@@ -8,14 +8,14 @@ responde.
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
-**23 de 23 vectores del banco**, 18 de 21 ataques, con `HTTP-030` a `HTTP-032` por cumplir, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 462 pruebas propias y 185 requisitos citados en ellas, todos los aplicables. El framework
-son 27 archivos y 6 283 líneas en `cero/`; las pruebas, 23 archivos y 7 059 líneas en
+**23 de 23 vectores del banco**, 20 de 20 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
+TLS, 469 pruebas propias y 189 requisitos citados en ellas, todos los aplicables. El framework
+son 27 archivos y 6 382 líneas en `cero/`; las pruebas, 24 archivos y 7 184 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 10 de 13 ataques · `HTTP-001`–`HTTP-028`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, plazos y topes, ruteo y forma de la respuesta | 23 de 23 vectores · 12 de 12 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
 | 2 | Vinculación por tipo, descargas, middleware, manejadores de error, manejador por defecto y dependencias | `RUT-014`–`RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`, `RUT-035` |
 | 3 | Sesiones en memoria o en SQLite, rotación, caducidad y escrituras que no se pierden | `SES-001`–`SES-013` |
 | 4 | Cabeceras de seguridad, CORS, CSRF, límite de peticiones, saneado y validación | `SEG-001`–`SEG-028` |
@@ -96,6 +96,27 @@ existe')` responde ese estado con ese mensaje (`RUT-026`). Cualquier otra excepc
 `127.0.0.1` salvo que se pida otra cosa con `->direccion('0.0.0.0')`. `escuchar(9000)` fija el
 puerto sin mirar el entorno. Un `PUERTO` que no son solo dígitos con un valor de 1 a 65535, también el vacío, es una
 `InvalidArgumentException`, y un puerto ocupado, una `RuntimeException` que lo dice.
+
+## Parada
+
+Con `SIGTERM`, que es lo que mandan `docker stop`, systemd y Kubernetes, `escuchar()` deja de aceptar,
+termina las peticiones que estaba leyendo o atendiendo y vuelve; un guion que acaba ahí sale con 0
+(`HTTP-032`). La aplicación no escribe nada. El margen es de 10 s y se cambia con
+`->plazos(apagado: 30)`; lo que siga a medias al agotarse se corta, y el proceso sale igual con 0.
+
+- **HTTP/1.1:** una conexión sin petición se cierra, y la última respuesta lleva `Connection: close`.
+- **HTTP/2:** sale un GOAWAY sin error, los flujos abiertos terminan y los nuevos reciben
+  `REFUSED_STREAM`, que el cliente puede repetir en otro servidor.
+- **WebSocket y eventos:** no tienen un final al que esperar. El WebSocket recibe el cierre 1001, los
+  eventos terminan, y `alCerrar` corre en los dos.
+
+Dentro de una acción la señal solo se anota: con un solo proceso, una acción que tarda más que el
+margen retrasa la salida hasta que acaba.
+
+La señal la recibe `pcntl`, que viene con PHP pero no siempre activada: la imagen oficial de Docker
+pide `docker-php-ext-install pcntl`, y en Windows no existe. Sin ella el servidor atiende igual, pero
+`SIGTERM` lo mata en el acto, corta lo que esté a medias y no cumple `HTTP-032`; fuera de Windows lo
+avisa en el registro al arrancar.
 
 ## Despacho: tipos, middleware y errores
 
@@ -192,6 +213,7 @@ no se ha medido todavía.
 | `plazoCuerpo` | `plazos(cuerpo:)` | 60 s | el cuerpo entero, en total: 408 |
 | `espera` | `plazos(espera:)` | 30 s | lo que tiene una respuesta para avanzar 1 MiB, o lo que le falte: si no, se cierra (`HTTP-030`) |
 | `inactividad` | `plazos(inactividad:)` | 10 s | keep-alive sin una petición nueva: se cierra sin responder (`HTTP-024`) |
+| `apagado` | `plazos(apagado:)` | 10 s | al recibir `SIGTERM`, lo que siga a medias: ver [Parada](#parada) |
 | `limiteCuerpo` | `topes(cuerpo:)` | 10 MiB | 413 y cierre, sin que corra la acción ni se espere al cuerpo (`HTTP-026`) |
 | `memoria` | `topes(memoria:)` | la mitad de `memory_limit`, o 512 MiB si es `-1` | 503 y cierre al cuerpo que ya no cabe en el proceso |
 | `respuestasEnVuelo` | `topes(respuestas:)` | 32 MiB | en HTTP/2, lo que una conexión retiene sin enviar: ver [Topes](#topes) |
@@ -260,7 +282,7 @@ y el manejador por defecto se comportan igual en los dos protocolos.
 | Juez | Resultado |
 |---|---|
 | h2spec 2.6 | **146 tests, 145 passed, 0 skipped, 1 failed**, el mismo que Java, Rust y C++ |
-| `ataques.py` sin `--solo-http1` | **18 de 21**, los ocho de HTTP/2 y diez de los trece de HTTP/1.1; faltan `HTTP-030` a `HTTP-032` |
+| `ataques.py` sin `--solo-http1` | **20 de 20**, los ocho de HTTP/2 y los doce de HTTP/1.1 |
 | banco | 23 de 23, sin cambios |
 | requisitos | `H2-001`–`H2-061`, los 61: `H2-001`–`H2-055` en `prueba_http2.php` y `prueba_hpack.php`, `H2-056`–`H2-061` en `prueba_h2c.php` y `H2-059` también en `prueba_tls.php` |
 
@@ -1693,7 +1715,7 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 458 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 469 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
@@ -1705,7 +1727,7 @@ h2spec -h 127.0.0.1 -p 8777 --timeout 5
 retrasan a la siguiente, un cliente que no lee, el tope de conexiones, el puerto ocupado y los
 descriptores agotados. Las demás llaman a `Conexion` y a `$servidor->responder` sin socket.
 
-`ataques.py` corre los trece vectores de HTTP/1.1 (`HTTP-024` a `HTTP-032` y uno legítimo) y los ocho de HTTP/2;
+`ataques.py` corre los doce vectores de HTTP/1.1 (`HTTP-024` a `HTTP-032`) y los ocho de HTTP/2;
 lo que dan, y h2spec, está en [HTTP/2](#http2). `./cero verificar` desde la raíz corre todo eso y
 cuenta los requisitos.
 

@@ -91,6 +91,12 @@ abstract class Canal extends Enlace
         return false;
     }
 
+    public function apagar(float $ahora): bool
+    {
+        $this->romper(1001, 'el servidor se apaga');
+        return false;
+    }
+
     public function ocupado(): int
     {
         return $this->encolado();

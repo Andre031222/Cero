@@ -75,6 +75,11 @@ final class Conexion extends Enlace
         return false;
     }
 
+    public function apagar(float $ahora): bool
+    {
+        return !$this->cerrando && $this->fase === 'espera' && $this->entrada === '' && !$this->pendiente();
+    }
+
     public function ocupado(): int
     {
         return $this->encolado() + strlen($this->entrada)
@@ -181,7 +186,7 @@ final class Conexion extends Enlace
             $this->relevar(new Http2($this->servidor, $ahora, $this->entrada, $this->cliente, $peticion, $ajustes));
             return;
         }
-        $seguir = $peticion->persistente();
+        $seguir = $peticion->persistente() && (!$this->servidor->parando() || $this->entrada !== '');
         $modo = !$seguir ? 'close' : ($peticion->version === 'HTTP/1.0' ? 'keep-alive' : null);
         [$respuesta, $cuerpo, $sana] = $this->contestar($peticion, $this->inicio);
         if ($peticion->canal?->tomar($respuesta, $this->porcion(PHP_INT_MAX), $this->entrada, $ahora)) {

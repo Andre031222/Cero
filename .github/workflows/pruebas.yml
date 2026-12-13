@@ -331,7 +331,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          extensions: none, openssl, zlib, posix, filter, pdo, pdo_sqlite, pdo_pgsql, pdo_mysql
+          extensions: none, openssl, zlib, posix, pcntl, filter, pdo, pdo_sqlite, pdo_pgsql, pdo_mysql
           tools: none
 
       - name: Requisitos citados por las pruebas
@@ -340,8 +340,8 @@ jobs:
           N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 185 ]; then
-            echo "::error::Las pruebas de PHP citan $N requisitos; son 185, todos los aplicables."
+          if [ "$N" -lt 189 ]; then
+            echo "::error::Las pruebas de PHP citan $N requisitos; son 189, todos los aplicables."
             exit 1
           fi
 

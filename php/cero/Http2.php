@@ -100,6 +100,7 @@ final class Http2 extends Enlace
     private int $leido = 0;
     private bool $preambulo = true;
     private bool $imposibles = false;
+    private bool $avisada = false;
     private Hpack $hpack;
     private array $flujos = [];
     private array $cerrados = [];
@@ -232,6 +233,26 @@ final class Http2 extends Enlace
             $this->repartir();
         } catch (FalloH2 $fallo) {
             $this->romper($fallo->codigo);
+        }
+        $this->cuadrar();
+        return false;
+    }
+
+    public function apagar(float $ahora): bool
+    {
+        $this->ahora = $ahora;
+        if ($this->cerrando || $this->entrada !== '' || $this->bloque !== null) {
+            return false;
+        }
+        if (!$this->avisada) {
+            $this->avisada = true;
+            $this->poner(trama(GOAWAY, 0, 0, pack('NN', $this->ultimo, NINGUNO)));
+            foreach ($this->flujos as $flujo) {
+                $flujo->eventos?->apagar($ahora);
+            }
+        }
+        if (!$this->flujos) {
+            $this->despedir();
         }
         $this->cuadrar();
         return false;
@@ -530,8 +551,8 @@ final class Http2 extends Enlace
             throw new FalloH2(PROTOCOLO, 'identificador de flujo que no avanza');
         }
         $flujo = new Flujo(VENTANA, $this->inicial);
-        if (count($this->flujos) >= FLUJOS) {
-            $flujo->malformado = 'tope de flujos';
+        if ($this->avisada || count($this->flujos) >= FLUJOS) {
+            $flujo->malformado = $this->avisada ? 'el servidor se apaga' : 'tope de flujos';
             $flujo->por = RECHAZADO;
         } else {
             $this->control = 0;

@@ -19,6 +19,7 @@ final class Servidor
     public private(set) float $plazoCabecera = 10;
     public private(set) float $plazoCuerpo = 60;
     public private(set) float $inactividad = 10;
+    public private(set) float $apagado = 10;
     public private(set) int $limiteCuerpo = CUERPO;
     public private(set) int $maximoConexiones = 256;
     public private(set) int $respuestasEnVuelo = 32 << 20;
@@ -27,6 +28,7 @@ final class Servidor
     private int $recogido = 0;
     private string $direccion = '127.0.0.1';
     private float $pausa = 0;
+    private ?float $parada = null;
     private ?Registro $registro = null;
     private ?Metricas $metricas = null;
     private ?Acceso $acceso = null;
@@ -134,13 +136,19 @@ final class Servidor
         }
     }
 
-    public function plazos(?float $espera = null, ?float $inactividad = null, ?float $cabecera = null, ?float $cuerpo = null): self
+    public function plazos(?float $espera = null, ?float $inactividad = null, ?float $cabecera = null, ?float $cuerpo = null, ?float $apagado = null): self
     {
         $this->espera = $espera ?? $this->espera;
         $this->inactividad = $inactividad ?? $this->inactividad;
         $this->plazoCabecera = $cabecera ?? $this->plazoCabecera;
         $this->plazoCuerpo = $cuerpo ?? $this->plazoCuerpo;
+        $this->apagado = $apagado ?? $this->apagado;
         return $this;
+    }
+
+    public function parando(): bool
+    {
+        return $this->parada !== null;
     }
 
     public function topes(?int $cuerpo = null, ?int $conexiones = null, ?int $memoria = null, ?int $respuestas = null): self
@@ -391,7 +399,7 @@ final class Servidor
     {
         positivos([
             'espera' => $this->espera, 'inactividad' => $this->inactividad, 'plazoCabecera' => $this->plazoCabecera,
-            'plazoCuerpo' => $this->plazoCuerpo, 'limiteCuerpo' => $this->limiteCuerpo,
+            'plazoCuerpo' => $this->plazoCuerpo, 'apagado' => $this->apagado, 'limiteCuerpo' => $this->limiteCuerpo,
             'maximoConexiones' => $this->maximoConexiones, 'presupuesto' => $this->presupuesto(),
             'respuestasEnVuelo' => $this->respuestasEnVuelo,
         ]);
@@ -404,12 +412,16 @@ final class Servidor
         $this->tls?->comprobar();
     }
 
-    public function escuchar(?int $puerto = null): never
+    public function escuchar(?int $puerto = null): void
     {
         $puerto ??= puerto_del_entorno();
         $this->validar();
         if ($this->tls?->expuesta()) {
             ($this->registro ??= new Registro())->escribir('AVISO', 'cero', 'la clave TLS la pueden leer otros usuarios del sistema: conviene dejarla en 600');
+        }
+        $senales = function_exists('pcntl_async_signals') && function_exists('pcntl_signal');
+        if (!$senales && PHP_OS_FAMILY !== 'Windows') {
+            ($this->registro ??= new Registro())->escribir('AVISO', 'cero', 'sin la extensión pcntl, SIGTERM corta las peticiones a medias');
         }
         $contexto = stream_context_create(['socket' => ['backlog' => 511], 'ssl' => $this->tls?->opciones() ?? []]);
         $oyente = @stream_socket_server("tcp://{$this->direccion}:$puerto", $codigo, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $contexto);
@@ -422,10 +434,43 @@ final class Servidor
             throw new RuntimeException("no se puede escuchar en {$this->direccion}:$puerto: el descriptor del oyente pasa de 1024 y stream_select no lo ve");
         }
         stream_set_blocking($oyente, false);
+        if ($senales) {
+            pcntl_async_signals(true);
+            pcntl_signal(SIGTERM, function () {
+                $this->parada ??= reloj() + $this->apagado;
+            });
+        }
         $abiertas = [];
-        while (true) {
+        while ($this->parada === null) {
             $this->vuelta($oyente, $abiertas);
         }
+        $this->parar($oyente, $abiertas);
+        pcntl_signal(SIGTERM, SIG_DFL);
+    }
+
+    private function parar($oyente, array $abiertas): void
+    {
+        $this->aceptar($oyente, $abiertas, reloj());
+        fclose($oyente);
+        $this->pausa = INF;
+        while ($abiertas && reloj() < $this->parada) {
+            $this->aparte(function () use (&$abiertas) {
+                foreach ($abiertas as $id => [$socket, $conexion]) {
+                    if (!con_datos($socket) && $conexion->apagar(reloj())) {
+                        $this->cerrar($abiertas, $id);
+                    }
+                }
+            });
+            if ($abiertas) {
+                $this->vuelta($oyente, $abiertas);
+            }
+        }
+        $this->aparte(function () use (&$abiertas) {
+            foreach (array_keys($abiertas) as $id) {
+                $this->cerrar($abiertas, $id);
+            }
+        });
+        $this->acceso?->vaciar();
     }
 
     private function vuelta($oyente, array &$abiertas): void
@@ -486,7 +531,7 @@ final class Servidor
     {
         $leer = $ahora >= $this->pausa ? [0 => $oyente] : [];
         $escribir = [];
-        $proximo = min([$leer ? $ahora + 1 : min($ahora + 1, $this->pausa), ...array_map(fn(Tarea $t) => $t->cuando, $this->tareas)]);
+        $proximo = min([$leer ? $ahora + 1 : min($ahora + 1, $this->pausa), $this->parada ?? INF, ...array_map(fn(Tarea $t) => $t->cuando, $this->tareas)]);
         foreach ($abiertas as $id => [$socket, $conexion]) {
             if ($conexion->leyendo()) {
                 $leer[$id] = $socket;
@@ -601,6 +646,13 @@ function visible($socket): bool
     $leer = [$socket];
     $escribir = $excepto = null;
     return @stream_select($leer, $escribir, $excepto, 0) !== false;
+}
+
+function con_datos($socket): bool
+{
+    $leer = [$socket];
+    $escribir = $excepto = null;
+    return @stream_select($leer, $escribir, $excepto, 0) !== 0;
 }
 
 function positivos(array $valores, string $de = ''): void

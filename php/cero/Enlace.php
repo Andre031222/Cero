@@ -30,6 +30,11 @@ abstract class Enlace
         return $this->finLectura && !$this->pendiente();
     }
 
+    public function apagar(float $ahora): bool
+    {
+        return true;
+    }
+
     public function soltar(): void
     {
         $this->servidor->enVuelo -= $this->cuenta;
