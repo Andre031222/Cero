@@ -336,6 +336,18 @@ continua y en `./cero verificar`. La aplicación se arma con funciones del espac
 
 Pasa los 21 ataques y cita 189 requisitos, en 469 pruebas.
 
+### Python habla HTTP/2
+
+`python/` atiende HTTP/2 en el mismo puerto que HTTP/1.1, por conocimiento previo y por
+`Upgrade: h2c`, sin que la aplicación escriba ni configure nada: HPACK con sus topes de lista y de
+campos, control de flujo en las dos direcciones, tope de flujos y las defensas de HTTP/2 Bomb. h2spec
+145 de 146 (falla el `3.5.2`, como en las otras cuatro), 21 de 21 en `ataques.py` y 23 de 23 en el
+banco; 183 requisitos citados en 458 pruebas, con los 55 `H2-`. Una conexión h2 ociosa ocupa 59 KiB
+y una de HTTP/1.1, 54 KiB (`python3 medir/ociosas.py 26113 200` en un Apple M1 Pro con Python
+3.15.2). `Servidor` gana un ajuste opcional, `en_vuelo`, el presupuesto de `H2-054`, con 32 MiB por
+defecto. El servidor del banco responde `cero, conforme` en `/`, como los otros cuatro, en vez de
+`ok`. Sin TLS ni ALPN.
+
 ### Cambio incompatible en Python: todo sale de `cero`, una sola forma de cada cosa
 
 Python nunca se publicó en PyPI; se instalaba solo desde el repositorio. La API se arma como en PHP
