@@ -12,7 +12,7 @@ garantiza que todos se portan igual.
 [![En vivo: cero.ginit.dev](https://img.shields.io/badge/en_vivo-cero.ginit.dev-555?style=flat-square&labelColor=000)](https://cero.ginit.dev)
 
 > [!NOTE]
-> **English** — Cero is a backend framework defined as a language-neutral contract: 190 numbered
+> **English** — Cero is a backend framework defined as a language-neutral contract: 194 numbered
 > requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python, PHP and Go, and checked by a
 > black-box test bench that only sees bytes on a socket. Zero runtime dependencies everywhere.
 > One install line per language is in the table below. Documentation in English lives at
@@ -92,7 +92,7 @@ empaquetar un WAR y confiar en la configuración del servidor. Por eso Cero trae
 HTTP/1.1 y HTTP/2, con TLS: `java -jar app.jar` y está corriendo.
 
 De ahí salió la idea que lo define: **lo que importa no es una implementación, sino el
-comportamiento**. Ese comportamiento está escrito en [`spec/`](spec/) como 190 requisitos numerados
+comportamiento**. Ese comportamiento está escrito en [`spec/`](spec/) como 194 requisitos numerados
 —rutas, pipeline, petición y respuesta, sesiones, seguridad, HTTP/2— y cada lenguaje lo implementa
 desde cero, sin copiar el código de otro.
 
@@ -110,30 +110,30 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 23 de 23 | 17 de 17 | 145 de 146 | 190 de 190 |
-| [Rust](rust/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 183 de 183 |
-| [C++](c++/) | completa | 23 de 23 | 17 de 17 | 145 de 146 | 182 de 182 aplicables |
-| [Python](python/) | en marcha | 23 de 23 | 9 de 9, sin HTTP/2 | todavía no | 122 citados; faltan los 61 de HTTP/2 |
-| [PHP](php/) | completa | 23 de 23 | 17 de 17 | 145 de 146 | 185 de 185 aplicables |
-| [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
-| [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
-| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 52 citados en pruebas |
+| [Java](java/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 191 de 194, faltan `HTTP-030` a `HTTP-032` |
+| [Rust](rust/) | completa | 23 de 23 | 21 de 21 | 145 de 146 | 188 de 188 aplicables |
+| [C++](c++/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 183 de 186 aplicables, faltan `HTTP-030` a `HTTP-032` |
+| [Python](python/) | en marcha | 23 de 23 | 9 de 13, sin HTTP/2 | todavía no | 122 citados; faltan `HTTP-029` a `HTTP-032` y los 61 de HTTP/2 |
+| [PHP](php/) | completa | 23 de 23 | 18 de 21 | 145 de 146 | 186 de 189 aplicables, faltan `HTTP-030` a `HTTP-032` |
+| [Go](go/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 48 citados en pruebas |
+| [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
+| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 52 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
-- **Ataques:** 17 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
+- **Ataques:** 21 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
 - **h2spec:** el único fallo es el mismo en las cuatro, porque la prueba asume un puerto dedicado a h2c.
 - **Rust** no tiene el cambio por `Upgrade: h2c`, así que no le aplican `H2-056` a `H2-061`, de
-  ahí 184. Todavía compara `Connection` entero y no ve un `close` entre otras fichas (`HTTP-028`).
+  ahí 188.
 - **C++** no cita siete requisitos que se retiran por no poderse observar desde fuera (`RUT-032` a
   `RUT-034`, `RUT-036`, `RUT-037`, `SES-011` y `SES-013`), ni `H2-059`, porque no termina TLS él
-  mismo; de ahí 182. `HTTP-027` lo cubre `ataques.py`, y las pruebas citan los otros 181.
+  mismo; de ahí 186. `HTTP-027` y `HTTP-029` los cubre `ataques.py`, y las pruebas citan otros 181.
 - **Python** tiene HTTP/1.1, ruteo y despacho, sesiones, seguridad y observabilidad. Le falta
   HTTP/2: los 61 `H2-` y la mitad de `SES-010` que solo se prueba sobre h2. De los siete que se
   retiran cita `SES-011` y `SES-013`, que ya probaba, y no los cinco de `RUT-`; de ahí 122.
-- **PHP** cumple los 185 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
+- **PHP** cumple 186 de los 189 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
-  `RUT-037`); de ahí 185 y no 190. Los citan sus 462 pruebas propias. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
+  `RUT-037`); de ahí 189 y no 194. Sus 462 pruebas propias citan 185, y `HTTP-029` lo cubre `ataques.py`. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
   (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
   `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
