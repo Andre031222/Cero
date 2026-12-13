@@ -2,14 +2,18 @@ package cero
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -29,7 +33,9 @@ func PlazosPorDefecto() Plazos {
 const (
 	cuerpoPorDefecto     = 10 << 20
 	conexionesPorDefecto = 256
+	apagadoPorDefecto    = 10 * time.Second
 	avancePorPlazo       = 1 << 20
+	ultimaLectura        = 50 * time.Millisecond
 )
 
 type Aplicacion struct {
@@ -37,6 +43,7 @@ type Aplicacion struct {
 	plazos     Plazos
 	maxCuerpo  int
 	conexiones int
+	apagado    time.Duration
 	direccion  string
 	malas      []string
 	registro   *log.Logger
@@ -47,6 +54,7 @@ func Servidor() *Aplicacion {
 		plazos:     PlazosPorDefecto(),
 		maxCuerpo:  cuerpoPorDefecto,
 		conexiones: conexionesPorDefecto,
+		apagado:    apagadoPorDefecto,
 		direccion:  "127.0.0.1",
 		registro:   log.New(os.Stderr, "cero ", log.LstdFlags),
 	}
@@ -99,13 +107,18 @@ func (s *Aplicacion) CuerpoMaximo(octetos int) *Aplicacion {
 	return s
 }
 
+func (s *Aplicacion) Apagado(margen time.Duration) *Aplicacion {
+	s.apagado = margen
+	return s
+}
+
 func (s *Aplicacion) validar() error {
 	if len(s.malas) > 0 {
 		return errors.New(strings.Join(s.malas, "; "))
 	}
 	p := s.plazos
-	if p.SinAvance <= 0 || p.Escritura <= 0 || p.Inactividad <= 0 || p.Cuerpo <= 0 || s.maxCuerpo <= 0 || s.conexiones <= 0 {
-		return errors.New("los plazos, el tope del cuerpo y el de conexiones tienen que ser mayores que cero")
+	if p.SinAvance <= 0 || p.Escritura <= 0 || p.Inactividad <= 0 || p.Cuerpo <= 0 || s.apagado <= 0 || s.maxCuerpo <= 0 || s.conexiones <= 0 {
+		return errors.New("los plazos, el margen de apagado, el tope del cuerpo y el de conexiones tienen que ser mayores que cero")
 	}
 	return nil
 }
@@ -137,10 +150,13 @@ func (s *Aplicacion) escuchar(puerto int) error {
 	if err := s.validar(); err != nil {
 		return err
 	}
+	parada, soltar := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer soltar()
 	oyente, err := net.Listen("tcp", net.JoinHostPort(s.direccion, strconv.Itoa(puerto)))
 	if err != nil {
 		return err
 	}
+	context.AfterFunc(parada, func() { oyente.Close() })
 	s.registro.Printf("escucha en %s", oyente.Addr())
 	return s.Servir(oyente)
 }
@@ -151,9 +167,11 @@ func (s *Aplicacion) Servir(oyente net.Listener) error {
 		return err
 	}
 	cupo := make(chan struct{}, s.conexiones)
+	abiertas := &enCurso{ociosas: map[net.Conn]struct{}{}}
 	for {
 		conexion, err := oyente.Accept()
 		if errors.Is(err, net.ErrClosed) {
+			abiertas.terminar(s.apagado)
 			return nil
 		}
 		if err != nil {
@@ -162,14 +180,63 @@ func (s *Aplicacion) Servir(oyente net.Listener) error {
 		}
 		select {
 		case cupo <- struct{}{}:
-			go func() {
+			abiertas.Go(func() {
 				defer func() { <-cupo }()
-				s.atender(conexion)
-			}()
+				s.atender(conexion, abiertas)
+			})
 		default:
-			go s.sinCupo(conexion)
+			abiertas.Go(func() { s.sinCupo(conexion) })
 		}
 	}
+}
+
+type enCurso struct {
+	sync.WaitGroup
+	cerrojo sync.Mutex
+	ociosas map[net.Conn]struct{}
+	parando bool
+}
+
+func (e *enCurso) terminar(margen time.Duration) {
+	e.cerrojo.Lock()
+	e.parando = true
+	for conexion := range e.ociosas {
+		conexion.SetReadDeadline(time.Now().Add(ultimaLectura))
+	}
+	e.cerrojo.Unlock()
+	acabadas := make(chan struct{})
+	go func() {
+		e.Wait()
+		close(acabadas)
+	}()
+	select {
+	case <-acabadas:
+	case <-time.After(margen):
+	}
+}
+
+func (e *enCurso) seDetiene() bool {
+	e.cerrojo.Lock()
+	defer e.cerrojo.Unlock()
+	return e.parando
+}
+
+func (e *enCurso) esperarPeticion(conexion net.Conn, r *bufio.Reader, inactividad time.Duration) error {
+	if r.Buffered() > 0 {
+		return nil
+	}
+	e.cerrojo.Lock()
+	if e.parando {
+		inactividad = min(inactividad, ultimaLectura)
+	}
+	conexion.SetReadDeadline(time.Now().Add(inactividad))
+	e.ociosas[conexion] = struct{}{}
+	e.cerrojo.Unlock()
+	_, err := r.Peek(1)
+	e.cerrojo.Lock()
+	delete(e.ociosas, conexion)
+	e.cerrojo.Unlock()
+	return err
 }
 
 func (s *Aplicacion) sinCupo(conexion net.Conn) {
@@ -200,6 +267,9 @@ func (l *lector) esperar(plazo, total time.Duration) {
 }
 
 func (l *lector) Read(b []byte) (int, error) {
+	if l.hasta.IsZero() {
+		return l.conexion.Read(b)
+	}
 	limite := l.hasta
 	if progreso := time.Now().Add(l.plazo); l.plazo > 0 && progreso.Before(limite) {
 		limite = progreso
@@ -208,7 +278,7 @@ func (l *lector) Read(b []byte) (int, error) {
 	return l.conexion.Read(b)
 }
 
-func (s *Aplicacion) atender(conexion net.Conn) {
+func (s *Aplicacion) atender(conexion net.Conn, abiertas *enCurso) {
 	defer conexion.Close()
 	defer func() {
 		if v := recover(); v != nil {
@@ -229,8 +299,8 @@ func (s *Aplicacion) atender(conexion net.Conn) {
 		},
 	}
 	for {
-		l.esperar(0, s.plazos.Inactividad)
-		if _, err := lectura.r.Peek(1); err != nil {
+		l.hasta = time.Time{}
+		if abiertas.esperarPeticion(conexion, lectura.r, s.plazos.Inactividad) != nil {
 			return
 		}
 		l.esperar(0, s.plazos.SinAvance)
@@ -240,8 +310,9 @@ func (s *Aplicacion) atender(conexion net.Conn) {
 			return
 		}
 		p.Cliente = cliente
-		cerrar := p.Version == "HTTP/1.0" || tieneToken(p.Cabecera("connection"), "close")
-		if s.escribir(conexion, s.Responder(p), p.Metodo == "HEAD", cerrar) != nil || cerrar {
+		r := s.Responder(p)
+		cerrar := p.Version == "HTTP/1.0" || tieneToken(p.Cabecera("connection"), "close") || lectura.r.Buffered() == 0 && abiertas.seDetiene()
+		if s.escribir(conexion, r, p.Metodo == "HEAD", cerrar) != nil || cerrar {
 			return
 		}
 	}

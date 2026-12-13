@@ -8,9 +8,11 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -430,6 +432,135 @@ func TestHTTP_030_QuienCumpleElRitmoRecibeTodoAunqueTardeVariosPlazos(t *testing
 	}
 }
 
+func parable(t *testing.T, s *Aplicacion) (string, net.Listener, chan error) {
+	t.Helper()
+	s.registro = log.New(io.Discard, "", 0)
+	oyente, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fin := make(chan error, 1)
+	go func() { fin <- s.Servir(oyente) }()
+	t.Cleanup(func() { oyente.Close() })
+	return oyente.Addr().String(), oyente, fin
+}
+
+func acaba(t *testing.T, fin chan error, limite time.Duration) {
+	t.Helper()
+	select {
+	case err := <-fin:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(limite):
+		t.Fatalf("no terminó en %v", limite)
+	}
+}
+
+func TestHTTP_032_AlPararTerminaLoQueTieneYCierraLasOciosas(t *testing.T) {
+	entro := make(chan struct{})
+	s := demo().Get("/lenta", func(*Peticion) any {
+		close(entro)
+		time.Sleep(400 * time.Millisecond)
+		return "hecho"
+	})
+	direccion, oyente, fin := parable(t, s)
+	ociosa, media, lenta := conectar(t, direccion), conectar(t, direccion), conectar(t, direccion)
+	io.WriteString(ociosa, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	rociosa := bufio.NewReader(ociosa)
+	respuesta(t, rociosa, true)
+	io.WriteString(media, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n[1")
+	io.WriteString(lenta, "GET /lenta HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	<-entro
+	time.Sleep(50 * time.Millisecond)
+	oyente.Close()
+	empezo := time.Now()
+	if _, err := rociosa.ReadByte(); err != io.EOF || time.Since(empezo) > 300*time.Millisecond {
+		t.Fatalf("la ociosa: %v a los %v", err, time.Since(empezo))
+	}
+	if _, err := net.Dial("tcp", direccion); err == nil {
+		t.Fatal("sigue aceptando")
+	}
+	io.WriteString(media, "1]")
+	if v := respuesta(t, bufio.NewReader(media), true); v.estado != 200 || v.cuerpo != "[11]" || v.cabeceras["connection"] != "close" {
+		t.Fatalf("la que estaba a medias: %+v", v)
+	}
+	rlenta := bufio.NewReader(lenta)
+	if v := respuesta(t, rlenta, true); v.cuerpo != "hecho" {
+		t.Fatalf("la que se atendía: %+v", v)
+	}
+	if v := respuesta(t, rlenta, true); v.estado != 200 || v.cabeceras["connection"] != "close" {
+		t.Fatalf("la que ya había llegado detrás: %+v", v)
+	}
+	acaba(t, fin, 2*time.Second)
+}
+
+func TestHTTP_032_ElMargenDeApagadoAcotaLaEspera(t *testing.T) {
+	if margen := Servidor().apagado; margen != 10*time.Second {
+		t.Fatalf("por defecto %v", margen)
+	}
+	entro, soltar := make(chan struct{}), make(chan struct{})
+	defer close(soltar)
+	direccion, oyente, fin := parable(t, demo().Apagado(200*time.Millisecond).Get("/eterna", func(*Peticion) any {
+		close(entro)
+		<-soltar
+		return nil
+	}))
+	io.WriteString(conectar(t, direccion), "GET /eterna HTTP/1.1\r\nHost: x\r\n\r\n")
+	<-entro
+	empezo := time.Now()
+	oyente.Close()
+	acaba(t, fin, 2*time.Second)
+	if tardo := time.Since(empezo); tardo < 200*time.Millisecond {
+		t.Fatalf("no esperó el margen: %v", tardo)
+	}
+}
+
+func TestHTTP_032_SIGTERMSaleConCodigo0(t *testing.T) {
+	if os.Getenv("CERO_HIJO") != "" {
+		demo().Escuchar()
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows no manda SIGTERM a otro proceso")
+	}
+	oyente, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	direccion := oyente.Addr().String()
+	oyente.Close()
+	_, puerto, _ := net.SplitHostPort(direccion)
+	hijo := exec.Command(os.Args[0], "-test.run=^TestHTTP_032_SIGTERMSaleConCodigo0$")
+	hijo.Env = append(os.Environ(), "CERO_HIJO=1", "PUERTO="+puerto)
+	if err := hijo.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hijo.Process.Kill() })
+	var c net.Conn
+	for limite := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if c, err = net.Dial("tcp", direccion); err == nil {
+			break
+		}
+		if time.Now().After(limite) {
+			t.Fatal("el hijo no arrancó")
+		}
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n[1")
+	time.Sleep(100 * time.Millisecond)
+	hijo.Process.Signal(syscall.SIGTERM)
+	time.Sleep(200 * time.Millisecond)
+	io.WriteString(c, "1]")
+	if v := respuesta(t, bufio.NewReader(c), true); v.estado != 200 || v.cuerpo != "[11]" {
+		t.Fatalf("visto %+v", v)
+	}
+	if err := hijo.Wait(); err != nil {
+		t.Fatalf("sale con %v", err)
+	}
+}
+
 func TestHTTP_025_PlazosYTopesInvalidosNoArrancan(t *testing.T) {
 	malos := []*Aplicacion{
 		Servidor().ConPlazos(Plazos{SinAvance: 0, Escritura: time.Second, Inactividad: time.Second, Cuerpo: time.Second}),
@@ -438,6 +569,7 @@ func TestHTTP_025_PlazosYTopesInvalidosNoArrancan(t *testing.T) {
 		Servidor().ConPlazos(Plazos{SinAvance: time.Second, Escritura: time.Second, Inactividad: time.Second}),
 		Servidor().CuerpoMaximo(0),
 		Servidor().Conexiones(0),
+		Servidor().Apagado(0),
 	}
 	for i, s := range malos {
 		oyente, err := net.Listen("tcp", "127.0.0.1:0")
