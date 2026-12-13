@@ -581,6 +581,29 @@ PRUEBA(un_manejador_lento_no_es_un_cliente_callado) {
     hilo.join();
 }
 
+PRUEBA(un_413_con_fin_de_flujo_devuelve_su_hueco) {
+    auto [d, hilo, acabo] = en_marcha({.sin_avance = 30s, .escritura = 30s, .inactividad = 30s},
+                                      [](const Peticion&) { return Respuesta::texto("hola"); },
+                                      false, {.cuerpo = 10});
+    {
+        prueba::Cliente c{d};
+        c.abrir_h2();
+        auto post = prueba::get();
+        post[0].second = "POST";
+        for (uint32_t f = 1; f < 2 * 130; f += 2) {
+            c.mandar(http2::Trama{http2::kHeaders, http2::kFinCabeceras, f, http2::codificar(post)});
+            c.mandar(http2::Trama{http2::kData, http2::kFinFlujo, f, string(20, 'x')});
+            c.hasta(http2::kRstStream);
+        }
+        c.mandar(http2::Trama{http2::kHeaders, http2::kFinCabeceras | http2::kFinFlujo, 301,
+                              http2::codificar(prueba::get())});
+        const auto r = c.hasta(http2::kHeaders);
+        COMPRUEBA(r && r->flujo == 301 && prueba::estado(*r) == "200",
+                  "ciento treinta cuerpos de más no agotan los flujos de la conexión");
+    }
+    hilo.join();
+}
+
 }
 
 PRUEBAS_MAIN

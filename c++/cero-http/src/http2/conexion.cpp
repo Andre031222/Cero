@@ -456,6 +456,7 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
         salida.mandar(tramas);
         olvidar(flujo);
         sesion.desechar(flujo);
+        sesion.respondido(flujo);
     };
 
     const auto ocupada = [&] {
