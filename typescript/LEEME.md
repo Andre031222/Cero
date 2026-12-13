@@ -1,16 +1,16 @@
 # Cero en TypeScript
 
-Séptima implementación del contrato de [`spec/`](../spec), escrita contra los requisitos numerados y
+Octava implementación del contrato de [`spec/`](../spec), escrita contra los requisitos numerados y
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los siete ataques de
-HTTP/1.1, los cuatro de `HTTP-027` incluidos, y sus pruebas citan 47 requisitos. Todavía no habla
+**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los ocho ataques de
+HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 47 requisitos. Todavía no habla
 HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 7 de 7 ataques de HTTP/1.1 · 47 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 8 de 8 ataques de HTTP/1.1 · 47 requisitos citados |
 
 ## Cómo se usa
 

@@ -37,7 +37,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 | [Java](ejemplos/java/) | `cd java && mvn -q install -DskipTests`, la 0.9.0 sin publicar; la 0.8.0 está en Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
 | [TypeScript](ejemplos/typescript/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero && git -C Cero sparse-checkout set typescript && node Cero/typescript/empaquetar.ts && npm install ./Cero/typescript` | `node app.ts` | 69 MiB |
 
-Las tres rutas son las mismas en los siete:
+Las tres rutas son las mismas en los ocho:
 
 ```text
 GET  /                 → {"hola":"mundo"}
@@ -60,7 +60,7 @@ fn main() -> io::Result<()> {
 }
 ```
 
-Es [`ejemplos/rust/src/main.rs`](ejemplos/rust/src/main.rs) completo. Los otros cinco lenguajes
+Es [`ejemplos/rust/src/main.rs`](ejemplos/rust/src/main.rs) completo. Los otros siete lenguajes
 están en sus carpetas de `ejemplos/`.
 
 O, con la orden `cero`, un proyecto nuevo ya montado:
@@ -117,7 +117,7 @@ Tres principios:
 | [PHP](php/) | completa | 23 de 23 | 16 de 16 | 145 de 146 | 178 de 178 aplicables |
 | [Go](go/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 48 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 53 citados en pruebas |
-| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 7 de 7, sin HTTP/2 | todavía no | 47 citados en pruebas |
+| [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 8 de 8, sin HTTP/2 | todavía no | 47 citados en pruebas |
 
 - **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
 - **Ataques:** 16 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -162,7 +162,7 @@ una transcripción de Java.
 Corre lo esencial de la integración continua sin parar en el primer fallo:
 
 - el orden del repositorio y la ausencia de comentarios en el código;
-- las pruebas de los seis lenguajes;
+- las pruebas de los ocho lenguajes;
 - el banco y los ataques contra cada uno;
 - h2spec contra los cuatro que hablan HTTP/2;
 - la cuenta de requisitos;
