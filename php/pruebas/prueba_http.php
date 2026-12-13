@@ -240,6 +240,13 @@ function prueba_head_lleva_la_longitud_y_no_el_cuerpo(): void
     cierto(str_ends_with($salida, "\r\n\r\n"), 'sin cuerpo');
 }
 
+function prueba_http_029_http10_con_transfer_encoding_cierra_aunque_pida_keep_alive(): void
+{
+    [$salida, $c] = conversar("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\nGET / HTTP/1.0\r\n\r\n");
+    igual([200], estados($salida), 'la segunda petición no se atiende');
+    cierto(str_contains($salida, "Connection: close\r\n") && $c->cerrando, 'cierra al responder');
+}
+
 function prueba_http10_cierra_salvo_keep_alive(): void
 {
     [$salida, $c] = conversar("GET / HTTP/1.0\r\n\r\n");
@@ -248,8 +255,6 @@ function prueba_http10_cierra_salvo_keep_alive(): void
     cierto(str_contains($salida, "Connection: keep-alive\r\n") && !$c->cerrando, 'con keep-alive sigue');
     [, $c] = conversar("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     cierto($c->cerrando, 'HTTP/1.1 con close cierra');
-    [$salida, $c] = conversar("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n");
-    cierto(str_contains($salida, "Connection: close\r\n") && $c->cerrando, 'HTTP/1.0 con Transfer-Encoding cierra al responder, RFC 9112 §6.1');
     [$salida, $c] = conversar("GET / HTTP/1.0\r\nConnection: keep-alive, close\r\n\r\n");
     cierto(str_contains($salida, "Connection: close\r\n") && $c->cerrando, 'HTTP/1.0 con keep-alive y close cierra');
 }
