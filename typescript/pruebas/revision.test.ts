@@ -240,7 +240,7 @@ test("un estado final por debajo de 200 o cabeceras que no son pares de cadenas 
   })
 })
 
-test("HTTP-020 HTTP/1.0 con Transfer-Encoding se cierra después de responder, aunque pida keep-alive", async () => {
+test("HTTP-029 HTTP/1.0 con Transfer-Encoding se cierra después de responder, aunque pida keep-alive", async () => {
   await conServidor((s) => s.post("/eco", (p) => p.cuerpo), async (p) => {
     const socket = await conectar(p)
     socket.write("POST /eco HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n")

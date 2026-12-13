@@ -156,7 +156,8 @@ espacios es 400, y en *absolute-form* la autoridad acaba en `/`, `?` o `#`, así
 `http://x?a=1` conserva su consulta.
 
 **HTTP/1.0 con `Transfer-Encoding` se cierra al responder,** aunque pida `keep-alive`: en 1.0 ese
-encuadre no existe, y seguir leyendo por la misma conexión sería fiarse de él (RFC 9112 §6.1).
+encuadre no existe, y seguir leyendo por la misma conexión sería fiarse de él (`HTTP-029`,
+RFC 9112 §6.1).
 
 **Una promesa rechazada que nadie espera no tumba el proceso.** En Node sí lo tumba por omisión, y
 `CONTRIBUIR.md` dice que un fallo del código de la aplicación nunca lo hace. `escuchar` instala una
@@ -191,7 +192,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 47: `HTTP-001` a `HTTP-027`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
+Da 48: `HTTP-001` a `HTTP-027`, `HTTP-029`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
 `RUT-026`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
