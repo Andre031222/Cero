@@ -185,6 +185,12 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`redirect()` rechaza también `/\host`, `\\host` y un tabulador en medio**, que el navegador lee
   como `//host`. La regla es una sola para HTTP/1.1, HTTP/2 y servlet, siempre con 400: HTTP/2 daba
   500 y el adaptador de servlet no miraba nada. HTTP/2 respeta además el 301 o el 303 puesto antes.
+- **`RateLimit` ya no se apaga al llenarse.** Con 100 000 claves sale la que lleva más sin usarse;
+  antes las nuevas pasaban sin límite. Por omisión cuenta cada /64 de IPv6 como un cliente, y las
+  peticiones cuya clave es `null` comparten un cupo (antes, 500).
+- **`remoteAddress()` lee `X-Forwarded-For` desde la derecha**, en todas sus líneas, y se queda con
+  la primera dirección que no es de `trustProxy(...)`. Antes tomaba la primera, que la pone el
+  cliente. Si hay varios proxies, hay que declararlos todos.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

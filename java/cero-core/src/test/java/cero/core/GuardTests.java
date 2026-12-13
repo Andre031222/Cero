@@ -2,6 +2,7 @@ package cero.core;
 
 import cero.http.ErrorReporter;
 import cero.http.Server;
+import cero.http.ServerOptions;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -53,6 +54,9 @@ final class GuardTests {
 
         Check.group("rate limit");
         rateLimit();
+        rateLimitConLaTablaLlena();
+        rateLimitTrasProxy();
+        rateLimitPorRed();
 
         Check.group("sanitizado");
         sanitizado();
@@ -298,6 +302,58 @@ final class GuardTests {
         } finally {
             server.stop();
         }
+    }
+
+    private static void rateLimitConLaTablaLlena() throws Exception {
+        RateLimit limite = RateLimit.of(1, Duration.ofSeconds(30)).maxClaves(2).keyBy(c -> c.query("k"));
+        Server server = Cero.app().host("127.0.0.1").port(0).quiet().reporter(ErrorReporter.silent())
+                .use(limite)
+                .controllers(ApiController.class)
+                .start();
+        try {
+            String base = "http://127.0.0.1:" + server.port() + "/api";
+            send(base + "?k=a", "GET");
+            send(base + "?k=b", "GET");
+            Check.equal("con la tabla llena, una clave nueva entra", send(base + "?k=c", "GET").statusCode(), 200);
+            Check.equal("y también se limita", send(base + "?k=c", "GET").statusCode(), 429);
+            Check.equal("sin pasar del tope de claves", limite.tracked(), 2);
+            Check.equal("sin clave se puede pedir", send(base, "GET").statusCode(), 200);
+            Check.equal("y todas las peticiones sin clave comparten cupo", send(base, "GET").statusCode(), 429);
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static void rateLimitTrasProxy() throws Exception {
+        ServerOptions opciones = ServerOptions.builder().host("127.0.0.1").port(0)
+                .trustProxy("127.0.0.1", "10.0.0.2").build();
+        Server server = Cero.app().options(opciones).quiet().reporter(ErrorReporter.silent())
+                .use(RateLimit.of(1, Duration.ofSeconds(30)))
+                .controllers(ApiController.class)
+                .start();
+        try {
+            String base = "http://127.0.0.1:" + server.port() + "/api";
+            Check.equal("la primera de un cliente pasa",
+                    send(base, "GET", "X-Forwarded-For", "1.1.1.1, 203.0.113.7, 10.0.0.2").statusCode(), 200);
+            Check.equal("inventarse el principio de X-Forwarded-For no da cuota nueva",
+                    send(base, "GET", "X-Forwarded-For", "2.2.2.2, 203.0.113.7, 10.0.0.2").statusCode(), 429);
+            Check.equal("ni mandarlo en otra línea",
+                    send(base, "GET", "X-Forwarded-For", "3.3.3.3",
+                            "X-Forwarded-For", "203.0.113.7").statusCode(), 429);
+            Check.equal("otro cliente tiene su cupo",
+                    send(base, "GET", "X-Forwarded-For", "203.0.113.8").statusCode(), 200);
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static void rateLimitPorRed() {
+        Check.equal("dos IPv6 del mismo /64 son la misma clave",
+                RateLimit.red("2001:db8:1:2::1"), RateLimit.red("2001:db8:1:2:ffff::9%en0"));
+        Check.that("y de otro /64, no",
+                !RateLimit.red("2001:db8:1:2::1").equals(RateLimit.red("2001:db8:1:3::1")));
+        Check.equal("una IPv4 envuelta en IPv6 es la IPv4", RateLimit.red("::ffff:203.0.113.7"), "203.0.113.7");
+        Check.equal("y una IPv4 queda como está", RateLimit.red("203.0.113.7"), "203.0.113.7");
     }
 
     private static void sanitizado() {

@@ -2,25 +2,34 @@ package cero.core;
 
 import cero.http.HttpException;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
 public final class RateLimit implements Middleware {
 
-    private static final Log log = Log.of(RateLimit.class);
     private static final int SWEEP_EVERY = 512;
-    private static final int MAX_CLAVES = 100_000;
 
     private final int max;
     private final long windowMillis;
-    private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final Map<String, Bucket> buckets = Collections.synchronizedMap(
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Bucket> masAntigua) {
+                    return size() > maxClaves;
+                }
+            });
     private final AtomicInteger sinceSweep = new AtomicInteger();
 
-    private Function<Context, String> key = context -> context.request().remoteAddress();
+    private int maxClaves = 100_000;
+    private Function<Context, String> key = context -> red(context.request().remoteAddress());
     private Predicate<Context> skip = context -> false;
 
     private RateLimit(int max, long windowMillis) {
@@ -53,6 +62,11 @@ public final class RateLimit implements Middleware {
         return this;
     }
 
+    RateLimit maxClaves(int value) {
+        maxClaves = value;
+        return this;
+    }
+
     public int tracked() {
         return buckets.size();
     }
@@ -70,14 +84,7 @@ public final class RateLimit implements Middleware {
 
         String identity = key.apply(context);
         long now = System.currentTimeMillis();
-        Bucket bucket = buckets.get(identity);
-        if (bucket == null) {
-            if (buckets.size() >= MAX_CLAVES) {
-                log.warn("rate limit: {} claves en seguimiento, no se admiten nuevas", buckets.size());
-                return chain.proceed(context);
-            }
-            bucket = buckets.computeIfAbsent(identity, ignored -> new Bucket(now));
-        }
+        Bucket bucket = buckets.computeIfAbsent(identity, ignored -> new Bucket(now));
 
         boolean allowed;
         double used;
@@ -102,6 +109,20 @@ public final class RateLimit implements Middleware {
             throw new HttpException(429, "demasiadas peticiones; reintenta en " + retryAfter + " s");
         }
         return chain.proceed(context);
+    }
+
+    static String red(String direccion) {
+        if (direccion == null || direccion.indexOf(':') < 0) {
+            return direccion;
+        }
+        try {
+            InetAddress literal = InetAddress.ofLiteral(direccion.replaceFirst("%.*", ""));
+            return literal instanceof Inet4Address
+                    ? literal.getHostAddress()
+                    : HexFormat.of().formatHex(literal.getAddress(), 0, 8) + "/64";
+        } catch (IllegalArgumentException noEsLiteral) {
+            return direccion;
+        }
     }
 
     private void sweepOccasionally() {

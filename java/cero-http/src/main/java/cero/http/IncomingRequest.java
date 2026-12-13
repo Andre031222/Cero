@@ -117,13 +117,17 @@ final class IncomingRequest implements Request {
         if (!context.options().trustedProxies().contains(remoteAddress)) {
             return remoteAddress;
         }
-        String reenviado = headers.get("X-Forwarded-For");
-        if (reenviado == null || reenviado.isBlank()) {
-            return remoteAddress;
+        String cliente = remoteAddress;
+        for (String salto : List.of(String.join(",", headers.all("X-Forwarded-For")).split(",")).reversed()) {
+            if (salto.isBlank()) {
+                continue;
+            }
+            cliente = salto.trim();
+            if (!context.options().trustedProxies().contains(cliente)) {
+                break;
+            }
         }
-        int coma = reenviado.indexOf(',');
-        String cliente = (coma < 0 ? reenviado : reenviado.substring(0, coma)).trim();
-        return cliente.isEmpty() ? remoteAddress : cliente;
+        return cliente;
     }
 
     @Override
