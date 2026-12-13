@@ -181,6 +181,24 @@ PRUEBA(http_028_close_entre_otras_fichas_cierra_la_conexion) {
     }
 }
 
+PRUEBA(http_029_http_1_0_con_transfer_encoding_cierra_aunque_pida_keep_alive) {
+    const auto puerto = static_cast<unsigned short>(base() + 8);
+    thread{[puerto] {
+        (void)Servidor{}.post("/eco", [](const Contexto& c) { return c.peticion.cuerpo; }).escuchar(puerto);
+    }}.detach();
+    prueba::Cliente c{conectar(puerto)};
+    const string pedido = "POST /eco HTTP/1.0\r\nHost: a\r\nConnection: keep-alive\r\n"
+                          "Transfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n0\r\n\r\n";
+    c.mandar(pedido + pedido);
+    string todo;
+    const auto empezo = chrono::steady_clock::now();
+    for (auto l = c.linea(); !l.empty(); l = c.linea()) todo += l + "\n";
+    COMPRUEBA(todo.find("HTTP/1.1 ") == 0 && todo.rfind("HTTP/1.1 ") == 0,
+              "HTTP-029: se contesta una vez y lo que sobra no es otra petición");
+    COMPRUEBA(todo.contains("Connection: close"), "HTTP-029: la respuesta avisa del cierre");
+    COMPRUEBA(chrono::steady_clock::now() - empezo < 1s, "HTTP-029: y la conexión se cierra");
+}
+
 PRUEBA(http_025_un_plazo_de_cero_o_negativo_no_arranca) {
     const auto puerto = static_cast<unsigned short>(base() + 2);
     const auto arranca = [&](Plazos p) {
