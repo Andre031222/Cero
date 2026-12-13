@@ -39,10 +39,18 @@ final class GuardTests {
             return Csrf.token(context);
         }
 
+        @Post("/pedido")
+        public Object pedido(@Body Pedido datos) {
+            return String.valueOf(datos.cantidad());
+        }
+
         @Post("/registro")
         public Object registro(@Body @Valid ValidationTests.Minimo datos) {
             return datos.nombre();
         }
+    }
+
+    record Pedido(int cantidad) {
     }
 
     static void run() throws Exception {
@@ -395,6 +403,11 @@ final class GuardTests {
             HttpResponse<String> bueno = post(base + "/api/registro", "{\"nombre\":\"Ana\"}");
             Check.equal("un cuerpo válido pasa", bueno.statusCode(), 200);
             Check.equal("y llega al controlador", bueno.body(), "Ana");
+
+            Check.equal("un número que no cabe da 400",
+                    post(base + "/api/pedido", "{\"cantidad\":4294967297}").statusCode(), 400);
+            Check.equal("y un decimal donde va un entero, también",
+                    post(base + "/api/pedido", "{\"cantidad\":9.9}").statusCode(), 400);
 
             HttpResponse<String> malo = post(base + "/api/registro", "{\"nombre\":\"\"}");
             Check.equal("un cuerpo inválido da 422", malo.statusCode(), 422);

@@ -45,6 +45,7 @@ final class JsonTests {
         lectura();
         vinculacion();
         camposAjenos();
+        numerosQueNoCaben();
         errores();
     }
 
@@ -154,6 +155,19 @@ final class JsonTests {
         Check.equal("un campo static no lo toca el cuerpo", FichaConEstado.moneda, "PEN");
         Check.that("ni uno final", cuenta.roles.isEmpty());
         Check.that("ni uno transient", !cuenta.admin);
+    }
+
+    private static void numerosQueNoCaben() {
+        Check.equal("9.0 es un entero", Json.read("9.0", int.class), 9);
+        Check.equal("el mayor long entra", Json.read("9223372036854775807", long.class), Long.MAX_VALUE);
+        Check.raises("4294967297 no entra en un int", IllegalArgumentException.class,
+                () -> Json.read("4294967297", int.class));
+        Check.raises("9.9 no es un entero", IllegalArgumentException.class, () -> Json.read("9.9", Integer.class));
+        Check.raises("9223372036854775808 no entra en un long", IllegalArgumentException.class,
+                () -> Json.read("9223372036854775808", long.class));
+        Check.raises("300 no entra en un byte", IllegalArgumentException.class, () -> Json.read("300", byte.class));
+        Check.raises("ni 1e999999999 en un long", IllegalArgumentException.class,
+                () -> Json.read("1e999999999", long.class));
     }
 
     private static void errores() {

@@ -193,6 +193,10 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
   cliente. Si hay varios proxies, hay que declararlos todos.
 - **`Json` no llena campos `static`, `final`, `transient` ni sintéticos** de una clase, aunque el
   cuerpo los nombre. Los `record` siguen igual.
+- **Un número que no cabe en el campo se rechaza.** `4294967297` llegaba a un `int` como 1, y `9.9`
+  como 9; ahora es 400 en el cuerpo y en los parámetros. `9.0` sigue valiendo 9. Las filas de
+  `Repository` y `Row` pasan por lo mismo: una columna con decimales leída en un `int` es una
+  `IllegalArgumentException`, no un valor cortado.
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 

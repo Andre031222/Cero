@@ -447,18 +447,18 @@ public final class Json {
 
         private static final Map<Class<?>, Function<Object, Object>> CONVERSIONES = Map.ofEntries(
                 Map.entry(String.class, String::valueOf),
-                Map.entry(int.class, s -> number(s).intValue()),
-                Map.entry(Integer.class, s -> number(s).intValue()),
-                Map.entry(long.class, s -> number(s).longValue()),
-                Map.entry(Long.class, s -> number(s).longValue()),
+                Map.entry(int.class, s -> exacto(s, BigDecimal::intValueExact)),
+                Map.entry(Integer.class, s -> exacto(s, BigDecimal::intValueExact)),
+                Map.entry(long.class, s -> exacto(s, BigDecimal::longValueExact)),
+                Map.entry(Long.class, s -> exacto(s, BigDecimal::longValueExact)),
                 Map.entry(double.class, s -> number(s).doubleValue()),
                 Map.entry(Double.class, s -> number(s).doubleValue()),
                 Map.entry(float.class, s -> number(s).floatValue()),
                 Map.entry(Float.class, s -> number(s).floatValue()),
-                Map.entry(short.class, s -> number(s).shortValue()),
-                Map.entry(Short.class, s -> number(s).shortValue()),
-                Map.entry(byte.class, s -> number(s).byteValue()),
-                Map.entry(Byte.class, s -> number(s).byteValue()),
+                Map.entry(short.class, s -> exacto(s, BigDecimal::shortValueExact)),
+                Map.entry(Short.class, s -> exacto(s, BigDecimal::shortValueExact)),
+                Map.entry(byte.class, s -> exacto(s, BigDecimal::byteValueExact)),
+                Map.entry(Byte.class, s -> exacto(s, BigDecimal::byteValueExact)),
                 Map.entry(boolean.class, Convert::booleano),
                 Map.entry(Boolean.class, Convert::booleano),
                 Map.entry(BigDecimal.class, s -> new BigDecimal(String.valueOf(s))),
@@ -607,6 +607,14 @@ public final class Json {
 
         private static Object booleano(Object source) {
             return source instanceof Boolean flag ? flag : Boolean.parseBoolean(String.valueOf(source));
+        }
+
+        private static Number exacto(Object source, Function<BigDecimal, Number> conversion) {
+            try {
+                return conversion.apply(new BigDecimal(String.valueOf(source).trim()));
+            } catch (ArithmeticException noCabe) {
+                throw new IllegalArgumentException("el número no cabe en el tipo pedido: " + source, noCabe);
+            }
         }
 
         private static Number number(Object source) {
