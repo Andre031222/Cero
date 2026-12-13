@@ -201,6 +201,38 @@ class Agotamiento(unittest.TestCase):
                 time.sleep(0.3)
                 self.assertTrue(segunda.recv(100).startswith(b"HTTP/1.1 503 "))
 
+    def test_los_rechazos_no_frenan_al_que_acepta(self):
+        servidor, hilo = arrancar(maximo_conexiones=1)
+        self.addCleanup(hilo.join, 5)
+        self.addCleanup(servidor.cerrar)
+        with socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5):
+            time.sleep(0.2)
+            colgadas = [socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5)
+                        for _ in range(60)]
+            inicio = time.monotonic()
+            try:
+                colgadas[-1].recv(1)
+            except ConnectionResetError:
+                pass
+            finally:
+                for colgada in colgadas:
+                    colgada.close()
+            self.assertLess(time.monotonic() - inicio, 1)
+
+    def test_una_direccion_no_se_queda_con_todas_las_conexiones(self):
+        servidor, hilo = arrancar(por_cliente=2)
+        self.addCleanup(hilo.join, 5)
+        self.addCleanup(servidor.cerrar)
+        primera = socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5)
+        with socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5):
+            time.sleep(0.2)
+            estado, _, cuerpo = pedir(servidor.puerto, GET)
+            self.assertEqual(estado, 503)
+            self.assertIn("desde esta dirección".encode(), cuerpo)
+            primera.close()
+            time.sleep(0.2)
+            self.assertEqual(pedir(servidor.puerto, GET)[0], 200)
+
 
 class Empaquetado(unittest.TestCase):
 
