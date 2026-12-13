@@ -14,12 +14,13 @@ sealed class Conexion(Socket socket, TimeSpan espera)
 
     public void Plazo(TimeSpan duracion) => limite = Environment.TickCount64 + (long)duracion.TotalMilliseconds;
 
-    async ValueTask<int> Recibir(Memory<byte> destino, TimeSpan tope)
+    async ValueTask<int> Recibir(Memory<byte> destino, TimeSpan tope, CancellationToken apagado = default)
     {
         var resta = Math.Min((long)tope.TotalMilliseconds, limite - Environment.TickCount64);
         if (resta <= 0)
             throw new TimeoutException();
-        using var reloj = new CancellationTokenSource(TimeSpan.FromMilliseconds(resta));
+        using var reloj = CancellationTokenSource.CreateLinkedTokenSource(apagado);
+        reloj.CancelAfter(TimeSpan.FromMilliseconds(resta));
         try
         {
             return await socket.ReceiveAsync(destino, SocketFlags.None, reloj.Token);
@@ -30,7 +31,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         }
     }
 
-    async ValueTask<int> Rellenar(TimeSpan tope)
+    async ValueTask<int> Rellenar(TimeSpan tope, CancellationToken apagado = default)
     {
         if (fin == buffer.Length)
         {
@@ -38,7 +39,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
             fin -= inicio;
             inicio = 0;
         }
-        var n = await Recibir(buffer.AsMemory(fin), tope);
+        var n = await Recibir(buffer.AsMemory(fin), tope, apagado);
         fin += n;
         return n;
     }
@@ -85,7 +86,9 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         }
     }
 
-    public async ValueTask<bool> Asomar(TimeSpan inactividad)
+    public bool Pendiente => fin > inicio || socket.Available > 0;
+
+    public async ValueTask<bool> Asomar(TimeSpan inactividad, CancellationToken apagado)
     {
         if (fin > inicio)
             return true;
@@ -93,11 +96,11 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         Plazo(inactividad);
         try
         {
-            return await Rellenar(inactividad) > 0;
+            return await Rellenar(inactividad, apagado) > 0;
         }
         catch (TimeoutException)
         {
-            return false;
+            return apagado.IsCancellationRequested && Pendiente;
         }
     }
 

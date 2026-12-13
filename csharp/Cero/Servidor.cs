@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace Cero;
 
@@ -12,12 +13,14 @@ public sealed class Servidor : IDisposable
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
     readonly Router router = new();
+    readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
     TimeSpan espera = TimeSpan.FromSeconds(30);
     TimeSpan plazoCabecera = TimeSpan.FromSeconds(10);
     TimeSpan plazoCuerpo = TimeSpan.FromSeconds(60);
     TimeSpan inactividad = TimeSpan.FromSeconds(10);
+    TimeSpan margenApagado = TimeSpan.FromSeconds(10);
     long limiteCuerpo = 10 << 20;
     int maximoConexiones = 256;
     Socket? oyente;
@@ -57,6 +60,7 @@ public sealed class Servidor : IDisposable
     public Servidor PlazoCabecera(TimeSpan plazo) => Fijar(ref plazoCabecera, plazo, nameof(PlazoCabecera));
     public Servidor PlazoCuerpo(TimeSpan plazo) => Fijar(ref plazoCuerpo, plazo, nameof(PlazoCuerpo));
     public Servidor Inactividad(TimeSpan plazo) => Fijar(ref inactividad, plazo, nameof(Inactividad));
+    public Servidor MargenApagado(TimeSpan plazo) => Fijar(ref margenApagado, plazo, nameof(MargenApagado));
 
     public Servidor LimiteCuerpo(long octetos)
     {
@@ -139,7 +143,7 @@ public sealed class Servidor : IDisposable
         oyente = socket;
         Puerto = ((IPEndPoint)socket.LocalEndPoint!).Port;
         cupo = new SemaphoreSlim(tope);
-        bucle = Aceptar(socket, cupo);
+        bucle = Atender(socket, cupo, tope);
     }
 
     int Tope()
@@ -153,6 +157,11 @@ public sealed class Servidor : IDisposable
 
     public void Escuchar(int? puerto = null)
     {
+        using var senal = PosixSignalRegistration.Create(PosixSignal.SIGTERM, contexto =>
+        {
+            contexto.Cancel = true;
+            apagado.Cancel();
+        });
         Arrancar(puerto ?? PuertoDelEntorno());
         bucle.GetAwaiter().GetResult();
     }
@@ -169,18 +178,36 @@ public sealed class Servidor : IDisposable
 
     public void Dispose()
     {
+        apagado.Cancel();
         parada.Cancel();
         oyente?.Dispose();
     }
 
+    async Task Atender(Socket socket, SemaphoreSlim cupo, int tope)
+    {
+        await Aceptar(socket, cupo);
+        socket.Dispose();
+        using var margen = CancellationTokenSource.CreateLinkedTokenSource(parada.Token);
+        margen.CancelAfter(margenApagado);
+        try
+        {
+            for (var i = 0; i < tope; i++)
+                await cupo.WaitAsync(margen.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        parada.Cancel();
+    }
+
     async Task Aceptar(Socket socket, SemaphoreSlim cupo)
     {
-        while (!parada.IsCancellationRequested)
+        while (true)
         {
             Socket conexion;
             try
             {
-                conexion = await socket.AcceptAsync(parada.Token);
+                conexion = await socket.AcceptAsync(apagado.Token);
             }
             catch (Exception fallo) when (fallo is OperationCanceledException or ObjectDisposedException)
             {
@@ -224,7 +251,7 @@ public sealed class Servidor : IDisposable
         {
             socket.NoDelay = true;
             var conexion = new Conexion(socket, espera);
-            while (await Una(conexion) && await conexion.Asomar(inactividad))
+            while (await conexion.Asomar(inactividad, apagado.Token) && await Una(conexion))
             {
             }
         }
@@ -274,10 +301,10 @@ public sealed class Servidor : IDisposable
             return false;
         }
 
-        var seguir = Persistente(peticion);
+        var respuesta = await Responder(peticion);
+        var seguir = Persistente(peticion) && (!apagado.IsCancellationRequested || conexion.Pendiente);
         var modo = !seguir ? "close" : peticion.Version == "HTTP/1.0" ? "keep-alive" : null;
         var sinCuerpo = peticion.Verbo == "HEAD";
-        var respuesta = await Responder(peticion);
         byte[] cabeza;
         try
         {

@@ -164,4 +164,78 @@ public static class Robustez
             await proceso.WaitForExitAsync();
         }
     }
+
+    static async Task<(Servidor Servidor, Task Fin)> Escuchando(Func<Servidor, Servidor> ajustar)
+    {
+        var servidor = ajustar(new Servidor().Get("/", _ => "ok").Post("/eco", p => p.Cuerpo));
+        var fin = Task.Factory.StartNew(() => servidor.Escuchar(0), TaskCreationOptions.LongRunning);
+        while (servidor.Puerto == 0 && !fin.IsCompleted)
+            await Task.Delay(10);
+        return (servidor, fin);
+    }
+
+    static Task Sigterm() => Process.Start("kill", ["-TERM", Environment.ProcessId.ToString()]).WaitForExitAsync();
+
+    public static async Task Http_032_sigterm_termina_lo_empezado_y_cierra_lo_ocioso()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var empezada = new TaskCompletionSource();
+        var (servidor, fin) = await Escuchando(s => s.Get("/lenta", async _ =>
+        {
+            empezada.SetResult();
+            await Task.Delay(800);
+            return "lenta";
+        }));
+        using var muda = await Cliente.Abrir(servidor.Puerto);
+        using var ociosa = await Cliente.Abrir(servidor.Puerto);
+        await ociosa.Mandar("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        await ociosa.Respuesta();
+        using var leyendo = await Cliente.Abrir(servidor.Puerto);
+        await leyendo.Mandar("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhola,");
+        using var cabecera = await Cliente.Abrir(servidor.Puerto);
+        await cabecera.Mandar("GET / HTTP/1.1\r\nHo");
+        using var lenta = await Cliente.Abrir(servidor.Puerto);
+        await lenta.Mandar("GET /lenta HTTP/1.1\r\nHost: x\r\n\r\nPOST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\ndos");
+        await empezada.Task;
+        await Task.Delay(100);
+        await Sigterm();
+        Afirmar.Verdad(await ociosa.Cerrada(TimeSpan.FromMilliseconds(500)), "la ociosa se cierra enseguida");
+        Afirmar.Verdad(await muda.Cerrada(TimeSpan.FromMilliseconds(500)), "la que no ha hablado se cierra enseguida");
+        try
+        {
+            using var nueva = await Cliente.Abrir(servidor.Puerto);
+            throw new Fallo("acepta una conexión nueva");
+        }
+        catch (SocketException)
+        {
+        }
+        Afirmar.Verdad(!fin.IsCompleted, "Escuchar espera a lo empezado");
+        await leyendo.Mandar("adios");
+        var eco = await leyendo.Respuesta();
+        Afirmar.Igual("hola,adios", eco.Texto);
+        Afirmar.Igual("close", eco.Cabecera("connection"));
+        await cabecera.Mandar("st: x\r\n\r\n");
+        Afirmar.Igual("ok", (await cabecera.Respuesta()).Texto);
+        Afirmar.Igual("lenta", (await lenta.Respuesta()).Texto);
+        Afirmar.Igual("dos", (await lenta.Respuesta()).Texto, "la canalizada que ya había llegado:");
+        await fin.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    public static async Task Http_032_agotado_el_margen_se_corta_lo_que_queda()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        Afirmar.Lanza<ArgumentOutOfRangeException>(() => new Servidor().MargenApagado(TimeSpan.Zero));
+        var margen = TimeSpan.FromMilliseconds(500);
+        var (servidor, fin) = await Escuchando(s => s.MargenApagado(margen));
+        using var cliente = await Cliente.Abrir(servidor.Puerto);
+        await cliente.Mandar("POST /eco HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nhola,");
+        await Task.Delay(100);
+        var reloj = Stopwatch.StartNew();
+        await Sigterm();
+        await fin.WaitAsync(TimeSpan.FromSeconds(5));
+        Afirmar.Verdad(reloj.Elapsed >= margen * 0.9, $"espera el margen: {reloj.Elapsed.TotalMilliseconds:0} ms");
+        Afirmar.Verdad(await cliente.Cerrada(TimeSpan.FromSeconds(1)), "lo que queda se corta");
+    }
 }
