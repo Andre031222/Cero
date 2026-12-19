@@ -6,7 +6,7 @@ pueden repetir** (claves de idempotencia). No cubre ningún proveedor en particu
 ninguno: Cero recibe, verifica y no repite; cobrar lo hace la aplicación contra la API del
 proveedor, con la biblioteca estándar.
 
-**Estado: aprobado; Python lo implementa entero.** Es el primer bloque que se escribe **antes** que el
+**Estado: aprobado; Python y Rust lo implementan entero.** Es el primer bloque que se escribe **antes** que el
 código, al revés de lo que dice la regla 3 de [`README.md`](README.md). La excepción tiene una
 condición: cada requisito observable desde fuera tiene ya su vector en
 [`banco/pagos.py`](banco/pagos.py), escrito con este documento, y ninguno entra en las cuentas de
