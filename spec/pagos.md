@@ -56,14 +56,14 @@ En la aplicación es una sola llamada, `aviso(camino, secreto, accion)`, que reg
 | `PAG-001` | La acción de una ruta de avisos NO DEBE ejecutarse si la firma no verifica: la acción solo ve avisos auténticos y vigentes. | todos los de rechazo |
 | `PAG-002` | La firma DEBE calcularse sobre los octetos del cuerpo tal como llegaron, antes de interpretar el JSON. Un cuerpo válido pero no canónico —espacios de más, claves en otro orden, escapes `\u`— DEBE verificar. | `cuerpo_crudo` |
 | `PAG-003` | Un cuerpo enviado en trozos (`Transfer-Encoding: chunked`) DEBE verificar igual que con `Content-Length`: se firma el cuerpo, no el encuadre. | `por_trozos` |
-| `PAG-004` | Sin cabecera de firma, con dos, o con una que no se puede leer —sin `t`, sin ningún `v1`, con `t` que no son solo cifras ASCII— DEBE responderse **400**. No es un aviso firmado. | `firma_ausente`, `firma_ilegible` |
+| `PAG-004` | Sin cabecera de firma, con dos, o con una que no se puede leer —sin `t`, sin ningún `v1`, con `t` que no son solo cifras ASCII— DEBE responderse **400**. No es un aviso firmado. Las dos cabeceras DEBEN contarse aunque el analizador de la implementación junte los campos repetidos en uno. | `firma_ausente`, `firma_ilegible` |
 | `PAG-005` | Con la cabecera bien formada y ningún `v1` que coincida DEBE responderse **401** con `WWW-Authenticate: Firma`. Cambiar un solo octeto del cuerpo DEBE dar 401. | `firma_mala`, `cuerpo_alterado` |
 | `PAG-006` | Con varios `v1`, basta que coincida uno, para que el proveedor pueda rotar el secreto. Los esquemas que no son `v1` (`v0`, `v2`…) DEBEN ignorarse, nunca aceptarse. | `varias_firmas` |
 | `PAG-007` | La comparación DEBE ser de tiempo constante sobre la firma entera, y DEBE hacerse sobre los octetos decodificados del hexadecimal, no sobre el texto. | revisión |
 | `PAG-008` | Una marca de tiempo a más de la tolerancia del reloj del servidor —por defecto 300 s y configurable, hacia atrás **o hacia delante**— DEBE responderse **401** aunque la firma sea correcta. Dentro de la tolerancia DEBE pasar. | `vieja`, `futura`, `dentro_de_tolerancia` |
-| `PAG-009` | El mismo aviso firmado (misma `t`, mismo cuerpo) repetido dentro de la tolerancia DEBE responderse 2xx **sin volver a ejecutar la acción**. | `repeticion` |
+| `PAG-009` | El mismo aviso firmado (misma `t`, mismo cuerpo) repetido dentro de la tolerancia DEBE responderse 2xx **sin volver a ejecutar la acción**. Si llega mientras la acción del primero sigue en curso, DEBE responderse **409**. Un aviso cuenta como visto solo cuando su acción respondió 2xx. | `repeticion`, `aviso_en_curso` |
 | `PAG-010` | La memoria de avisos vistos DEBE olvidar los que superan la tolerancia: esos ya se rechazan por viejos, así que guardarlos no protege de nada y crece sin tope. | revisión |
-| `PAG-011` | Un cuerpo por encima del tope de avisos —por defecto 1 MiB— DEBE responderse **413** sin calcular ninguna firma; si lo anuncia `Content-Length`, sin esperar al cuerpo. | `cuerpo_grande`, `anunciado_grande` |
+| `PAG-011` | Un cuerpo por encima del tope de avisos —por defecto 1 MiB— DEBE responderse **413** sin calcular ninguna firma; si lo anuncia `Content-Length`, sin esperar al cuerpo. Sobre HTTP/2 el tope vale igual para el `content-length` anunciado y para los DATA que van llegando, antes de leer el cuerpo entero. | `cuerpo_grande`, `anunciado_grande` |
 | `PAG-012` | Un aviso con firma correcta y un cuerpo que no es JSON DEBE responderse 400, sin ejecutar la acción. | `firmado_no_json` |
 | `PAG-013` | Si la acción termina bien, la respuesta DEBE ser 2xx. Si falla, DEBE ser **500, nunca 2xx**, y el aviso NO DEBE contar como visto: el reintento del proveedor DEBE volver a ejecutar la acción. | `fallo_y_reintento` |
 | `PAG-014` | Una ruta de avisos DEBE quedar fuera de CSRF y NO DEBE abrir sesión ni emitir `Set-Cookie`, sin que la aplicación lo pida. El proveedor no tiene token ni cookie. | `sin_csrf` |
@@ -101,16 +101,27 @@ El orden de las comprobaciones es: tope (413), cabecera (400), tolerancia y firm
 | `PAG-020` | La misma clave con la misma huella, terminada la primera, DEBE recibir **la primera respuesta guardada**: el mismo estado, el mismo cuerpo, el mismo `Content-Type`, y además `Idempotent-Replayed: true`. La acción NO DEBE ejecutarse otra vez. La primera respuesta NO DEBE llevar esa cabecera. | `repeticion_idempotente` |
 | `PAG-021` | La huella es el método, el camino con su consulta y el SHA-256 del cuerpo crudo. La misma clave con otra huella DEBE responderse **422** sin ejecutar la acción y sin tocar lo guardado: la petición original sigue recibiendo su respuesta. | `otro_cuerpo` |
 | `PAG-022` | La misma clave mientras la primera petición sigue en curso DEBE responderse **409** sin ejecutar la acción. Al terminar la primera, la repetición DEBE recibir su respuesta. | `concurrente` |
-| `PAG-023` | La clave DEBE valer dentro de la identidad de quien la manda —la cabecera `Authorization` y la cookie de sesión—. La misma clave desde otra identidad es otra operación y NO DEBE recibir la respuesta guardada de nadie. | `otra_identidad` |
-| `PAG-024` | Se guarda la respuesta que dio la acción con estado menor que 500. Un 5xx DEBE liberar la clave: la siguiente petición con ella ejecuta la acción. Lo que se rechazó antes de la acción —400, 401, 403, 413, 429— NO DEBE gastar la clave. | `falla_libera`, `rechazo_no_gasta` |
+| `PAG-023` | La clave DEBE valer dentro de la identidad de quien la manda —la cabecera `Authorization` y la cookie de sesión—. La misma clave desde otra identidad es otra operación y NO DEBE recibir la respuesta guardada de nadie. Las cookies pueden llegar en varios campos `Cookie` (HTTP/2, RFC 9113 §8.2.3, y líneas repetidas en HTTP/1.1): DEBEN unirse con `"; "` antes de buscar la de sesión. | `otra_identidad`, `cookies_partidas` |
+| `PAG-024` | Toda respuesta que da la acción con estado menor que 500 DEBE guardarse y gasta la clave, también un 4xx: una acción que cobró y después respondió 400 o 403 NO DEBE reintentarse hasta un segundo cobro. El 400 de un JSON roto que la acción leyó es de la acción. Solo lo que se rechaza **antes** de la acción —403 de CSRF, 413 de tope, 429 del limitador, 400 de una `Idempotency-Key` mal formada, 401 de un intermedio de autenticación— deja la clave libre. Un 5xx de la acción la libera. | `falla_libera`, `rechazo_no_gasta`, `cuatrocientos_se_guarda` |
 | `PAG-025` | Lo guardado DEBE durar 24 h desde que la acción terminó; después la clave es nueva. | revisión |
 | `PAG-026` | El almacén DEBE poder cambiarse por uno compartido, como el de sesiones. Con uno compartido, la repetición y el 409 DEBEN valer entre instancias, y marcar una clave como «en curso» DEBE ser una sola operación atómica de insertar si no existe. | revisión |
-| `PAG-027` | El almacén en memoria DEBE tener tope de entradas y de octetos. Lleno, una clave nueva DEBE responderse 503 con `Retry-After`; NO DEBE olvidar una clave que todavía vale. | revisión |
+| `PAG-027` | El almacén en memoria DEBE tener tope de entradas y de octetos. Si está lleno en cualquiera de los dos, una clave nueva DEBE responderse 503 con `Retry-After` **antes** de ejecutar la acción, nunca ejecutarla y después no poder guardarla. NO DEBE olvidar una clave que todavía vale. | revisión |
 | `PAG-030` | Una respuesta de más de 1 MiB NO DEBE guardarse: se entrega igual, y DEBE anotarse un aviso en el log, sin la clave ni el cuerpo. La clave NO DEBE liberarse: queda usada durante la retención, y la misma clave con la misma huella DEBE responderse **409** con un cuerpo breve que diga que la primera respuesta no se pudo guardar, sin ejecutar la acción. | revisión |
+| `PAG-031` | La clave solo se libera si **la acción** falla. Si la acción terminó y lo que falla es Cero al formar o serializar la respuesta, la respuesta es 500 y la clave queda usada como en `PAG-030`: repetirla da 409 y la acción NO DEBE volver a ejecutarse. | `sin_forma` |
+| `PAG-032` | Las rutas declaradas con `aviso()` NO DEBEN pasar por `idempotente()`: tienen su propia memoria de repeticiones (`PAG-009`). Un 401 de firma NO DEBE guardarse nunca bajo una `Idempotency-Key`. | `aviso_sin_idempotencia` |
+| `PAG-033` | `Set-Cookie` NO DEBE guardarse ni repetirse: una respuesta repetida sale sin él. | revisión |
 
 422 y no 400 en `PAG-021`, por la misma razón que en `SEG-028`: la petición se entiende, lo que
 falla es que la clave ya significa otra cosa. Un cliente que reutiliza claves tiene un error, y el
 422 se lo dice en vez de devolverle la respuesta de otra operación.
+
+**Llamantes anónimos.** Sin `Authorization` y sin sesión, todos comparten una sola identidad: la
+misma clave desde dos anónimos es la misma operación. Una ruta que cobra sin identificar al
+cliente tiene que exigir claves imposibles de adivinar (un UUID aleatorio) o pedir sesión.
+
+**Que el almacén no se llene.** Con `PAG-027`, quien manda claves nuevas sin parar consigue 503
+para todos. Se recomienda el `limitador` en las rutas idempotentes, y purgar lo vencido como mucho
+cada pocos segundos, no recorriendo el almacén entero en cada petición.
 
 `PAG-023` es el que más fácil se olvida. Sin él, dos clientes que generan la clave mal —un
 contador, una fecha— reciben el uno la respuesta del otro, con sus datos.
@@ -151,6 +162,12 @@ aplicación.
 - **La API en cada lenguaje.** La forma propuesta está en [`docs/pagos.md`](../docs/pagos.md) y no
   es contrato.
 
+## Pendiente de decidir
+
+- **Un 5xx de la acción libera la clave (`PAG-024`).** Stripe guarda la primera respuesta aunque
+  sea un 5xx, una vez que el endpoint empezó a ejecutarse. Con la regla de aquí, una acción que
+  cobró y después se cayó puede volver a ejecutarse con el reintento. Lo decide el autor.
+
 ## Valores elegidos
 
 Los fijó el autor sobre el borrador:
@@ -164,7 +181,7 @@ Los fijó el autor sobre el borrador:
 | Firma mala | 401 con `WWW-Authenticate: Firma` |
 | `Idempotency-Key` | opcional: sin clave, la petición pasa |
 | Identidad (`PAG-023`) | `Authorization` y la cookie de sesión |
-| Qué se guarda | toda respuesta menor que 500; un 5xx libera la clave |
+| Qué se guarda | toda respuesta de la acción menor que 500, también un 4xx; un 5xx de la acción libera la clave (pendiente, arriba) |
 | Retención | 24 h |
 | Almacén | en memoria por omisión, cambiable como el de sesiones; lleno, 503 con `Retry-After` |
 | Respuesta que no cabe | más de 1 MiB: no se guarda, se anota un aviso en el log y la clave queda usada; repetirla da 409 (`PAG-030`) |

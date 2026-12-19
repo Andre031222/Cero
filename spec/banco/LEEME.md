@@ -96,8 +96,8 @@ conexiones, y mucho más que lo que cuesta atenderlas. En Windows no hay `ps`, y
 
 ## Los pagos: `pagos.py`
 
-28 vectores para [`spec/pagos.md`](../pagos.md): avisos firmados (`PAG-001` a `PAG-016`) e
-idempotencia (`PAG-017` a `PAG-024`). Se conecta a un servidor que ya corre, como `correr.py`:
+33 vectores para [`spec/pagos.md`](../pagos.md): avisos firmados (`PAG-001` a `PAG-016`) e
+idempotencia (`PAG-017` a `PAG-024`, `PAG-031` y `PAG-032`). Se conecta a un servidor que ya corre, como `correr.py`:
 
 ```bash
 python3 spec/banco/pagos.py 127.0.0.1 8777
@@ -105,16 +105,17 @@ python3 spec/banco/pagos.py 127.0.0.1 8777
 
 **Todavía no ha juzgado a ninguna implementación,** porque ninguna tiene pagos. `./cero verificar`
 lo muestra como «n/a». El juez se escribió con el contrato y se probó contra un servidor simulado
-de unas cien líneas que no está en el repositorio: con él dio 28 de 28, y con tres defectos puestos
+de unas cien líneas que no está en el repositorio: con él dio 33 de 33; la primera versión, de 28 vectores, dio 28 de 28 y, con tres defectos puestos
 a propósito —tolerancia sin límite, sin memoria de avisos vistos y sin 409— dio 23 de 28.
 
 El servidor de conformidad tiene que ofrecer, además de lo de arriba, estas rutas, con CSRF activo
-y `/pagos/cobro` eximida de él:
+y `/pagos/cobro` eximida de él (`/pagos/protegido`, no):
 
 | Ruta | Verbo | Qué tiene que hacer |
 |---|---|---|
-| `/pagos/aviso` | POST | aviso con el secreto `cero-conformidad-pagos-no-es-un-secreto` y la tolerancia y el tope por defecto. La acción lee el JSON; si `tipo` es `falla`, falla; si no, suma uno a `avisos` y devuelve `{"id": <id del evento>}` |
-| `/pagos/cobro` | POST | con `idempotente()` activo en el servidor. Lee `{"monto", "espera", "falla"}`, suma uno a `cobros`, espera `espera` ms si viene, falla si `falla` es verdadero y si no devuelve `{"cobro": <cobros>, "monto": <monto>}` |
+| `/pagos/aviso` | POST | aviso con el secreto `cero-conformidad-pagos-no-es-un-secreto` y la tolerancia y el tope por defecto. La acción lee el JSON; si `tipo` es `falla`, falla; si no, espera `espera` ms si viene, suma uno a `avisos` y devuelve `{"id": <id del evento>}` |
+| `/pagos/cobro` | POST | con `idempotente()` activo en el servidor. Lee `{"monto", "espera", "falla", "irrepresentable"}` (un JSON roto es su 400), suma uno a `cobros`, espera `espera` ms si viene, falla si `falla` es verdadero; si `irrepresentable` es verdadero devuelve algo que Cero no puede serializar (un NaN, un ciclo); si no, `{"cobro": <cobros>, "monto": <monto>}` |
+| `/pagos/protegido` | POST | sujeta a CSRF y a `idempotente()`; sin token, su 403 abre sesión con `Set-Cookie`. La acción no se alcanza en el juez |
 | `/pagos/cuenta` | GET | `{"avisos": <n>, "cobros": <n>}` |
 
 El secreto es público a propósito: solo firma avisos de prueba. Las claves y los eventos llevan un
@@ -143,4 +144,10 @@ lo que guardó la anterior.
 | `PAG-021` | la misma clave con otro monto, y otra vez con el original | 422, y después la respuesta original |
 | `PAG-022` | un cobro que espera 1,5 s y, a los 0,4 s, otro con la misma clave | 409 el de en medio; al terminar, la repetición |
 | `PAG-023` | la misma clave con otro `Authorization` | otra operación: `cobros` sube dos |
-| `PAG-024` | un cobro que falla, dos veces con la misma clave; y un JSON roto antes de uno bueno | 500 y 500 con la acción dos veces; 400 y después 200 |
+| `PAG-009` | un aviso que espera 1,5 s y, a los 0,4 s, el mismo | 409 el de en medio; después, 2xx y la acción una vez |
+| `PAG-024` | un cobro que falla, dos veces con la misma clave | 500 y 500, con la acción dos veces |
+| `PAG-024` | `POST /pagos/protegido` sin token con la clave, y después un cobro con ella | 403 y después 200: el 403 no la gastó |
+| `PAG-024` | un JSON roto dos veces con la misma clave, y después uno bueno | 400, 400 con `Idempotent-Replayed: true`, y 422 |
+| `PAG-023` | dos sesiones de `/pagos/protegido`; un cobro con `Cookie: preferencia=1` y otra `Cookie` con cada sesión, la misma clave | dos operaciones: `cobros` sube dos |
+| `PAG-031` | un cobro `irrepresentable`, dos veces con la misma clave | 500 y después 409, con la acción una vez |
+| `PAG-032` | un aviso con firma mala y una `Idempotency-Key`, y después bien firmado con la misma | 401 y 200 |

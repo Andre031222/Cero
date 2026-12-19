@@ -1,7 +1,7 @@
 # Pagos con Cero
 
 **Estado: contrato aprobado, sin implementación.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
-`PAG-030`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
+`PAG-033`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
 lenguaje lo implementa todavía. Lo que sigue es la forma aprobada.
 
 Cero no cobra: eso lo hace el proveedor (Stripe, Mercado Pago, Culqi, Niubiz, PayPal…). Cero hace
@@ -75,9 +75,13 @@ curl -X POST 127.0.0.1:8080/cobros \
 | la misma clave y otro cuerpo | 422 |
 | la misma clave mientras la primera sigue en curso | 409 |
 | la misma clave desde otra identidad (`Authorization` o sesión) | es otra operación |
+| la misma clave después de un 400 o 403 de la acción | la misma respuesta: la clave ya se gastó |
+| la misma clave después de un 403 de CSRF, un 413 o un 429 | la acción corre: no llegó a ejecutarse |
 | la misma clave después de un 500 | la acción corre otra vez |
 | la misma clave cuando la primera respuesta pasó de 1 MiB y no se guardó | 409: la acción no se repite |
 | una clave vacía, de más de 255 caracteres o con algo que no sea `A-Z a-z 0-9 - _ . :` | 400 |
+
+Sin `Authorization` y sin sesión, todos los clientes son la misma identidad: con clientes anónimos, la clave tiene que ser un UUID aleatorio. `Set-Cookie` no se guarda ni se repite. Las rutas de `aviso()` no pasan por `idempotente()`.
 
 Lo guardado dura 24 h. Por omisión vive en memoria, así que con más de una instancia hay que
 darle el mismo almacén compartido que a las sesiones.

@@ -17,6 +17,7 @@ TOPE_AVISO = 1 << 20
 AVISO = "/pagos/aviso"
 COBRO = "/pagos/cobro"
 CUENTA = "/pagos/cuenta"
+PROTEGIDO = "/pagos/protegido"
 
 HOST = "127.0.0.1"
 PUERTO = 8777
@@ -91,8 +92,11 @@ def firma(t: int, cuerpo: bytes, secreto: bytes = SECRETO) -> str:
     return hmac.new(secreto, str(t).encode() + b"." + cuerpo, hashlib.sha256).hexdigest()
 
 
-def evento(tipo: str = "pago.aprobado") -> bytes:
-    return json.dumps({"id": "evt_" + uuid.uuid4().hex, "tipo": tipo}).encode()
+def evento(tipo: str = "pago.aprobado", espera: int = 0) -> bytes:
+    datos = {"id": "evt_" + uuid.uuid4().hex, "tipo": tipo}
+    if espera:
+        datos["espera"] = espera
+    return json.dumps(datos).encode()
 
 
 def avisar(cuerpo: bytes, cabecera: str | None = None, t: int | None = None, trozos: bool = False,
@@ -278,6 +282,23 @@ def sin_csrf():
     return estado == 200 and not galletas, f"estado {estado}, Set-Cookie {galletas or 'ninguna'}"
 
 
+def aviso_en_curso():
+    cuerpo = evento(espera=1500)
+    t = int(time.time())
+    antes = avisos()
+    primera = {}
+    hilo = threading.Thread(target=lambda: primera.setdefault("r", avisar(cuerpo, t=t)))
+    hilo.start()
+    time.sleep(0.4)
+    durante, _, _ = avisar(cuerpo, t=t)
+    hilo.join(10)
+    a = primera.get("r", (0,))[0]
+    despues, _, _ = avisar(cuerpo, t=t)
+    cuantos = avisos() - antes
+    ok = a == 200 and durante == 409 and 200 <= despues < 300 and cuantos == 1
+    return ok, f"primero {a}, durante {durante}, después {despues}; la acción corrió {cuantos} veces"
+
+
 def sin_pistas():
     cuerpo = evento()
     t = int(time.time())
@@ -292,8 +313,10 @@ def sin_pistas():
     return cuerpos[0] == cuerpos[1], f"los dos 401 dicen {cuerpos[0][:60]!r}" + ("" if cuerpos[0] == cuerpos[1] else f" y {cuerpos[1][:60]!r}")
 
 
-def cobrar(clave: str | None, cuerpo: dict | bytes, identidad: str = "Bearer cero-a", metodo: str = "POST"):
+def cobrar(clave: str | None, cuerpo: dict | bytes, identidad: str = "Bearer cero-a", metodo: str = "POST",
+           galletas: list[str] = ()):
     cabeceras = [("Content-Type", "application/json"), ("Authorization", identidad)]
+    cabeceras += [("Cookie", g) for g in galletas]
     if clave is not None:
         cabeceras.append(("Idempotency-Key", clave))
     datos = cuerpo if isinstance(cuerpo, bytes) else json.dumps(cuerpo).encode()
@@ -403,11 +426,67 @@ def falla_libera():
 
 def rechazo_no_gasta():
     k = clave()
-    a, _, _ = cobrar(k, b"{no es json")
+    estado, _, _ = pedir("POST", PROTEGIDO, [("Content-Type", "application/json"), ("Authorization", "Bearer cero-a"),
+                                             ("Idempotency-Key", k)], b'{"monto":70}')
     antes = cobros()
-    b, _, _ = cobrar(k, {"monto": 70})
+    b, cb, _ = cobrar(k, {"monto": 70})
     despues = cobros()
-    return a == 400 and b == 200 and despues == antes + 1, f"JSON roto {a}, después {b}; cobros {antes} → {despues}"
+    ok = estado == 403 and b == 200 and "idempotent-replayed" not in cb and despues == antes + 1
+    return ok, f"CSRF {estado}, después {b}; cobros {antes} → {despues}"
+
+
+def cuatrocientos_se_guarda():
+    k = clave()
+    a, _, primera = cobrar(k, b"{no es json")
+    b, cb, segunda = cobrar(k, b"{no es json")
+    antes = cobros()
+    c, _, _ = cobrar(k, {"monto": 75})
+    despues = cobros()
+    ok = a == b == 400 and primera == segunda and cb.get("idempotent-replayed") == ["true"] and c == 422 and despues == antes
+    return ok, f"JSON roto {a}, otra vez {b} (Idempotent-Replayed {cb.get('idempotent-replayed')}), otro cuerpo {c}"
+
+
+def sin_forma():
+    k = clave()
+    cuerpo = {"monto": 85, "irrepresentable": True}
+    antes = cobros()
+    a, _, _ = cobrar(k, cuerpo)
+    b, _, _ = cobrar(k, cuerpo)
+    despues = cobros()
+    return a == 500 and b == 409 and despues == antes + 1, f"{a} y, al reintentar, {b}; cobros {antes} → {despues}"
+
+
+def aviso_sin_idempotencia():
+    k = clave()
+    cuerpo = evento()
+    t = int(time.time())
+    a, ca, _ = avisar(cuerpo, f"t={t},v1={'0' * 64}", extra=[("Idempotency-Key", k)])
+    b, cb, _ = avisar(cuerpo, t=t, extra=[("Idempotency-Key", k)])
+    ok = a == 401 and b == 200 and "idempotent-replayed" not in cb
+    return ok, f"firma mala {a}, buena con la misma clave {b}"
+
+
+def sesion() -> str | None:
+    _, cabeceras, _ = pedir("POST", PROTEGIDO, [("Content-Type", "application/json")], b"{}")
+    for linea in cabeceras.get("set-cookie", []):
+        par = linea.split(";")[0].strip()
+        if "=" in par:
+            return par
+    return None
+
+
+def cookies_partidas():
+    una, otra = sesion(), sesion()
+    if not una or not otra or una == otra:
+        return False, f"POST {PROTEGIDO} sin token no abrió dos sesiones distintas: {una!r}, {otra!r}"
+    k = clave()
+    cuerpo = {"monto": 80}
+    antes = cobros()
+    a, _, primera = cobrar(k, cuerpo, galletas=["preferencia=1", una])
+    b, cb, segunda = cobrar(k, cuerpo, galletas=["preferencia=1", otra])
+    despues = cobros()
+    ok = a == b == 200 and primera != segunda and "idempotent-replayed" not in cb and despues == antes + 2
+    return ok, f"{a} y {b}, cobros {antes} → {despues}"
 
 
 VECTORES = [
@@ -423,6 +502,7 @@ VECTORES = [
     ("PAG-008", "marca de tiempo futura: 401", futura),
     ("PAG-008", "dentro de la tolerancia pasa", dentro_de_tolerancia),
     ("PAG-009", "el mismo aviso dos veces: 2xx y la acción una sola vez", repeticion),
+    ("PAG-009", "el mismo aviso mientras el primero corre: 409", aviso_en_curso),
     ("PAG-011", "cuerpo de más de 1 MiB: 413", cuerpo_grande),
     ("PAG-011", "Content-Length de más de 1 MiB: 413 sin esperar el cuerpo", anunciado_grande),
     ("PAG-012", "firmado pero no JSON: 400", firmado_no_json),
@@ -438,7 +518,11 @@ VECTORES = [
     ("PAG-022", "misma clave en curso: 409", concurrente),
     ("PAG-023", "misma clave desde otra identidad: otra operación", otra_identidad),
     ("PAG-024", "un 500 libera la clave", falla_libera),
-    ("PAG-024", "un rechazo antes de la acción no gasta la clave", rechazo_no_gasta),
+    ("PAG-024", "un 403 de CSRF, antes de la acción, no gasta la clave", rechazo_no_gasta),
+    ("PAG-024", "un 400 que da la acción se guarda y se repite", cuatrocientos_se_guarda),
+    ("PAG-031", "la acción terminó pero la respuesta no se pudo formar: 500 y después 409", sin_forma),
+    ("PAG-032", "un aviso no pasa por idempotente(): el 401 no queda guardado", aviso_sin_idempotencia),
+    ("PAG-023", "cookies en dos cabeceras: la sesión cuenta y no hay repetición cruzada", cookies_partidas),
 ]
 
 
