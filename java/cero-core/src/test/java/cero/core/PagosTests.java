@@ -1,0 +1,312 @@
+package cero.core;
+
+import cero.http.ErrorReporter;
+import cero.http.Server;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.ByteArrayOutputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+
+final class PagosTests {
+
+    private static final String SECRETO = "secreto-de-prueba-de-pagos";
+
+    private static int puerto;
+
+    private PagosTests() {
+    }
+
+    record Vuelta(int estado, String cabeza, String cuerpo) {
+        String cabecera(String nombre) {
+            for (String linea : cabeza.split("\r\n")) {
+                int dos = linea.indexOf(':');
+                if (dos > 0 && linea.substring(0, dos).equalsIgnoreCase(nombre)) {
+                    return linea.substring(dos + 1).strip();
+                }
+            }
+            return null;
+        }
+    }
+
+    static void run() throws Exception {
+        var avisos = new AtomicInteger();
+        var cobros = new AtomicInteger();
+        var lineas = new ArrayList<String>();
+        Log.destino(lineas::add);
+        var corto = new Aviso(Firma.de(SECRETO).tolerancia(Duration.ofSeconds(1)), c -> null);
+        Cero app = Cero.app().port(0).quiet().reporter(ErrorReporter.silent())
+                .use(Csrf.enabled().exempt("/cobro", "/enorme"))
+                .idempotente()
+                .aviso("/aviso", SECRETO, c -> {
+                    var evento = (Map<?, ?>) c.json();
+                    if ("falla".equals(evento.get("tipo"))) {
+                        throw new IllegalStateException("falló");
+                    }
+                    avisos.incrementAndGet();
+                    return Map.of("id", evento.get("id"));
+                })
+                .aviso("/stripe", Firma.de(SECRETO).cabecera("Stripe-Signature").tolerancia(Duration.ofSeconds(30)),
+                        c -> "recibido")
+                .post("/cobro", c -> {
+                    var cobro = (Map<?, ?>) c.json();
+                    int numero = cobros.incrementAndGet();
+                    if (cobro.get("espera") instanceof Number espera) {
+                        Thread.sleep(espera.longValue());
+                    }
+                    if (Boolean.TRUE.equals(cobro.get("falla"))) {
+                        throw new IllegalStateException("falló");
+                    }
+                    return Map.of("cobro", numero);
+                })
+                .post("/enorme", c -> {
+                    cobros.incrementAndGet();
+                    return "x".repeat((1 << 20) + 1);
+                });
+        app.router().post("/corto", corto);
+        Server servidor = app.start();
+        puerto = servidor.port();
+        try {
+            avisos(avisos, lineas, corto);
+            idempotencia(cobros, lineas);
+        } finally {
+            servidor.stop();
+            Log.destino(System.out::println);
+        }
+        almacen();
+    }
+
+    private static void avisos(AtomicInteger avisos, List<String> lineas, Aviso corto) throws Exception {
+        Check.group("pagos · avisos");
+        long t = ahora();
+        String cuerpo = "{ \"tipo\" : \"pago\",\t\"id\":\"evt_1\", \"nota\":\"caf\\u00e9\" }";
+        var bueno = avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, cuerpo), cuerpo);
+        Check.equal("PAG-001: un aviso firmado ejecuta la acción", bueno.estado(), 200);
+        Check.equal("PAG-002: sobre el cuerpo crudo, sin reescribir el JSON", bueno.cuerpo(), "{\"id\":\"evt_1\"}");
+        Check.equal("PAG-009: repetido, 2xx sin volver a ejecutar",
+                avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, cuerpo), cuerpo).estado() / 100 * 100
+                        + avisos.get(), 201);
+
+        String otro = "{\"tipo\":\"pago\",\"id\":\"evt_2\"}";
+        Check.equal("PAG-004: sin cabecera de firma, 400", avisar("/aviso", "X", "y", otro).estado(), 400);
+        Check.equal("PAG-004: sin v1, 400", avisar("/aviso", "Firma", "t=" + t, otro).estado(), 400);
+        Check.equal("PAG-004: t con signo, 400",
+                avisar("/aviso", "Firma", "t=+" + t + ",v1=" + firma(t, otro), otro).estado(), 400);
+        var malo = avisar("/aviso", "Firma", "t=" + t + ",v1=" + "0".repeat(64), otro);
+        Check.equal("PAG-005: firma que no coincide, 401", malo.estado(), 401);
+        Check.equal("PAG-005: con WWW-Authenticate: Firma", malo.cabecera("WWW-Authenticate"), "Firma");
+        Check.equal("PAG-005: un octeto cambiado, 401",
+                avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, otro), otro.replace('2', '3')).estado(), 401);
+        Check.equal("PAG-006: basta un v1; v0 no cuenta", avisar("/aviso", "Firma",
+                "t=" + t + ",v0=" + firma(t, otro) + ",v1=" + "0".repeat(64) + ",v1=" + firma(t, otro), otro).estado(), 200);
+        String mayusculas = "{\"tipo\":\"pago\",\"id\":\"evt_3\"}";
+        Check.equal("PAG-007: se comparan los octetos decodificados, no el texto", avisar("/aviso", "Firma",
+                "t=" + t + ",v1=" + firma(t, mayusculas).toUpperCase(), mayusculas).estado(), 200);
+        long vieja = t - 600;
+        var tarde = avisar("/aviso", "Firma", "t=" + vieja + ",v1=" + firma(vieja, otro), otro);
+        Check.equal("PAG-008: fuera de la tolerancia, 401", tarde.estado(), 401);
+        long futura = t + 240;
+        String cerca = "{\"tipo\":\"pago\",\"id\":\"evt_4\"}";
+        Check.equal("PAG-008: dentro de la tolerancia pasa",
+                avisar("/aviso", "Firma", "t=" + futura + ",v1=" + firma(futura, cerca), cerca).estado(), 200);
+        long medio = t - 60;
+        Check.equal("PAG-008: la tolerancia se configura",
+                avisar("/stripe", "Stripe-Signature", "t=" + medio + ",v1=" + firma(medio, otro), otro).estado(), 401);
+        Check.equal("la cabecera de firma se nombra por proveedor",
+                avisar("/stripe", "Stripe-Signature", "t=" + t + ",v1=" + firma(t, otro), otro).estado(), 200);
+
+        avisar("/corto", "Firma", "t=" + t + ",v1=" + firma(t, otro), otro);
+        Check.equal("PAG-010: el aviso vigente se recuerda", corto.recordados(t), 1);
+        Check.equal("PAG-010: pasada la tolerancia se olvida", corto.recordados(t + 5), 0);
+
+        var grande = pedir("POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: t=" + t + ",v1=" + "0".repeat(64)
+                + "\r\nContent-Length: " + ((1 << 20) + 1) + "\r\n\r\n");
+        Check.equal("PAG-011: Content-Length de más de 1 MiB, 413 sin esperar el cuerpo", grande.estado(), 413);
+        String texto = "tipo=pago";
+        Check.equal("PAG-012: firmado pero no JSON, 400",
+                avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, texto), texto).estado(), 400);
+        String falla = "{\"tipo\":\"falla\",\"id\":\"evt_5\"}";
+        String valor = "t=" + t + ",v1=" + firma(t, falla);
+        Check.equal("PAG-013: la acción falla, 500", avisar("/aviso", "Firma", valor, falla).estado(), 500);
+        Check.equal("PAG-013: y el reintento la vuelve a ejecutar, 500",
+                avisar("/aviso", "Firma", valor, falla).estado(), 500);
+        String libre = "{\"tipo\":\"pago\",\"id\":\"evt_6\"}";
+        var sinCsrf = avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, libre), libre);
+        Check.equal("PAG-014: con CSRF activo, el aviso pasa", sinCsrf.estado(), 200);
+        Check.equal("PAG-014: y no emite Set-Cookie", sinCsrf.cabecera("Set-Cookie"), null);
+        Check.raises("PAG-015: un secreto corto falla al registrar", IllegalArgumentException.class,
+                () -> Cero.app().aviso("/x", "corto", c -> null));
+        Check.raises("PAG-015: un secreto vacío también", IllegalArgumentException.class,
+                () -> Cero.app().aviso("/x", "", c -> null));
+        Check.equal("PAG-016: los 401 dicen lo mismo", malo.cuerpo(), tarde.cuerpo());
+        Check.that("PAG-016: sin la firma esperada ni el secreto", !malo.cuerpo().contains(firma(t, otro))
+                && !malo.cuerpo().contains(SECRETO) && !malo.cabeza().contains(SECRETO));
+        Check.that("PAG-029: el secreto no está en el log", lineas.stream().noneMatch(l -> l.contains(SECRETO)));
+    }
+
+    private static void idempotencia(AtomicInteger cobros, List<String> lineas) throws Exception {
+        Check.group("pagos · idempotencia");
+        Check.equal("PAG-017: en GET la clave se ignora",
+                pedir("GET /nada HTTP/1.1\r\nHost: x\r\nIdempotency-Key: no vale\r\nConnection: close\r\n\r\n").estado(), 404);
+        int antes = cobros.get();
+        cobrar(null, "{\"monto\":1}", "a");
+        cobrar(null, "{\"monto\":1}", "a");
+        Check.equal("PAG-018: sin clave, la acción corre cada vez", cobros.get(), antes + 2);
+        for (String mala : List.of("", "a".repeat(256), "a b", "a/b")) {
+            Check.equal("PAG-019: clave «" + (mala.length() > 9 ? "256 caracteres" : mala) + "», 400",
+                    cobrar(mala, "{\"monto\":1}", "a").estado(), 400);
+        }
+        Check.equal("PAG-019: 255 caracteres valen", cobrar("b".repeat(255), "{\"monto\":1}", "a").estado(), 200);
+        var comillas = cobrar("\"k-comillas\"", "{\"monto\":1}", "a");
+        Check.equal("PAG-019: entre comillas es la misma clave",
+                cobrar("k-comillas", "{\"monto\":1}", "a").cuerpo(), comillas.cuerpo());
+
+        antes = cobros.get();
+        var primera = cobrar("k-1", "{\"monto\":2}", "a");
+        var segunda = cobrar("k-1", "{\"monto\":2}", "a");
+        Check.equal("PAG-020: la misma respuesta", segunda.cuerpo(), primera.cuerpo());
+        Check.equal("PAG-020: el mismo Content-Type", segunda.cabecera("Content-Type"), primera.cabecera("Content-Type"));
+        Check.equal("PAG-020: Idempotent-Replayed solo en la repetición",
+                primera.cabecera("Idempotent-Replayed") + " " + segunda.cabecera("Idempotent-Replayed"), "null true");
+        Check.equal("PAG-020: la acción corre una vez", cobros.get(), antes + 1);
+        Check.equal("PAG-021: otra huella, 422", cobrar("k-1", "{\"monto\":3}", "a").estado(), 422);
+        Check.equal("PAG-021: sin tocar lo guardado", cobrar("k-1", "{\"monto\":2}", "a").cuerpo(), primera.cuerpo());
+
+        var lenta = CompletableFuture.supplyAsync(() -> cobrarSinFallo("k-2", "{\"espera\":600}"));
+        Thread.sleep(200);
+        Check.equal("PAG-022: en curso, 409", cobrar("k-2", "{\"espera\":600}", "a").estado(), 409);
+        var terminada = lenta.get();
+        Check.equal("PAG-022: al terminar, la repetición",
+                cobrar("k-2", "{\"espera\":600}", "a").cuerpo(), terminada.cuerpo());
+
+        antes = cobros.get();
+        cobrar("k-3", "{\"monto\":4}", "a");
+        var ajena = cobrar("k-3", "{\"monto\":4}", "b");
+        Check.equal("PAG-023: otra identidad es otra operación",
+                cobros.get() + " " + ajena.cabecera("Idempotent-Replayed"), (antes + 2) + " null");
+
+        antes = cobros.get();
+        cobrar("k-4", "{\"falla\":true}", "a");
+        Check.equal("PAG-024: un 500 libera la clave",
+                cobrar("k-4", "{\"falla\":true}", "a").estado() + " " + cobros.get(), "500 " + (antes + 2));
+        Check.equal("PAG-024: un JSON roto no gasta la clave",
+                cobrar("k-5", "{roto", "a").estado() + " " + cobrar("k-5", "{\"monto\":5}", "a").estado(), "400 200");
+
+        antes = cobros.get();
+        var enorme = pedir("POST /enorme HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-6\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        var otraVez = pedir("POST /enorme HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-6\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        Check.equal("PAG-030: más de 1 MiB se entrega", enorme.estado(), 200);
+        Check.equal("PAG-030: y repetirla da 409 sin ejecutar la acción",
+                otraVez.estado() + " " + cobros.get(), "409 " + (antes + 1));
+        Check.that("PAG-030: el log lo anota sin la clave",
+                lineas.stream().anyMatch(l -> l.contains("1 MiB")) && lineas.stream().noneMatch(l -> l.contains("k-6")));
+        Check.that("PAG-028: ni Authorization ni la firma en el log",
+                lineas.stream().noneMatch(l -> l.contains("Bearer") || l.contains("v1=")));
+    }
+
+    private static void almacen() throws Exception {
+        Check.group("pagos · almacén");
+        var corto = new IdempotenciaEnMemoria(10, 1 << 20, 50);
+        corto.reservar("k", "h");
+        corto.guardar("k", new Idempotencia.Guardada("h", 200, "text/plain", new byte[1]));
+        Check.that("PAG-025: lo guardado se repite mientras vale", corto.reservar("k", "h") != null);
+        Thread.sleep(80);
+        Check.equal("PAG-025: pasada la retención, la clave es nueva", corto.reservar("k", "h"), null);
+
+        var lleno = new IdempotenciaEnMemoria(1, 1 << 20, 60_000);
+        lleno.reservar("viva", "h");
+        Check.raises("PAG-027: lleno, una clave nueva es 503", cero.http.HttpException.class,
+                () -> lleno.reservar("nueva", "h"));
+        Check.that("PAG-027: y la clave viva sigue", lleno.reservar("viva", "h") != null);
+
+        var reservas = new AtomicInteger();
+        var memoria = Idempotencia.enMemoria();
+        Idempotencia propio = new Idempotencia() {
+            @Override
+            public Guardada reservar(String clave, String huella) {
+                reservas.incrementAndGet();
+                return memoria.reservar(clave, huella);
+            }
+
+            @Override
+            public void guardar(String clave, Guardada respuesta) {
+                memoria.guardar(clave, respuesta);
+            }
+
+            @Override
+            public void liberar(String clave) {
+                memoria.liberar(clave);
+            }
+        };
+        Server servidor = Cero.app().port(0).quiet().reporter(ErrorReporter.silent()).idempotente(propio)
+                .post("/c", c -> "hecho").start();
+        puerto = servidor.port();
+        try {
+            cobrarEn("/c", "k");
+            var repetida = cobrarEn("/c", "k");
+            Check.equal("PAG-026: el almacén se cambia y se usa",
+                    reservas.get() + " " + repetida.cabecera("Idempotent-Replayed"), "2 true");
+        } finally {
+            servidor.stop();
+        }
+    }
+
+    private static Vuelta cobrarEn(String camino, String clave) throws Exception {
+        return pedir("POST " + camino + " HTTP/1.1\r\nHost: x\r\nIdempotency-Key: " + clave
+                + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    private static Vuelta cobrarSinFallo(String clave, String cuerpo) {
+        try {
+            return cobrar(clave, cuerpo, "a");
+        } catch (Exception fallo) {
+            return new Vuelta(0, "", "");
+        }
+    }
+
+    private static Vuelta cobrar(String clave, String cuerpo, String quien) throws Exception {
+        byte[] octetos = cuerpo.getBytes(StandardCharsets.UTF_8);
+        return pedir("POST /cobro HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer "
+                + quien + "\r\n" + (clave == null ? "" : "Idempotency-Key: " + clave + "\r\n")
+                + "Content-Length: " + octetos.length + "\r\nConnection: close\r\n\r\n" + cuerpo);
+    }
+
+    private static Vuelta avisar(String camino, String cabecera, String valor, String cuerpo) throws Exception {
+        byte[] octetos = cuerpo.getBytes(StandardCharsets.UTF_8);
+        return pedir("POST " + camino + " HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" + cabecera
+                + ": " + valor + "\r\nContent-Length: " + octetos.length + "\r\nConnection: close\r\n\r\n" + cuerpo);
+    }
+
+    private static Vuelta pedir(String peticion) throws Exception {
+        try (var socket = new Socket("127.0.0.1", puerto)) {
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream().write(peticion.getBytes(StandardCharsets.UTF_8));
+            var leido = new ByteArrayOutputStream();
+            socket.getInputStream().transferTo(leido);
+            String todo = leido.toString(StandardCharsets.UTF_8);
+            int fin = todo.indexOf("\r\n\r\n");
+            String cabeza = fin < 0 ? todo : todo.substring(0, fin);
+            String[] linea = cabeza.split(" ", 3);
+            return new Vuelta(linea.length > 1 ? Integer.parseInt(linea[1]) : 0, cabeza,
+                    fin < 0 ? "" : todo.substring(fin + 4));
+        }
+    }
+
+    private static long ahora() {
+        return System.currentTimeMillis() / 1000;
+    }
+
+    private static String firma(long t, String cuerpo) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(SECRETO.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return HexFormat.of().formatHex(mac.doFinal((t + "." + cuerpo).getBytes(StandardCharsets.UTF_8)));
+    }
+}

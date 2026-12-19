@@ -94,6 +94,12 @@ final class Aviso implements Endpoint {
         return salida;
     }
 
+    int recordados(long ahora) {
+        limpieza = 0;
+        olvidarViejos(ahora);
+        return vistos.size();
+    }
+
     private void olvidarViejos(long ahora) {
         if (ahora < limpieza) {
             return;

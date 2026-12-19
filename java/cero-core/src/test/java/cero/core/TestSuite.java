@@ -19,6 +19,7 @@ final class TestSuite {
         AutenticacionTests.run();
         TransversalesTests.run();
         ControladorBaseTests.run();
+        PagosTests.run();
         MailTests.run();
 
         Check.report();

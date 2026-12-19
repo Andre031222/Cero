@@ -13,14 +13,16 @@ final class IdempotenciaEnMemoria implements Idempotencia {
     private final int maxEntradas;
     private final long maxOctetos;
     private final Map<String, Entrada> entradas = new HashMap<>();
+    private final long retencionMillis;
     private long octetos;
 
-    IdempotenciaEnMemoria(int maxEntradas, long maxOctetos) {
+    IdempotenciaEnMemoria(int maxEntradas, long maxOctetos, long retencionMillis) {
         if (maxEntradas <= 0 || maxOctetos <= 0) {
             throw new IllegalArgumentException("el almacén de idempotencia necesita topes positivos");
         }
         this.maxEntradas = maxEntradas;
         this.maxOctetos = maxOctetos;
+        this.retencionMillis = retencionMillis;
     }
 
     @Override
@@ -49,7 +51,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
         if (octetos + peso(clave, respuesta) > maxOctetos) {
             respuesta = new Guardada(respuesta.huella(), Guardada.NO_CUPO, null, null);
         }
-        poner(clave, new Entrada(respuesta, System.currentTimeMillis() + RETENCION_MILLIS));
+        poner(clave, new Entrada(respuesta, System.currentTimeMillis() + retencionMillis));
     }
 
     @Override

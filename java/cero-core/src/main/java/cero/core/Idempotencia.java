@@ -15,7 +15,7 @@ public interface Idempotencia {
     }
 
     static Idempotencia enMemoria(int entradas, long octetos) {
-        return new IdempotenciaEnMemoria(entradas, octetos);
+        return new IdempotenciaEnMemoria(entradas, octetos, RETENCION_MILLIS);
     }
 
     record Guardada(String huella, int estado, String tipo, byte[] cuerpo) {
