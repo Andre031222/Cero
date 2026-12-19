@@ -51,7 +51,7 @@ parte es detalle de la implementación en Java.
 | Seguridad transversal | 8 | [seguridad.md](seguridad.md) · **28 requisitos** |
 | Datos | 9 | fuera del núcleo: contrato aparte |
 | Observabilidad | 4 | [observabilidad.md](observabilidad.md) · **23 requisitos** |
-| Pagos: avisos e idempotencia | 0 | [pagos.md](pagos.md) · **33 requisitos; Java, Python, Rust y PHP los pasan todos; C#, 31 de 33 vectores, sin sesiones ni CSRF todavía** |
+| Pagos: avisos e idempotencia | 0 | [pagos.md](pagos.md) · **33 requisitos; Java, Python, Rust y PHP los pasan todos; C#, 31 vectores y 2 que no aplican sin sesiones ni CSRF** |
 
 ## Lo que este borrador **no** dice todavía
 
@@ -99,7 +99,7 @@ igual de ciego.
 | `python/` | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
 | `php/` | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
 | `go/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 49 citados en pruebas |
-| `csharp/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 54 citados en pruebas |
+| `csharp/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 87 citados en pruebas |
 | `typescript/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
 
 El fallo que les queda a las cinco que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
