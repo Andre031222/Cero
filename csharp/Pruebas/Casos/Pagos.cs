@@ -111,10 +111,26 @@ public static class Pagos
         Afirmar.Igual(antes + 1, avisos, "PAG-009 una vez");
     }
 
-    public static void Pag011TopePorPatron()
+    public static async Task Pag003Pag011PorTrozosYTopeSobreElSocket()
     {
-        var limite = servidor.LimiteDe(new Peticion("POST", "/aviso/otro"));
-        Afirmar.Igual(1L << 20, limite, "PAG-011");
+        using var red = Banco.Nuevo(s => s.Aviso("/red/{x}", Secreto, _ => "ok"));
+        var cuerpo = "{\"id\":3}";
+        var trozos = $"{cuerpo[..4].Length:x}\r\n{cuerpo[..4]}\r\n{cuerpo[4..].Length:x}\r\n{cuerpo[4..]}\r\n0\r\n\r\n";
+        var visto = await Cliente.Pedir(red.Puerto, $"POST /red/a HTTP/1.1\r\nHost: x\r\nFirma: {Firma(cuerpo)}\r\nTransfer-Encoding: chunked\r\n\r\n{trozos}");
+        Afirmar.Igual(200, visto.Estado, "PAG-003");
+        var grande = await Cliente.Pedir(red.Puerto, $"POST /red/b HTTP/1.1\r\nHost: x\r\nFirma: t=1,v1=00\r\nContent-Length: {(1 << 20) + 1}\r\n\r\n");
+        Afirmar.Igual(413, grande.Estado, "PAG-011 por patrón, sin esperar el cuerpo");
+        Afirmar.Igual(1L << 20, servidor.LimiteDe(new Peticion("POST", "/aviso/otro")), "PAG-011");
+    }
+
+    public static void Pag010LosVistosVencenConLaTolerancia()
+    {
+        var aviso = new Aviso(Secreto, _ => Task.FromResult<object?>("ok"), "Firma", TimeSpan.FromSeconds(300));
+        var cuerpo = "{}";
+        aviso.Atender(new Peticion("POST", "/a", [("Firma", Firma(cuerpo))], Encoding.UTF8.GetBytes(cuerpo))).GetAwaiter().GetResult();
+        Afirmar.Igual(1, aviso.Vistos, "PAG-010");
+        aviso.Purgar(DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 301);
+        Afirmar.Igual(0, aviso.Vistos, "PAG-010 olvida lo que ya es viejo");
     }
 
     public static void Pag012Pag013NoJsonYFallo()

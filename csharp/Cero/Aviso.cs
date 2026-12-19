@@ -101,7 +101,9 @@ sealed class Aviso
         }
     }
 
-    void Purgar(long ahora)
+    internal int Vistos => vistos.Count;
+
+    internal void Purgar(long ahora)
     {
         var turno = Interlocked.Read(ref proximaPurga);
         if (ahora < turno || Interlocked.CompareExchange(ref proximaPurga, ahora + 5, turno) != turno)
