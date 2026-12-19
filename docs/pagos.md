@@ -76,6 +76,7 @@ curl -X POST 127.0.0.1:8080/cobros \
 | la misma clave mientras la primera sigue en curso | 409 |
 | la misma clave desde otra identidad (`Authorization` o sesión) | es otra operación |
 | la misma clave después de un 500 | la acción corre otra vez |
+| la misma clave cuando la primera respuesta pasó de 1 MiB y no se guardó | 409: la acción no se repite |
 | una clave vacía, de más de 255 caracteres o con algo que no sea `A-Z a-z 0-9 - _ . :` | 400 |
 
 Lo guardado dura 24 h. Por omisión vive en memoria, así que con más de una instancia hay que

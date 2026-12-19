@@ -106,7 +106,7 @@ El orden de las comprobaciones es: tope (413), cabecera (400), tolerancia y firm
 | `PAG-025` | Lo guardado DEBE durar 24 h desde que la acción terminó; después la clave es nueva. | revisión |
 | `PAG-026` | El almacén DEBE poder cambiarse por uno compartido, como el de sesiones. Con uno compartido, la repetición y el 409 DEBEN valer entre instancias, y marcar una clave como «en curso» DEBE ser una sola operación atómica de insertar si no existe. | revisión |
 | `PAG-027` | El almacén en memoria DEBE tener tope de entradas y de octetos. Lleno, una clave nueva DEBE responderse 503 con `Retry-After`; NO DEBE olvidar una clave que todavía vale. | revisión |
-| `PAG-030` | Una respuesta de más de 1 MiB NO DEBE guardarse: se entrega, la clave se libera como tras un 5xx y DEBE anotarse un aviso en el log, sin la clave ni el cuerpo. | revisión |
+| `PAG-030` | Una respuesta de más de 1 MiB NO DEBE guardarse: se entrega igual, y DEBE anotarse un aviso en el log, sin la clave ni el cuerpo. La clave NO DEBE liberarse: queda usada durante la retención, y la misma clave con la misma huella DEBE responderse **409** con un cuerpo breve que diga que la primera respuesta no se pudo guardar, sin ejecutar la acción. | revisión |
 
 422 y no 400 en `PAG-021`, por la misma razón que en `SEG-028`: la petición se entiende, lo que
 falla es que la clave ya significa otra cosa. Un cliente que reutiliza claves tiene un error, y el
@@ -120,7 +120,7 @@ contador, una fecha— reciben el uno la respuesta del otro, con sus datos.
 | # | Requisito | Vector |
 |---|---|---|
 | `PAG-028` | La cabecera de firma, `Authorization`, las cookies y los cuerpos de las rutas de avisos y de las peticiones con `Idempotency-Key` NO DEBEN aparecer en el log, en el log de acceso ni en ningún mensaje de error. | revisión |
-| `PAG-030` | El secreto de avisos NO DEBE aparecer en ninguna respuesta, cabecera, log ni mensaje de error, tampoco cuando la acción falla. | revisión |
+| `PAG-029` | El secreto de avisos NO DEBE aparecer en ninguna respuesta, cabecera, log ni mensaje de error, tampoco cuando la acción falla. | revisión |
 
 **Tarjetas, fuera.** Cero no tiene ningún tipo, campo ni ayudante para números de tarjeta, CVV o
 fechas de vencimiento, y no los va a tener. La forma de cobrar con Cero es que los datos de la
@@ -167,5 +167,5 @@ Los fijó el autor sobre el borrador:
 | Qué se guarda | toda respuesta menor que 500; un 5xx libera la clave |
 | Retención | 24 h |
 | Almacén | en memoria por omisión, cambiable como el de sesiones; lleno, 503 con `Retry-After` |
-| Respuesta que no cabe | no se guarda y se anota un aviso en el log (`PAG-030`) |
+| Respuesta que no cabe | más de 1 MiB: no se guarda, se anota un aviso en el log y la clave queda usada; repetirla da 409 (`PAG-030`) |
 | Cabecera de repetición | `Idempotent-Replayed: true` |
