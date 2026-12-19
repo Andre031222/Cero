@@ -217,9 +217,12 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 ### TypeScript: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `servidor().aviso(camino, secreto, accion, opciones?)` y `.idempotente(almacen?)`, en
-`typescript/cero/pagos.ts`, con `node:crypto` y nada más. `Memoria` es el almacén por omisión y la
-interfaz `Almacen` permite otro. Nada de lo que había cambia de firma. `python3 spec/banco/pagos.py`
-da 31 de 33 contra `conforme.ts`, tres veces seguidas sobre el mismo proceso; los dos que faltan
+`typescript/cero/pagos.ts`, con `node:crypto` y nada más. `Memoria` es el almacén por omisión
+(100 000 claves, 256 MiB) y la interfaz `Almacen` permite otro, también asíncrono: `reservar`
+devuelve una `ficha`, y `guardar` y `liberar` solo tocan la reserva de esa ficha. La marca en curso
+no caduca mientras la acción corre. La identidad es `Authorization`. Nada de lo que había cambia de
+firma; `serializar` comprueba la respuesta con la nueva `comprobar`. `python3 spec/banco/pagos.py`
+da 31 pasan y 2 no aplican contra `conforme.ts`, tres veces seguidas sobre el mismo proceso: los dos
 necesitan CSRF y sesiones, que TypeScript no tiene.
 
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)

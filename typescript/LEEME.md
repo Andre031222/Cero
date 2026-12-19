@@ -206,23 +206,39 @@ servidor()
 
 `aviso` acepta un cuarto argumento, `{ cabecera, tolerancia, tope }`: el nombre de la cabecera de
 firma (un token; `Firma` por omisión), la tolerancia en segundos (300) y el tope del cuerpo (1 MiB).
-El tope vale para el patrón de la ruta y se aplica antes de leer el cuerpo, así que un
-`Content-Length` mayor es 413 sin esperar los datos. Las rutas de avisos no pasan por
-`idempotente()`.
+El tope es de la ruta resuelta, verbo y patrón, y se aplica antes de leer el cuerpo, así que un
+`Content-Length` mayor es 413 sin esperar los datos. Esa ruta no pasa por `idempotente()`; un
+`PATCH` en el mismo patrón sí, con el tope de siempre. Un aviso en curso se apunta en un solo mapa
+con su vencimiento, `t` más la tolerancia: el duplicado recibe 409 mientras corre, y la marca se
+borra si la acción no da 2xx.
 
-`idempotente()` usa `Memoria` (100 000 claves, 64 MiB, 24 h); `idempotente(almacen)` toma cualquier
-objeto con la interfaz `Almacen` (`reservar`, `guardar`, `liberar`). Node atiende todo en un solo
-hilo, pero una acción asíncrona deja pasar a otra petición en cada `await`: la reserva de la clave
-se hace antes del primer `await`, y la segunda petición con la misma clave ve «en curso» y recibe
-409. La reserva vence con el plazo de la acción, así que una acción colgada no bloquea la clave 24 h.
+`idempotente()` usa `Memoria` (100 000 claves, 256 MiB, 24 h; cada clave en curso aparta 1 MiB, y
+el peso de lo guardado cuenta cuerpo y cabeceras). `idempotente(almacen)` toma cualquier objeto con
+la interfaz `Almacen`:
+
+| Método | Qué hace |
+|---|---|
+| `reservar(clave, huella)` | inserta «en curso» solo si la clave no existe, en una operación atómica; devuelve `{ ficha }`, lo que ya había, o `"lleno"` |
+| `guardar(clave, ficha, huella, respuesta)` | guarda solo si la entrada sigue siendo la reserva de esa `ficha` |
+| `liberar(clave, ficha)` | borra solo esa reserva |
+| `arriendo` y `renovar(clave, ficha)` | opcionales, para un almacén compartido: la marca caduca a los `arriendo` ms y Cero la renueva cada medio arriendo mientras la acción corre |
+
+Cada método puede devolver el valor o una promesa. Node atiende todo en un solo hilo, pero una
+acción asíncrona deja pasar a otra petición en cada `await`: `Memoria` reserva sin esperar nada, y
+la segunda petición con la misma clave ve «en curso» y recibe 409. En `Memoria` la marca no caduca
+mientras la acción corre, aunque pase el plazo de la acción y Cero corte la conexión: el reintento
+que llega entonces recibe 409, no un segundo cobro. Una caída se la lleva con la memoria.
+
 Lo que la acción produce por debajo de 500 se guarda, también un `Rechazo` 4xx; un 5xx libera la
-clave; si la acción terminó y su valor no se puede convertir en respuesta (un ciclo, por ejemplo),
-la clave queda gastada y el reintento recibe 409. La identidad es `Authorization` más todas las
-`Cookie` unidas con `"; "`: sin sesiones, ninguna cookie se descarta.
+clave; si la acción terminó y su valor no se puede convertir en respuesta (un ciclo, un estado
+imposible), la clave queda gastada y el reintento recibe 409. Si el almacén falla antes de la
+acción, 503; si falla después, la respuesta sale igual y queda anotado. La identidad es la cabecera
+`Authorization`, que tiene que llegar una sola vez: TypeScript no tiene sesiones, así que ninguna
+cookie cuenta. Tampoco tiene limitador todavía: un cliente anónimo que manda claves nuevas sin parar
+llena el almacén y los demás reciben 503 hasta que vencen.
 
-`python3 ../spec/banco/pagos.py` da 31 de 33 contra `conforme.ts`. Los dos que faltan, uno de
-`PAG-023` y uno de `PAG-024`, piden `/pagos/protegido`, una ruta con CSRF y sesión, y esta
-implementación todavía no tiene ninguna de las dos.
+`python3 ../spec/banco/pagos.py` da 31 de 33 contra `conforme.ts`, y los otros dos «no aplican»:
+piden `/pagos/protegido`, una ruta con CSRF y sesión, y esta implementación no tiene ninguna de las dos.
 
 ## Pruebas
 
