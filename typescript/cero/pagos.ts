@@ -76,3 +76,137 @@ export function aviso(secreto: string | Buffer, accion: Accion, opciones: Opcion
   }
   return Object.assign(atender, { tope })
 }
+
+export const RETENCION = 24 * 60 * 60 * 1000
+export const MAXIMO_CLAVES = 100_000
+export const OCTETOS_CLAVES = 64 << 20
+export const TOPE_GUARDADA = 1 << 20
+const ESCRITURAS = new Set(["POST", "PATCH"])
+const CLAVE = /^[A-Za-z0-9\-_.:]{1,255}$/
+const PURGA = 5000
+
+export type Guardada = Respuesta | "en curso" | "no cabe"
+export type Previa = { huella: string; guardada: Guardada }
+
+export interface Almacen {
+  reservar(clave: string, huella: string, vence: number): Previa | "lleno" | undefined
+  guardar(clave: string, huella: string, respuesta: Respuesta | "no cabe"): boolean
+  liberar(clave: string): void
+}
+
+const peso = (guardada: Guardada) =>
+  guardada === "en curso" ? TOPE_GUARDADA : guardada === "no cabe" ? 0
+    : guardada.cuerpo.length + guardada.cabeceras.reduce((suma, [n, v]) => suma + n.length + v.length, 0)
+
+export class Memoria implements Almacen {
+  private entradas = new Map<string, { vence: number; huella: string; guardada: Guardada }>()
+  private usados = 0
+  private purga = 0
+
+  private retencion: number
+  private maximo: number
+  private octetos: number
+
+  constructor(retencion = RETENCION, maximo = MAXIMO_CLAVES, octetos = OCTETOS_CLAVES) {
+    if (!(retencion > 0 && maximo > 0 && octetos > 0)) throw new RangeError("la retención y los topes de idempotencia tienen que ser mayores que 0")
+    this.retencion = retencion
+    this.maximo = maximo
+    this.octetos = octetos
+  }
+
+  private purgar(ahora: number) {
+    if (ahora - this.purga < PURGA) return
+    this.purga = ahora
+    for (const [clave, entrada] of this.entradas) if (entrada.vence <= ahora) this.liberar(clave)
+  }
+
+  reservar(clave: string, huella: string, vence: number) {
+    const ahora = Date.now()
+    this.purgar(ahora)
+    const previa = this.entradas.get(clave)
+    if (previa && previa.vence > ahora) return previa
+    if (previa) this.liberar(clave)
+    if (this.entradas.size >= this.maximo || this.usados + TOPE_GUARDADA > this.octetos) return "lleno"
+    this.entradas.set(clave, { vence, huella, guardada: "en curso" })
+    this.usados += TOPE_GUARDADA
+    return undefined
+  }
+
+  guardar(clave: string, huella: string, respuesta: Respuesta | "no cabe") {
+    this.liberar(clave)
+    const cabe = this.usados + peso(respuesta) <= this.octetos
+    const guardada = cabe ? respuesta : "no cabe"
+    this.entradas.set(clave, { vence: Date.now() + this.retencion, huella, guardada })
+    this.usados += peso(guardada)
+    return cabe
+  }
+
+  liberar(clave: string) {
+    const entrada = this.entradas.get(clave)
+    if (!entrada) return
+    this.entradas.delete(clave)
+    this.usados -= peso(entrada.guardada)
+  }
+}
+
+function leerClave(valores: string[]): string {
+  if (valores.length !== 1) throw new Rechazo(400, "Idempotency-Key repetida")
+  let clave = valores[0]!
+  if (clave.length >= 2 && clave.startsWith('"') && clave.endsWith('"')) clave = clave.slice(1, -1)
+  if (!CLAVE.test(clave)) throw new Rechazo(400, "Idempotency-Key inválida")
+  return clave
+}
+
+function resumen(...partes: (string | Buffer)[]): string {
+  const sha = createHash("sha256")
+  for (const parte of partes) sha.update(createHash("sha256").update(parte).digest())
+  return sha.digest("hex")
+}
+
+function repetir(huella: string, previa: Previa): Respuesta {
+  if (previa.huella !== huella) return texto("la Idempotency-Key ya se usó con otra petición", 422)
+  if (previa.guardada === "en curso") return texto("la petición con esta Idempotency-Key sigue en curso", 409)
+  if (previa.guardada === "no cabe") return texto("la primera respuesta con esta Idempotency-Key no se pudo guardar", 409)
+  const { estado, cabeceras, cuerpo } = previa.guardada
+  return new Respuesta(estado, [...cabeceras, ["Idempotent-Replayed", "true"]], cuerpo)
+}
+
+export async function idempotencia(
+  almacen: Almacen, peticion: Peticion, accion: Accion, plazo: number, avisar: (mensaje: string) => void,
+): Promise<Respuesta> {
+  const valores = peticion.todas("idempotency-key")
+  if (!ESCRITURAS.has(peticion.verbo) || valores.length === 0) return comoRespuesta(await accion(peticion))
+  const identidad = resumen(peticion.cabecera("authorization") ?? "", peticion.todas("cookie").join("; "))
+  const llave = `${identidad}:${leerClave(valores)}`
+  const huella = resumen(peticion.verbo, peticion.camino, peticion.consulta, peticion.cuerpo)
+  const previa = almacen.reservar(llave, huella, Date.now() + plazo)
+  if (previa === "lleno") return texto("demasiadas claves de idempotencia", 503).con("Retry-After", "60")
+  if (previa) return repetir(huella, previa)
+  let valor: unknown
+  try {
+    valor = await accion(peticion)
+  } catch (fallo) {
+    if (!(fallo instanceof Rechazo) || fallo.estado >= 500) {
+      almacen.liberar(llave)
+      throw fallo
+    }
+    valor = texto(fallo.message, fallo.estado)
+  }
+  let respuesta: Respuesta
+  try {
+    respuesta = comoRespuesta(valor)
+  } catch (fallo) {
+    almacen.guardar(llave, huella, "no cabe")
+    throw fallo
+  }
+  if (respuesta.estado >= 500) {
+    almacen.liberar(llave)
+    return respuesta
+  }
+  const guardada = new Respuesta(respuesta.estado, respuesta.cabeceras.filter(([n]) => n.toLowerCase() !== "set-cookie"), respuesta.cuerpo)
+  if (guardada.cuerpo.length > TOPE_GUARDADA || !almacen.guardar(llave, huella, guardada)) {
+    almacen.guardar(llave, huella, "no cabe")
+    avisar(`cero: ${peticion.verbo} ${peticion.camino}: la respuesta no cabe en el almacén de idempotencia y no se guarda`)
+  }
+  return respuesta
+}

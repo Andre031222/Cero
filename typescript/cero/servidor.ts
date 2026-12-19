@@ -4,7 +4,7 @@ import { Lector, ahora } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
 import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion } from "./ruta.ts"
-import { aviso, type OpcionesAviso } from "./pagos.ts"
+import { aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
 export type Ajustes = {
   maximoConexiones: number
@@ -127,6 +127,7 @@ export class Servidor {
   private parando = false
   private llegadas = 0
   private topes = new Map<string, number>()
+  private almacen: Almacen | undefined
   avisar = (mensaje: string) => console.error(mensaje)
 
   constructor(ajustes: Partial<Ajustes> = {}) {
@@ -153,6 +154,11 @@ export class Servidor {
     return this.ruta("POST", camino, atender)
   }
 
+  idempotente(almacen: Almacen = new Memoria()): this {
+    this.almacen = almacen
+    return this
+  }
+
   direccion(anfitrion: string): this {
     this.anfitrion = anfitrion
     return this
@@ -167,6 +173,9 @@ export class Servidor {
     }
     peticion.variables = resuelta.variables
     try {
+      if (this.almacen && !this.topes.has(peticion.camino)) {
+        return await idempotencia(this.almacen, peticion, resuelta.accion, this.ajustes.plazoAccion, this.avisar)
+      }
       return comoRespuesta(await resuelta.accion(peticion))
     } catch (fallo) {
       if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)

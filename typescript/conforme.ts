@@ -1,4 +1,4 @@
-import { json, servidor as crear, type Servidor } from "./cero/indice.ts"
+import { Rechazo, json, servidor as crear, type Servidor } from "./cero/indice.ts"
 
 const [puerto, plazo] = process.argv.slice(2)
 const ajustes = plazo === undefined ? {} : { espera: Number(plazo), inactividad: 2 * Number(plazo) }
@@ -15,6 +15,7 @@ let descarga: Buffer | undefined
 const cuenta = { avisos: 0, cobros: 0 }
 const dormir = (ms: number) => new Promise((listo) => setTimeout(listo, ms))
 servidor
+  .idempotente()
   .get("/", () => "ok")
   .get("/eco", (p) => p.cuerpo)
   .post("/eco", (p) => p.cuerpo)
@@ -29,6 +30,23 @@ servidor
     if (evento.tipo === "falla") throw new Error("falla")
     cuenta.avisos++
     return json({ id: evento.id })
+  })
+  .post("/pagos/cobro", async (p) => {
+    let pedido
+    try {
+      pedido = JSON.parse(p.cuerpo.toString("utf8"))
+    } catch {
+      throw new Rechazo(400, "JSON roto")
+    }
+    cuenta.cobros++
+    if (typeof pedido.espera === "number") await dormir(pedido.espera)
+    if (pedido.falla === true) throw new Error("falla")
+    if (pedido.irrepresentable === true) {
+      const ciclo: Record<string, unknown> = {}
+      ciclo["ciclo"] = ciclo
+      return ciclo
+    }
+    return { cobro: cuenta.cobros, monto: pedido.monto }
   })
   .get("/pagos/cuenta", () => json(cuenta))
   .get("/suelta", () => {
