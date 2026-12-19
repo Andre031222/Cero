@@ -2,8 +2,6 @@
 
 namespace Cero;
 
-use Closure;
-use Fiber;
 use InvalidArgumentException;
 
 const AVANCE = 1 << 20;
@@ -12,7 +10,6 @@ abstract class Enlace
 {
     public bool $cerrando = false;
     public bool $cortada = false;
-    public bool $cerrada = false;
     public bool $finLectura = false;
     public bool $segura = false;
     public float $limiteLectura;
@@ -89,12 +86,6 @@ abstract class Enlace
     {
         $this->servidor->observar($peticion, $rechazo->estado, strlen($rechazo->motivo), $inicio, $this->cliente);
         return $this->servidor->rehusada($rechazo->estado, $rechazo->motivo);
-    }
-
-    protected function enFibra(Peticion $peticion, int $inicio, Closure $luego): void
-    {
-        $fibra = new Fiber(fn() => $this->contestar($peticion, $inicio));
-        $this->servidor->llevar($fibra, $fibra->start(), $luego);
     }
 
     protected function contestar(Peticion $peticion, int $inicio): array

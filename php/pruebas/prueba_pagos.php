@@ -308,29 +308,22 @@ function prueba_pag_021_la_misma_clave_con_otra_huella_es_422(): void
     igual(1, $cobros, 'PAG-021');
 }
 
-function prueba_pag_022_la_misma_clave_en_curso_es_409_entre_conexiones_y_flujos(): void
+function prueba_pag_022_la_misma_clave_por_otra_conexion_espera_y_recibe_la_repeticion(): void
 {
     $servidor = conforme();
     try {
         $puerto = $servidor[1];
         $clave = 'cero-' . bin2hex(random_bytes(8));
-        $cuerpo = '{"monto":40,"espera":800}';
+        $cuerpo = '{"monto":40,"espera":500}';
         $pedido = "POST /pagos/cobro HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer a\r\nIdempotency-Key: $clave\r\nContent-Length: " . strlen($cuerpo) . "\r\n\r\n$cuerpo";
         $primera = conectar($puerto);
         fwrite($primera, $pedido);
-        usleep(200000);
-        $durante = hablar($puerto, $pedido);
-        cierto(str_starts_with($durante, 'HTTP/1.1 409'), "PAG-022: otra conexión durante la primera: $durante");
-        $salida = stream_get_contents($primera);
-        cierto(str_starts_with($salida, 'HTTP/1.1 200'), "PAG-022: la primera termina: $salida");
-        cierto(str_contains(hablar($puerto, $pedido), "Idempotent-Replayed: true"), 'PAG-022: después, la repetición');
-        $clave = 'cero-' . bin2hex(random_bytes(8));
-        $url = "http://127.0.0.1:$puerto/pagos/cobro";
-        $orden = ['curl', '-s', '--http2-prior-knowledge', '--parallel', '-o', '/dev/null', '-o', '/dev/null', '-w', '%{http_code}\n',
-            '-H', "Idempotency-Key: $clave", '-H', 'Authorization: Bearer a', '--data', $cuerpo, $url, $url];
-        $estados = preg_split('/\s+/', trim((string) shell_exec(implode(' ', array_map('escapeshellarg', $orden)))));
-        sort($estados);
-        igual(['200', '409'], $estados, 'PAG-022: dos flujos HTTP/2 de la misma conexión');
+        usleep(100000);
+        $segunda = hablar($puerto, $pedido);
+        cierto(str_starts_with(stream_get_contents($primera), 'HTTP/1.1 200'), 'PAG-022: la primera termina');
+        cierto(str_starts_with($segunda, 'HTTP/1.1 200') && str_contains($segunda, 'Idempotent-Replayed: true'), "PAG-022: la segunda recibe la repetición: $segunda");
+        $cuenta = json_decode(explode("\r\n\r\n", hablar($puerto, "GET /pagos/cuenta HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"), 2)[1]);
+        igual(1, $cuenta->cobros, 'PAG-022: la acción corrió una vez');
     } finally {
         parar($servidor);
     }
@@ -345,10 +338,14 @@ function prueba_pag_023_la_clave_vale_dentro_de_la_identidad(): void
     igual(null, cabecera($b, 'Idempotent-Replayed'), 'PAG-023: otro Authorization');
     $c = cobrar_a($servidor, 'k', '{"monto":50}', 'Bearer a', 'POST', [['Cookie', 'cero_sid=' . str_repeat('a', 64)]]);
     igual(null, cabecera($c, 'Idempotent-Replayed'), 'PAG-023: otra cookie de sesión');
-    igual(3, $cobros, 'PAG-023');
+    $d = cobrar_a($servidor, 'k', '{"monto":50}', 'Bearer a', 'POST', [['Cookie', 'preferencia=1'], ['Cookie', 'cero_sid=' . str_repeat('b', 64)]]);
+    igual(null, cabecera($d, 'Idempotent-Replayed'), 'PAG-023: la sesión cuenta aunque llegue en otro campo Cookie');
+    $e = cobrar_a($servidor, 'k', '{"monto":50}', 'Bearer a', 'POST', [['Cookie', 'preferencia=1'], ['Cookie', 'cero_sid=' . str_repeat('b', 64)]]);
+    igual('true', cabecera($e, 'Idempotent-Replayed'), 'PAG-023: la misma identidad repite');
+    igual(4, $cobros, 'PAG-023');
 }
 
-function prueba_pag_024_un_5xx_libera_la_clave_y_un_rechazo_no_la_gasta(): void
+function prueba_pag_024_un_5xx_libera_la_clave_y_lo_que_da_la_accion_la_gasta(): void
 {
     $cobros = 0;
     $servidor = con_cobros($cobros);
@@ -356,10 +353,23 @@ function prueba_pag_024_un_5xx_libera_la_clave_y_un_rechazo_no_la_gasta(): void
     igual(500, cobrar_a($servidor, 'k', '{"monto":60,"falla":true}')->estado, 'PAG-024: otra vez');
     igual(2, $cobros, 'PAG-024: corrió las dos veces');
     igual(400, cobrar_a($servidor, 'j', '{no es json')->estado, 'PAG-024: JSON roto');
-    igual(200, cobrar_a($servidor, 'j', '{"monto":70}')->estado, 'PAG-024: la clave no se gastó');
-    $csrf = con_cobros($cobros)->csrf(new Csrf());
-    igual(403, cobrar_a($csrf, 'h', '{"monto":1}')->estado, 'PAG-024: un 403 de CSRF');
-    igual(403, cobrar_a($csrf, 'h', '{"monto":2}')->estado, 'PAG-024: no deja la clave tomada');
+    igual('true', cabecera(cobrar_a($servidor, 'j', '{no es json'), 'Idempotent-Replayed'), 'PAG-024: el 400 de la acción se guarda');
+    igual(422, cobrar_a($servidor, 'j', '{"monto":70}')->estado, 'PAG-024: y gasta la clave');
+    $veces = 0;
+    $pago = servidor()->registro(fn() => null)->idempotente()->post('/pago', function () use (&$veces) {
+        $veces++;
+        throw new Rechazo(402, 'cobrado, pero sin saldo para el envío');
+    });
+    foreach ([1, 2, 3] as $_) {
+        igual(402, pedir($pago, 'POST', '/pago', [['Idempotency-Key', 'cobro-402']], '{}')->estado, 'PAG-024: un Rechazo de la acción');
+    }
+    igual(1, $veces, 'PAG-024: un Rechazo después de cobrar no vuelve a cobrar');
+    $csrf = con_cobros($cobros)->csrf(new Csrf(['/libre']));
+    igual(403, cobrar_a($csrf, 'h', '{"monto":1}')->estado, 'PAG-024: un 403 de CSRF, antes de la acción');
+    $claves = new MemoriaDeClaves();
+    $antes = con_cobros($cobros, $claves)->csrf(new Csrf());
+    cobrar_a($antes, 'h', '{"monto":1}');
+    igual(null, $claves->tomar(hash('sha256', "Bearer a\n\nh"), 'x', microtime(true)), 'PAG-024: el 403 no tomó la clave');
 }
 
 function prueba_pag_025_lo_guardado_dura_24_h(): void
@@ -405,6 +415,8 @@ function prueba_pag_027_lleno_es_503_sin_olvidar_claves_vivas(): void
     igual('true', cabecera(cobrar_a($servidor, 'a', '{"monto":1}'), 'Idempotent-Replayed'), 'PAG-027: la vieja sigue');
     igual(2, $cobros, 'PAG-027');
     lanza(Rechazo::class, fn() => (new MemoriaDeClaves(tope: 10))->tomar('k', 'h', 1.0), 'PAG-027: tope de octetos');
+    igual(503, cobrar_a($servidor, 'd', '{"monto":1}')->estado, 'PAG-027');
+    igual(2, $cobros, 'PAG-027: lleno, la acción no corre');
 }
 
 function prueba_pag_028_ni_firmas_ni_credenciales_ni_cuerpos_en_el_log(): void
@@ -453,4 +465,75 @@ function prueba_pag_030_una_respuesta_de_mas_de_1_mib_no_se_guarda_y_la_clave_qu
     igual(409, $pedir()->estado, 'PAG-030: repetirla da 409');
     igual(1, $veces, 'PAG-030: la acción no corre dos veces');
     cierto(str_contains($log, 'no se guarda') && !str_contains($log, 'clave-grande'), "PAG-030: aviso en el log sin la clave: $log");
+}
+
+function prueba_pag_026_en_curso_vence_pronto_y_lo_vencido_no_se_repite(): void
+{
+    $archivo = tempnam(sys_get_temp_dir(), 'cero-claves-');
+    register_shutdown_function(fn() => array_map(fn($f) => @unlink($f), [$archivo, "$archivo-wal", "$archivo-shm"]));
+    $tabla = new TablaDeClaves($archivo);
+    $t = 1000.0;
+    igual(null, $tabla->tomar('caida', 'h', $t), 'PAG-026');
+    igual(['h', null], $tabla->tomar('caida', 'h', $t + 60), 'PAG-026: en curso');
+    igual(null, $tabla->tomar('caida', 'h', $t + 3600), 'PAG-026: una caída no bloquea la clave 24 h');
+    $tabla->guardar('caida', [200, [], 'hecho'], $t + 3600 + VIGENCIA);
+    igual(['h', [200, [], 'hecho']], $tabla->tomar('caida', 'h', $t + 7200), 'PAG-025: guardada dura 24 h');
+    igual(null, $tabla->tomar('caida', 'h', $t + 3600 + VIGENCIA + 1), 'PAG-025: vencida no se repite aunque nadie la haya barrido');
+    $memoria = new MemoriaDeClaves();
+    igual(null, $memoria->tomar('caida', 'h', $t), 'PAG-026');
+    igual(null, $memoria->tomar('caida', 'h', $t + 3600), 'PAG-026: también en memoria');
+}
+
+function prueba_pag_021_la_huella_no_confunde_camino_y_consulta(): void
+{
+    $cobros = 0;
+    $servidor = con_cobros($cobros)->post('/cobro/x', fn() => 'otra');
+    pedir($servidor, 'POST', '/cobro?a=1', [['Idempotency-Key', 'h']], '{"monto":1}');
+    igual(422, pedir($servidor, 'POST', '/cobro/x', [['Idempotency-Key', 'h']], '{"monto":1}')->estado, 'PAG-021: otro camino');
+}
+
+function prueba_pag_011_el_tope_vale_para_el_patron_del_aviso(): void
+{
+    $servidor = servidor()->registro(fn() => null)->aviso('/avisos/{proveedor}', SECRETO_PRUEBA, fn(string $proveedor) => $proveedor, tope: 100);
+    $salida = hablarle($servidor, "POST /avisos/culqi HTTP/1.1\r\nHost: x\r\nContent-Length: 101\r\n\r\n");
+    cierto(str_starts_with($salida, 'HTTP/1.1 413'), "PAG-011: $salida");
+    $cuerpo = '{"id":"evt"}';
+    igual('culqi', avisar_a_camino($servidor, '/avisos/culqi', $cuerpo)->cuerpo, 'PAG-011: debajo del tope pasa');
+}
+
+function avisar_a_camino(Servidor $servidor, string $camino, string $cuerpo): Respuesta
+{
+    return pedir($servidor, 'POST', $camino, [['Firma', firmar($cuerpo)]], $cuerpo);
+}
+
+function prueba_pag_031_si_la_respuesta_no_se_puede_formar_la_clave_queda_usada(): void
+{
+    $veces = 0;
+    $servidor = servidor()->registro(fn() => null)->idempotente()->post('/nan', function () use (&$veces) {
+        $veces++;
+        return ['monto' => NAN];
+    });
+    igual(500, pedir($servidor, 'POST', '/nan', [['Idempotency-Key', 'n']], '{}')->estado, 'PAG-031');
+    igual(409, pedir($servidor, 'POST', '/nan', [['Idempotency-Key', 'n']], '{}')->estado, 'PAG-031: repetirla da 409');
+    igual(1, $veces, 'PAG-031: la acción no vuelve a correr');
+}
+
+function prueba_pag_032_un_aviso_no_pasa_por_idempotente(): void
+{
+    $hechos = [];
+    $servidor = con_avisos($hechos)->idempotente();
+    $cuerpo = evento_de_prueba();
+    igual(401, avisar_a($servidor, $cuerpo, 't=' . time() . ',v1=' . str_repeat('0', 64), [['Idempotency-Key', 'k']])->estado, 'PAG-032');
+    $r = avisar_a($servidor, $cuerpo, null, [['Idempotency-Key', 'k']]);
+    igual(200, $r->estado, 'PAG-032: el 401 no quedó guardado');
+    igual(null, cabecera($r, 'Idempotent-Replayed'), 'PAG-032');
+}
+
+function prueba_pag_033_set_cookie_no_se_guarda_ni_se_repite(): void
+{
+    $servidor = servidor()->registro(fn() => null)->idempotente()
+        ->post('/galleta', fn() => new Respuesta(200, [['Set-Cookie', 'preferencia=1'], ['Content-Type', 'text/plain']], 'hecho'));
+    igual('preferencia=1', cabecera(pedir($servidor, 'POST', '/galleta', [['Idempotency-Key', 'g']], ''), 'Set-Cookie'), 'PAG-033: la primera lo lleva');
+    $r = pedir($servidor, 'POST', '/galleta', [['Idempotency-Key', 'g']], '');
+    igual(['true', null], [cabecera($r, 'Idempotent-Replayed'), cabecera($r, 'Set-Cookie')], 'PAG-033: la repetición sale sin él');
 }

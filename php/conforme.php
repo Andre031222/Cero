@@ -10,7 +10,7 @@ use Cero\Rechazo;
 use Cero\Registro;
 use Cero\Respuesta;
 use Cero\Salud;
-use function Cero\{esperar, json, servidor};
+use function Cero\{json, servidor, token_csrf};
 
 const IGNORADAS = ['/salud', '/metricas', '/control'];
 const SECRETO_DE_AVISOS = 'cero-conformidad-pagos-no-es-un-secreto';
@@ -59,20 +59,26 @@ $servidor = servidor()
         if (($evento->tipo ?? null) === 'falla') {
             throw new RuntimeException('el aviso falla a propósito');
         }
+        usleep((int) ($evento->espera ?? 0) * 1000);
         $cuentas['avisos']++;
         return json(['id' => $evento->id ?? null]);
     })
     ->post('/pagos/cobro', function (Peticion $p) use (&$cuentas) {
         $cobro = $p->json();
         $numero = ++$cuentas['cobros'];
-        if (isset($cobro->espera)) {
-            esperar($cobro->espera / 1000);
-        }
+        usleep((int) ($cobro->espera ?? 0) * 1000);
         if (!empty($cobro->falla)) {
             throw new RuntimeException('el cobro falla a propósito');
         }
-        return json(['cobro' => $numero, 'monto' => $cobro->monto ?? null]);
+        return ['cobro' => $numero, 'monto' => $cobro->monto ?? null, 'nota' => empty($cobro->irrepresentable) ? null : NAN];
     })
+    ->usar(function (Peticion $p, callable $siguiente) {
+        if ($p->camino === '/pagos/protegido') {
+            token_csrf($p->abrirSesion());
+        }
+        return $siguiente($p);
+    })
+    ->post('/pagos/protegido', fn() => ['protegido' => true])
     ->get('/pagos/cuenta', function () use (&$cuentas) {
         return json($cuentas);
     })

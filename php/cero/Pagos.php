@@ -3,7 +3,6 @@
 namespace Cero;
 
 use Closure;
-use Fiber;
 use InvalidArgumentException;
 use JsonException;
 use PDO;
@@ -14,6 +13,7 @@ use Throwable;
 const TOLERANCIA = 300;
 const TOPE_AVISO = 1 << 20;
 const VIGENCIA = 86400;
+const EN_CURSO = 300;
 const TOPE_GUARDADA = 1 << 20;
 const NO_FIRMADO = 'firma no válida';
 
@@ -141,16 +141,16 @@ final class Idempotencia
 
     public function correr(Peticion $peticion, Closure $accion): Respuesta
     {
-        $valores = $peticion->todas('idempotency-key');
-        if (!$valores || !in_array($peticion->verbo, ['POST', 'PATCH'], true)) {
-            return $accion();
+        $valores = in_array($peticion->verbo, ['POST', 'PATCH'], true) ? $peticion->todas('idempotency-key') : [];
+        if (!$valores) {
+            return respuesta($accion());
         }
         $clave = count($valores) === 1 ? clave_idempotente($valores[0]) : null;
         if ($clave === null) {
             return texto('Idempotency-Key va una sola vez, con 1 a 255 caracteres de A-Z a-z 0-9 - _ . :', 400);
         }
         $id = hash('sha256', implode("\n", [$peticion->cabecera('authorization') ?? '', id_de_cookie($peticion->todas('cookie')) ?? '', $clave]));
-        $huella = hash('sha256', "{$peticion->verbo} {$peticion->camino}?{$peticion->consulta} " . hash('sha256', $peticion->cuerpo));
+        $huella = hash('sha256', implode("\n", [$peticion->verbo, $peticion->camino, $peticion->consulta, hash('sha256', $peticion->cuerpo)]));
         try {
             $visto = $this->claves->tomar($id, $huella, microtime(true));
         } catch (Rechazo $rechazo) {
@@ -160,9 +160,21 @@ final class Idempotencia
             return repetida($visto, $huella);
         }
         try {
-            $respuesta = $accion();
+            $valor = $accion();
+        } catch (Rechazo $rechazo) {
+            if ($rechazo->estado >= 500) {
+                $this->claves->soltar($id);
+                throw $rechazo;
+            }
+            $valor = texto($rechazo->motivo, $rechazo->estado);
         } catch (Throwable $fallo) {
             $this->claves->soltar($id);
+            throw $fallo;
+        }
+        try {
+            $respuesta = respuesta($valor);
+        } catch (Throwable $fallo) {
+            $this->claves->guardar($id, [0, [], ''], microtime(true) + VIGENCIA);
             throw $fallo;
         }
         if ($respuesta->estado >= 500) {
@@ -197,7 +209,7 @@ function repetida(array $visto, string $huella): Respuesta
     }
     [$estado, $cabeceras, $cuerpo] = $guardada;
     if ($estado === 0) {
-        return texto('la primera respuesta con esta Idempotency-Key no se pudo guardar', 409);
+        return texto('la primera respuesta con esta Idempotency-Key no se pudo guardar; la acción no se repite', 409);
     }
     return new Respuesta($estado, [...$cabeceras, ['Idempotent-Replayed', 'true']], $cuerpo);
 }
@@ -224,7 +236,7 @@ final class MemoriaDeClaves implements Claves
         if (count($this->filas) >= $this->maximo || $this->octetos + FILA > $this->tope) {
             throw new Rechazo(503, 'el almacén de idempotencia está lleno');
         }
-        $this->poner($clave, [$huella, null, $ahora + VIGENCIA, FILA]);
+        $this->poner($clave, [$huella, null, $ahora + EN_CURSO, FILA]);
         return null;
     }
 
@@ -288,7 +300,8 @@ final class TablaDeClaves implements Claves
         $this->base->exec('BEGIN IMMEDIATE');
         try {
             $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE rowid IN (SELECT rowid FROM \"$this->tabla\" WHERE vence < ? LIMIT " . LOTE . ')', [$ahora]);
-            $nueva = $this->ejecutar("INSERT OR IGNORE INTO \"$this->tabla\" VALUES (?, ?, NULL, ?)", [$clave, $huella, $ahora + VIGENCIA])->rowCount() === 1;
+            $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE clave = ? AND vence < ?", [$clave, $ahora]);
+            $nueva = $this->ejecutar("INSERT OR IGNORE INTO \"$this->tabla\" VALUES (?, ?, NULL, ?)", [$clave, $huella, $ahora + EN_CURSO])->rowCount() === 1;
             $fila = $nueva ? false : $this->ejecutar("SELECT huella, respuesta FROM \"$this->tabla\" WHERE clave = ?", [$clave])->fetch(PDO::FETCH_NUM);
             $this->base->exec('COMMIT');
         } catch (Throwable $fallo) {
@@ -317,13 +330,4 @@ final class TablaDeClaves implements Claves
         $sentencia->execute($valores);
         return $sentencia;
     }
-}
-
-function esperar(float $segundos): void
-{
-    if (Fiber::getCurrent() === null) {
-        usleep((int) ($segundos * 1e6));
-        return;
-    }
-    Fiber::suspend(reloj() + $segundos);
 }

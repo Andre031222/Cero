@@ -29,7 +29,7 @@ final class Conexion extends Enlace
         if ($this->cerrando) {
             return $this->cortada;
         }
-        return $this->fase !== 'accion' && !($this->fase === 'espera' && $this->pendiente());
+        return !($this->fase === 'espera' && $this->pendiente());
     }
 
     public function recibir(string $datos, float $ahora): void
@@ -96,7 +96,7 @@ final class Conexion extends Enlace
     private function avanzar(float $ahora): void
     {
         try {
-            while (!$this->cerrando && $this->fase !== 'accion') {
+            while (!$this->cerrando) {
                 if ($this->fase === 'espera') {
                     if ($this->pendiente() || $this->entrada === '') {
                         return;
@@ -136,8 +136,8 @@ final class Conexion extends Enlace
         [$this->peticion, $usados] = $leida;
         $this->inicio = hrtime(true);
         $this->entrada = substr($this->entrada, $usados);
-        $this->forma = encuadre($this->peticion, $this->servidor->limite($this->peticion->camino));
-        $this->trozos = $this->forma === 'chunked' ? new Trozos($this->servidor->limite($this->peticion->camino)) : null;
+        $this->forma = encuadre($this->peticion, $this->servidor->limite($this->peticion->verbo, $this->peticion->camino));
+        $this->trozos = $this->forma === 'chunked' ? new Trozos($this->servidor->limite($this->peticion->verbo, $this->peticion->camino)) : null;
         $this->fase = 'cuerpo';
         $this->limiteLectura = $ahora + $this->servidor->plazoCuerpo;
         $expect = $this->peticion->cabecera('expect');
@@ -188,23 +188,7 @@ final class Conexion extends Enlace
         }
         $seguir = $peticion->persistente() && (!$this->servidor->parando() || $this->entrada !== '');
         $modo = !$seguir ? 'close' : ($peticion->version === 'HTTP/1.0' ? 'keep-alive' : null);
-        $this->fase = 'accion';
-        $this->enFibra($peticion, $this->inicio, function (array $hecho, bool $tarde) use ($peticion, $seguir, $modo, $ahora) {
-            if (!$this->cerrada) {
-                $ahora = $tarde ? reloj() : $ahora;
-                $this->entregar($peticion, $hecho, $seguir, $modo, $ahora);
-                if ($tarde) {
-                    $this->avanzar($ahora);
-                    $this->cuadrar();
-                }
-            }
-        });
-    }
-
-    private function entregar(Peticion $peticion, array $hecho, bool $seguir, ?string $modo, float $ahora): void
-    {
-        $this->fase = 'espera';
-        [$respuesta, $cuerpo, $sana] = $hecho;
+        [$respuesta, $cuerpo, $sana] = $this->contestar($peticion, $this->inicio);
         if ($peticion->canal?->tomar($respuesta, $this->porcion(PHP_INT_MAX), $this->entrada, $ahora)) {
             $this->relevar($peticion->canal);
             return;

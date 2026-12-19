@@ -19,6 +19,7 @@ final class Flujo
     public ?string $malformado = null;
     public ?int $por = PROTOCOLO;
     public ?int $declarado = null;
+    public int $tope = CUERPO;
     public array $campos = [];
     public int $peso = 0;
     public string $cuerpo = '';
@@ -221,7 +222,7 @@ final class Http2 extends Enlace
             foreach ($this->flujos as $id => $flujo) {
                 if ($ahora >= $flujo->limite) {
                     $flujo->respuesta === null ? $this->rehusar($id, 408) : $this->cancelar($id, CANCELADO);
-                } elseif ($flujo->respuesta !== null || $flujo->remoto) {
+                } elseif ($flujo->respuesta !== null) {
                     $enMarcha = true;
                 }
             }
@@ -603,6 +604,8 @@ final class Http2 extends Enlace
             $this->cortar($id, PROTOCOLO);
             return;
         }
+        $pseudo = array_column($campos, 1, 0);
+        $flujo->tope = $this->servidor->limite($pseudo[':method'] ?? '', strtok($pseudo[':path'] ?? '/', '?'));
         $flujo->cabeceras = true;
         $peso = array_sum(array_map(fn($c) => strlen($c[0]) + strlen($c[1]) + COSTE_CAMPO, $campos));
         if (!$this->cabe($peso)) {
@@ -615,7 +618,7 @@ final class Http2 extends Enlace
         $flujo->declarado = $declarado;
         if ($bloque->fin) {
             $this->completo($id, $flujo);
-        } elseif ($declarado !== null && $declarado > $this->servidor->limiteCuerpo) {
+        } elseif ($declarado !== null && $declarado > $flujo->tope) {
             $this->rehusar($id, 413);
         } else {
             $flujo->limite = $this->ahora + $this->servidor->plazoCuerpo;
@@ -676,7 +679,7 @@ final class Http2 extends Enlace
             $this->cortar($id, PROTOCOLO);
             return;
         }
-        if ($total > $this->servidor->limiteCuerpo) {
+        if ($total > $flujo->tope) {
             $this->rehusar($id, 413);
             return;
         }
@@ -754,41 +757,14 @@ final class Http2 extends Enlace
         if ($peticion instanceof Rechazo) {
             $respuesta = $this->rechazada($peticion, $inicio);
             $cuerpo = $respuesta->cuerpo;
-            $this->entregar($id, $respuesta, $cuerpo);
-            return;
-        }
-        $this->enFibra($peticion, $inicio, function (array $hecho, bool $tarde) use ($id, $peticion) {
-            if ($this->cerrada || $this->cerrando || !isset($this->flujos[$id])) {
+        } else {
+            [$respuesta, $cuerpo] = $this->contestar($peticion, $inicio);
+            if ($peticion->canal instanceof Eventos && $peticion->canal->propia($respuesta)) {
+                $this->cabezas($id, campos_h2($respuesta, false), false);
+                $this->abrirEventos($id, $peticion->canal);
                 return;
             }
-            [$respuesta, $cuerpo] = $hecho;
-            if (!$tarde) {
-                $this->contestado($id, $peticion, $respuesta, $cuerpo);
-                return;
-            }
-            $this->ahora = reloj();
-            try {
-                $this->contestado($id, $peticion, $respuesta, $cuerpo);
-                $this->repartir();
-            } catch (FalloH2 $fallo) {
-                $this->romper($fallo->codigo);
-            }
-            $this->cuadrar();
-        });
-    }
-
-    private function contestado(int $id, Peticion $peticion, Respuesta $respuesta, string|Tramo $cuerpo): void
-    {
-        if ($peticion->canal instanceof Eventos && $peticion->canal->propia($respuesta)) {
-            $this->cabezas($id, campos_h2($respuesta, false), false);
-            $this->abrirEventos($id, $peticion->canal);
-            return;
         }
-        $this->entregar($id, $respuesta, $cuerpo);
-    }
-
-    private function entregar(int $id, Respuesta $respuesta, string|Tramo $cuerpo): void
-    {
         $retenido = en_memoria($cuerpo);
         if ($retenido > 0 && $this->retenido > 0 && $this->retenido + $retenido > $this->servidor->respuestasEnVuelo) {
             throw new FalloH2(CALMA, 'las respuestas en vuelo pasan del presupuesto de la conexión');
