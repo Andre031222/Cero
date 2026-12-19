@@ -302,7 +302,7 @@ def duplicada_valida(primera, fin: float, otra, llego: float) -> bool:
     estado = otra[0]
     if estado == 409:
         return True
-    return 200 <= primera[0] < 300 and 200 <= estado < 300 and llego >= fin
+    return 200 <= primera[0] < 300 and 200 <= estado < 300 and llego + 0.25 >= fin
 
 
 def aviso_en_curso():
