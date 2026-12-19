@@ -31,9 +31,12 @@ final class Dispatcher implements Handler {
 
     private final Handler fallback;
 
+    private final Idempotente idempotente;
+
     Dispatcher(Router router, Registry registry, List<Middleware> middleware,
                Authenticator authenticator, Messages messages,
-               Handler fallback) {
+               Handler fallback, Idempotencia idempotencia) {
+        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia);
         this.messages = messages;
         this.fallback = fallback;
         this.router = router;
@@ -79,7 +82,8 @@ final class Dispatcher implements Handler {
                 fallback.handle(ctx.request(), ctx.response());
                 return null;
             }
-            Object outcome = invoke(ctx.route(), ctx);
+            Object outcome = idempotente == null ? invoke(ctx.route(), ctx)
+                    : idempotente.atender(ctx, contexto -> invoke(contexto.route(), contexto));
             render(outcome, ctx);
             return outcome;
         };
@@ -149,7 +153,7 @@ final class Dispatcher implements Handler {
         }
     }
 
-    private static Result asResult(Object outcome) {
+    static Result asResult(Object outcome) {
         return switch (outcome) {
             case null -> Result.noContent();
             case Result result -> result;

@@ -186,6 +186,10 @@ final class OutgoingResponse implements Response {
         return committed;
     }
 
+    boolean rechazaCuerpo() {
+        return status == 413 && request != null && !request.bodyDrained();
+    }
+
     void keepAlive(boolean value) {
         keepAlive = value;
     }
@@ -257,6 +261,9 @@ final class OutgoingResponse implements Response {
         if (encoding != null) {
             head.put("Content-Encoding: ").put(encoding).crlf();
             head.put("Vary: Accept-Encoding").crlf();
+        }
+        if (rechazaCuerpo()) {
+            keepAlive = false;
         }
         head.put("Connection: ").put(keepAlive ? "keep-alive" : "close").crlf();
 

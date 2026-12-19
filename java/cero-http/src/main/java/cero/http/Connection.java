@@ -135,6 +135,10 @@ final class Connection implements Runnable, Watchdog.Vigilada {
             if (!guarded(request, response, out) || response.upgraded()) {
                 return;
             }
+            if (response.rechazaCuerpo()) {
+                despedir();
+                return;
+            }
             if (!keepAlive || !drain(request)) {
                 return;
             }
@@ -235,6 +239,25 @@ final class Connection implements Runnable, Watchdog.Vigilada {
                 socket.setSoLinger(true, 0);
             }
             socket.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void despedir() {
+        if (socket instanceof SSLSocket) {
+            return;
+        }
+        try {
+            socket.shutdownOutput();
+            socket.setSoTimeout(500);
+            var entrada = socket.getInputStream();
+            byte[] descarte = new byte[8_192];
+            long resto = context.options().maxBodyBytes();
+            long fin = System.nanoTime() + 2_000_000_000L;
+            int leidos;
+            while (resto > 0 && System.nanoTime() < fin && (leidos = entrada.read(descarte)) >= 0) {
+                resto -= leidos;
+            }
         } catch (IOException ignored) {
         }
     }

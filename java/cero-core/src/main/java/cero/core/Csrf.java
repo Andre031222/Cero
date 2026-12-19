@@ -46,7 +46,8 @@ public final class Csrf implements Middleware {
 
     @Override
     public Object handle(Context context, Chain chain) throws Exception {
-        if (safe(context.method()) || exempted(context.path())) {
+        if (safe(context.method()) || exempted(context.path())
+                || context.routed() && context.route().endpoint() instanceof Aviso) {
             return chain.proceed(context);
         }
         if (context.routed() && context.route().action() != null

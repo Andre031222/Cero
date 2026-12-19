@@ -7,6 +7,7 @@ import cero.http.Request;
 import cero.http.Response;
 import cero.http.Session;
 
+import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.util.HashMap;
 import java.util.List;
@@ -20,6 +21,7 @@ public final class Context {
     private final RouteEntry route;
     private final boolean methodNotAllowed;
     private Map<String, Object> attributes;
+    private byte[] cuerpo;
 
     private Principal principal;
     private Messages messages;
@@ -139,17 +141,20 @@ public final class Context {
     }
 
     public String bodyText() {
-        return request.bodyText();
+        return cuerpo == null ? request.bodyText() : new String(cuerpo, StandardCharsets.UTF_8);
     }
 
     public byte[] bodyBytes() {
-        return request.bodyBytes();
+        return cuerpo == null ? request.bodyBytes() : cuerpo;
+    }
+
+    void cuerpo(byte[] leido) {
+        cuerpo = leido;
     }
 
     public Object json() {
-        String cuerpo = request.bodyText();
         try {
-            return Json.read(cuerpo);
+            return Json.read(bodyText());
         } catch (IllegalArgumentException malFormado) {
             throw new HttpException(400, "el cuerpo no es JSON: " + malFormado.getMessage(), malFormado);
         }

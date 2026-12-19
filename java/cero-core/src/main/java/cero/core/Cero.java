@@ -24,6 +24,7 @@ public final class Cero {
     private boolean hostSet;
     private Handler fallback;
     private boolean banner = true;
+    private Idempotencia idempotencia;
 
     private Cero() {
     }
@@ -101,6 +102,24 @@ public final class Cero {
         return this;
     }
 
+    public Cero aviso(String camino, String secreto, Endpoint accion) {
+        return aviso(camino, Firma.de(secreto), accion);
+    }
+
+    public Cero aviso(String camino, Firma firma, Endpoint accion) {
+        router.post(camino, new Aviso(firma, accion));
+        return this;
+    }
+
+    public Cero idempotente() {
+        return idempotente(Idempotencia.enMemoria());
+    }
+
+    public Cero idempotente(Idempotencia almacen) {
+        idempotencia = almacen;
+        return this;
+    }
+
     @Deprecated(since = "0.9.0")
     public Cero routes(Consumer<Router> definition) {
         definition.accept(router);
@@ -166,7 +185,7 @@ public final class Cero {
     }
 
     public Handler handler() {
-        return new Dispatcher(router, registry, middleware, authenticator, messages, fallback);
+        return new Dispatcher(router, registry, middleware, authenticator, messages, fallback, idempotencia);
     }
 
     public void listen() {
