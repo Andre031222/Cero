@@ -328,10 +328,20 @@ class Idempotencia(Base):
         self.assertIn("retry-after", cabeceras(lleno))
         repetida = app.responder(peticion("POST", "/x", ("Idempotency-Key", "a")))
         self.assertEqual(cabeceras(repetida)["idempotent-replayed"], "true")
-        pequeno = Claves(octetos=10)
-        pequeno.reservar("k", "h")
-        self.assertFalse(pequeno.guardar("k", "h", Respuesta(200, [], b"x" * 20)))
-        self.assertEqual(pequeno.reservar("k", "h"), ("h", "no cabe"))
+
+    def test_pag_027_sin_octetos_libres_es_503_antes_de_la_accion(self):
+        corridas = []
+        app = Servidor(registro=Registro(self.lineas.append)).idempotente(Claves(octetos=(1 << 20) + 100)) \
+            .post("/x", lambda p: corridas.append(time.sleep(0.3)) or "x")
+        hilo = threading.Thread(target=app.responder, args=(peticion("POST", "/x", ("Idempotency-Key", "a")),))
+        hilo.start()
+        time.sleep(0.1)
+        lleno = app.responder(peticion("POST", "/x", ("Idempotency-Key", "b")))
+        hilo.join()
+        self.assertEqual((lleno.estado, len(corridas)), (503, 1))
+        self.assertIn("retry-after", cabeceras(lleno))
+        self.assertEqual(app.responder(peticion("POST", "/x", ("Idempotency-Key", "c"))).estado, 200)
+        self.assertEqual(self.lineas, [])
 
     def test_pag_030_una_respuesta_que_no_cabe_se_entrega_y_la_clave_queda_usada(self):
         primera = self.app.responder(peticion("POST", "/enorme", ("Idempotency-Key", "k")))
@@ -341,6 +351,64 @@ class Idempotencia(Base):
         self.assertIn(b"no se pudo guardar", segunda.cuerpo)
         self.assertIn("AVISO", "\n".join(self.lineas))
         self.assertNotIn("k\n", "\n".join(self.lineas))
+
+
+class Revision(Base):
+
+    def test_pag_024_una_respuesta_imposible_tras_la_accion_no_libera_la_clave(self):
+        cobros = []
+        app = Servidor(registro=Registro(self.lineas.append)).idempotente() \
+            .post("/x", lambda p: cobros.append(1) or {"monto": float("nan")})
+        estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(3)]
+        self.assertEqual((estados, len(cobros)), ([500, 409, 409], 1))
+        roto = Servidor(registro=Registro(self.lineas.append)).idempotente() \
+            .post("/x", lambda p: cobros.append(1) or Respuesta(200, [], None))
+        estados = [roto.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
+        self.assertEqual((estados, len(cobros)), ([500, 409], 2))
+
+    def test_pag_009_pag_013_un_aviso_repetido_en_curso_es_409_y_no_se_pierde(self):
+        entrar, salir = threading.Event(), threading.Event()
+
+        def lenta(p):
+            entrar.set()
+            salir.wait(5)
+            raise RuntimeError("falla a propósito")
+        app = Servidor(registro=Registro(self.lineas.append)).aviso("/aviso", SECRETO, lenta)
+        cuerpo = evento()
+        firma = firmar(cuerpo)
+        pedir_aviso = lambda: app.responder(peticion("POST", "/aviso", ("Firma", firma), cuerpo=cuerpo))
+        primera = []
+        hilo = threading.Thread(target=lambda: primera.append(pedir_aviso()))
+        hilo.start()
+        entrar.wait(5)
+        self.assertEqual(pedir_aviso().estado, 409)
+        salir.set()
+        hilo.join()
+        self.assertEqual(primera[0].estado, 500)
+        self.assertEqual(pedir_aviso().estado, 500)
+
+    def test_pag_014_un_aviso_no_pasa_por_la_idempotencia(self):
+        cuerpo = evento()
+        clave = ("Idempotency-Key", "k")
+        malo = self.app.responder(peticion("POST", "/aviso", ("Firma", "t=1,v1=" + "0" * 64), clave, cuerpo=cuerpo))
+        bueno = self.app.responder(peticion("POST", "/aviso", ("Firma", firmar(cuerpo)), clave, cuerpo=cuerpo))
+        self.assertEqual((malo.estado, bueno.estado), (401, 200))
+
+    def test_pag_020_la_repeticion_no_lleva_set_cookie(self):
+        app = Servidor().idempotente().post("/x", lambda p: Respuesta(200, [("Set-Cookie", "a=1")], b"x"))
+        primera = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        segunda = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        self.assertIn("set-cookie", cabeceras(primera))
+        self.assertNotIn("set-cookie", cabeceras(segunda))
+        self.assertEqual(cabeceras(segunda)["idempotent-replayed"], "true")
+
+    def test_pag_023_dos_cabeceras_cookie_dan_la_misma_identidad(self):
+        sid = "cero_sid=" + "a" * 64
+        self.cobrar("k", {"monto": 5}, "", "POST", "/cobro", ("Cookie", "x=1; " + sid))
+        dos = self.cobrar("k", {"monto": 5}, "", "POST", "/cobro", ("Cookie", "x=1"), ("Cookie", sid))
+        otra = self.cobrar("k", {"monto": 5}, "", "POST", "/cobro", ("Cookie", "x=1"))
+        self.assertEqual(cabeceras(dos)["idempotent-replayed"], "true")
+        self.assertNotIn("idempotent-replayed", cabeceras(otra))
 
 
 class Red(unittest.TestCase):
@@ -368,7 +436,7 @@ class Red(unittest.TestCase):
         self.assertEqual(estado, 413)
         self.assertLess(time.monotonic() - inicio, 3)
 
-    def test_pag_001_pag_011_pag_020_en_http2(self):
+    def test_pag_001_pag_011_pag_020_pag_023_en_http2(self):
         c = Cliente(self.app.puerto)
         self.addCleanup(c.cerrar)
         cuerpo = evento()
@@ -385,7 +453,14 @@ class Red(unittest.TestCase):
                      datos(id, b'{"monto":1}'))
             self.assertEqual(c.respuesta(id).estado, 200)
         self.assertEqual(c.flujo(7).cabeceras.get("idempotent-replayed"), "true")
-        self.assertEqual((self.caja.avisos, self.caja.cobros), (["evt_1"], 1))
+        sid = "cero_sid=" + "b" * 64
+        for id, galletas in ((9, [("cookie", "x=1"), ("cookie", sid)]), (11, [("cookie", "x=1; " + sid)])):
+            c.mandar(cab(id, codificar([(":method", "POST"), (":scheme", "http"), (":path", "/cobro"),
+                                        (":authority", "x"), ("idempotency-key", "c"), *galletas]), FIN_CABECERAS),
+                     datos(id, b'{"monto":1}'))
+            self.assertEqual(c.respuesta(id).estado, 200)
+        self.assertEqual(c.flujo(11).cabeceras.get("idempotent-replayed"), "true")
+        self.assertEqual((self.caja.avisos, self.caja.cobros), (["evt_1"], 2))
 
 
 if __name__ == "__main__":

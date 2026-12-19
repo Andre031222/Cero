@@ -925,20 +925,26 @@ servidor() \
   sin esperar el cuerpo si lo anuncia `Content-Length`, también en h2), cabecera `Firma` legible
   (400), tolerancia de 300 s y HMAC-SHA256 sobre el cuerpo crudo comparado con
   `hmac.compare_digest` sobre los octetos (401 con `WWW-Authenticate: Firma`, el mismo cuerpo para
-  todos), repetición idéntica (200 sin acción) y JSON (400). Si la acción lanza, 500 y el aviso no
-  cuenta como visto. Para otro proveedor con la misma forma:
+  todos), repetición idéntica (200 sin acción, o 409 si la primera sigue en curso) y JSON (400). El
+  aviso cuenta como visto solo cuando la acción responde 2xx: si lanza, 500, y el reintento la
+  vuelve a ejecutar. Para otro proveedor con la misma forma:
   `aviso(camino, secreto, accion, cabecera="Stripe-Signature")`; `tolerancia=` y `tope=` también se
   cambian. Un secreto de menos de 16 octetos es un `ValueError` al registrar. La ruta no pide token
-  CSRF ni abre sesión.
+  CSRF ni abre sesión, y no pasa por `idempotente()`: tiene su propia memoria de repeticiones.
 - **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, alrededor de la acción: lo que
   rechazan antes los medios, CSRF, el limitador o el tope no gasta la clave, y tampoco una acción
-  que lanza (un JSON roto es un 400 que no se guarda). La clave vale dentro de `Authorization` y la
-  cookie de sesión; la huella es el método, el camino con su consulta y el SHA-256 del cuerpo. 409
+  que lanza (un JSON roto es un 400 que no se guarda). Si la acción terminó pero su resultado no se
+  puede convertir en respuesta (un `NaN`, un tipo que no es JSON), es 500 y la clave queda usada:
+  la repetición es 409, nunca un segundo cobro. La clave vale dentro de `Authorization` y la
+  cookie de sesión, que se lee igual en una cabecera `Cookie` o en varias; quien no manda ninguna
+  de las dos comparte la identidad anónima con todos los demás anónimos; la huella es el método, el camino con su consulta y el SHA-256 del cuerpo. 409
   en curso, 422 con otra huella, 503 con `Retry-After` si el almacén está lleno, y
-  `Idempotent-Replayed: true` en la repetición. Una respuesta de más de 1 MiB se entrega, no se
+  `Idempotent-Replayed: true` en la repetición, sin el `Set-Cookie` de la primera. Una respuesta de más de 1 MiB se entrega, no se
   guarda, se anota un `AVISO` en el log sin la clave ni el cuerpo, y su repetición es 409
   (`PAG-030`).
-- **El almacén** es `Claves(retencion=24 h, maximo=100 000, octetos=64 MiB)`. Otro, compartido, se
+- **El almacén** es `Claves(retencion=24 h, maximo=100 000, octetos=64 MiB)`. Una clave en curso
+  aparta 1 MiB, lo más que puede ocupar su respuesta, así que el 503 llega antes de la acción y
+  nunca después: con los valores por omisión caben 64 peticiones con clave a la vez. Otro, compartido, se
   pasa como `idempotente(almacen)` y tiene tres métodos: `reservar(clave, huella)`, que inserta «en
   curso» si no existe en una sola operación atómica y si existe devuelve `(huella, respuesta)`, con
   `None` en curso; `guardar(clave, huella, respuesta)`, que devuelve si cupo; y `liberar(clave)`.

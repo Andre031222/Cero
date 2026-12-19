@@ -6,7 +6,7 @@ import threading
 import time
 
 from cero.peticion import Rechazo
-from cero.respuesta import Respuesta, texto
+from cero.respuesta import Respuesta, como_respuesta, comprobar, texto
 from cero.sesion import id_de_cookie
 
 TOLERANCIA = 300
@@ -59,6 +59,7 @@ class Aviso:
         self.tolerancia = tolerancia
         self.tope = tope
         self.vistos = set()
+        self.en_curso = set()
         self.vencen = []
         self.cerrojo = threading.Lock()
 
@@ -79,20 +80,24 @@ class Aviso:
                 self.vistos.discard(heapq.heappop(self.vencen)[1])
             if visto in self.vistos:
                 return Respuesta(200)
-            self.vistos.add(visto)
-            heapq.heappush(self.vencen, (t + self.tolerancia, visto))
+            if visto in self.en_curso:
+                return texto(409, "el mismo aviso sigue en curso")
+            self.en_curso.add(visto)
         try:
-            respuesta = self.accion(peticion)
+            respuesta = como_respuesta(self.accion(peticion))
+            comprobar(respuesta)
         except BaseException:
-            self._olvidar(visto)
+            self._terminar(visto, False)
             raise
-        if isinstance(respuesta, Respuesta) and not 200 <= respuesta.estado < 300:
-            self._olvidar(visto)
+        self._terminar(visto, 200 <= respuesta.estado < 300)
         return respuesta
 
-    def _olvidar(self, visto):
+    def _terminar(self, visto, bien):
         with self.cerrojo:
-            self.vistos.discard(visto)
+            self.en_curso.discard(visto)
+            if bien:
+                self.vistos.add(visto)
+                heapq.heappush(self.vencen, (visto[0] + self.tolerancia, visto))
 
 
 class Lleno(Exception):
@@ -127,15 +132,17 @@ class Claves:
             previa = self.entradas.get(clave)
             if previa is not None:
                 return previa[1], previa[2]
-            if len(self.entradas) >= self.maximo:
+            if len(self.entradas) >= self.maximo or self.usados + TOPE_GUARDADA > self.octetos:
                 raise Lleno()
             self.entradas[clave] = (ahora + self.retencion, huella, None)
+            self.usados += TOPE_GUARDADA
             return None
 
     def guardar(self, clave, huella, respuesta):
         peso = _peso(respuesta)
         with self.cerrojo:
-            self.entradas.pop(clave, None)
+            if clave in self.entradas:
+                self._quitar(clave)
             cabe = self.usados + peso <= self.octetos
             self.entradas[clave] = (time.time() + self.retencion, huella, respuesta if cabe else NO_CABE)
             self.usados += peso if cabe else 0
@@ -148,7 +155,9 @@ class Claves:
 
 
 def _peso(respuesta):
-    if respuesta is None or respuesta == NO_CABE:
+    if respuesta is None:
+        return TOPE_GUARDADA
+    if respuesta == NO_CABE:
         return 0
     return len(respuesta.cuerpo) + sum(len(n) + len(str(v)) for n, v in respuesta.cabeceras)
 
@@ -177,10 +186,10 @@ class Idempotencia:
         self.almacen = almacen
         self.registro = registro
 
-    def atender(self, peticion, ejecutar):
+    def atender(self, peticion, accion):
         valores = peticion.todas("idempotency-key")
         if peticion.verbo not in ESCRITURAS or not valores:
-            return ejecutar()
+            return como_respuesta(accion(peticion))
         identidad = _resumen((peticion.cabecera("authorization") or "").encode("latin-1", "replace"),
                              (id_de_cookie(peticion.todas("cookie")) or "").encode())
         llave = identidad + ":" + _clave(valores)
@@ -193,13 +202,21 @@ class Idempotencia:
         if previa is not None:
             return self._repetir(huella, *previa)
         try:
-            respuesta = ejecutar()
+            valor = accion(peticion)
         except BaseException:
             self.almacen.liberar(llave)
             raise
+        try:
+            respuesta = como_respuesta(valor)
+            comprobar(respuesta)
+        except BaseException:
+            self.almacen.guardar(llave, huella, NO_CABE)
+            raise
+        guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
+                                                if n.lower() != "set-cookie"], bytes(respuesta.cuerpo))
         if respuesta.estado >= 500:
             self.almacen.liberar(llave)
-        elif len(respuesta.cuerpo) > TOPE_GUARDADA or not self.almacen.guardar(llave, huella, respuesta):
+        elif len(guardada.cuerpo) > TOPE_GUARDADA or not self.almacen.guardar(llave, huella, guardada):
             self.almacen.guardar(llave, huella, NO_CABE)
             self.registro.escribir("AVISO", "cero", "{} {}: la respuesta no cabe en el almacén de "
                                    "idempotencia y no se guarda", peticion.verbo, peticion.camino)
