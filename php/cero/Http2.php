@@ -221,7 +221,7 @@ final class Http2 extends Enlace
             foreach ($this->flujos as $id => $flujo) {
                 if ($ahora >= $flujo->limite) {
                     $flujo->respuesta === null ? $this->rehusar($id, 408) : $this->cancelar($id, CANCELADO);
-                } elseif ($flujo->respuesta !== null) {
+                } elseif ($flujo->respuesta !== null || $flujo->remoto) {
                     $enMarcha = true;
                 }
             }
@@ -754,14 +754,41 @@ final class Http2 extends Enlace
         if ($peticion instanceof Rechazo) {
             $respuesta = $this->rechazada($peticion, $inicio);
             $cuerpo = $respuesta->cuerpo;
-        } else {
-            [$respuesta, $cuerpo] = $this->contestar($peticion, $inicio);
-            if ($peticion->canal instanceof Eventos && $peticion->canal->propia($respuesta)) {
-                $this->cabezas($id, campos_h2($respuesta, false), false);
-                $this->abrirEventos($id, $peticion->canal);
+            $this->entregar($id, $respuesta, $cuerpo);
+            return;
+        }
+        $this->enFibra($peticion, $inicio, function (array $hecho, bool $tarde) use ($id, $peticion) {
+            if ($this->cerrada || $this->cerrando || !isset($this->flujos[$id])) {
                 return;
             }
+            [$respuesta, $cuerpo] = $hecho;
+            if (!$tarde) {
+                $this->contestado($id, $peticion, $respuesta, $cuerpo);
+                return;
+            }
+            $this->ahora = reloj();
+            try {
+                $this->contestado($id, $peticion, $respuesta, $cuerpo);
+                $this->repartir();
+            } catch (FalloH2 $fallo) {
+                $this->romper($fallo->codigo);
+            }
+            $this->cuadrar();
+        });
+    }
+
+    private function contestado(int $id, Peticion $peticion, Respuesta $respuesta, string|Tramo $cuerpo): void
+    {
+        if ($peticion->canal instanceof Eventos && $peticion->canal->propia($respuesta)) {
+            $this->cabezas($id, campos_h2($respuesta, false), false);
+            $this->abrirEventos($id, $peticion->canal);
+            return;
         }
+        $this->entregar($id, $respuesta, $cuerpo);
+    }
+
+    private function entregar(int $id, Respuesta $respuesta, string|Tramo $cuerpo): void
+    {
         $retenido = en_memoria($cuerpo);
         if ($retenido > 0 && $this->retenido > 0 && $this->retenido + $retenido > $this->servidor->respuestasEnVuelo) {
             throw new FalloH2(CALMA, 'las respuestas en vuelo pasan del presupuesto de la conexión');

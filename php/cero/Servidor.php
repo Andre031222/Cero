@@ -3,6 +3,7 @@
 namespace Cero;
 
 use Closure;
+use Fiber;
 use InvalidArgumentException;
 use ReflectionFunction;
 use ReflectionNamedType;
@@ -35,6 +36,9 @@ final class Servidor
     private array $capas = [];
     private array $tareas = [];
     private array $avisos = [];
+    private array $fibras = [];
+    private array $firmados = [];
+    private ?Idempotencia $idempotencia = null;
     private int $hondo = 0;
     private array $manejadores = [];
     private ?Closure $porDefecto = null;
@@ -79,6 +83,48 @@ final class Servidor
     {
         $this->router->agregar($verbo, $patron, $accion);
         return $this;
+    }
+
+    public function aviso(string $camino, string $secreto, callable $accion, string $cabecera = 'Firma', int $tolerancia = TOLERANCIA, int $tope = TOPE_AVISO): self
+    {
+        $aviso = new Aviso($secreto, vincular($accion, (new Patron($camino))->nombres()), $cabecera, $tolerancia, $tope);
+        $this->post($camino, $aviso->recibir(...));
+        $this->firmados[$camino] = $aviso->tope;
+        return $this;
+    }
+
+    public function idempotente(Claves $claves = new MemoriaDeClaves()): self
+    {
+        $this->idempotencia = new Idempotencia($claves, $this);
+        return $this;
+    }
+
+    public function limite(string $camino): int
+    {
+        return min($this->firmados[$camino] ?? $this->limiteCuerpo, $this->limiteCuerpo);
+    }
+
+    public function llevar(Fiber $fibra, mixed $despertar, Closure $luego, bool $tarde = false): void
+    {
+        if ($fibra->isTerminated()) {
+            $luego($fibra->getReturn(), $tarde);
+        } else {
+            $this->fibras[] = [$fibra, (float) $despertar, $luego];
+        }
+    }
+
+    private function despertar(float $ahora): void
+    {
+        foreach ($this->fibras as $i => [$fibra, $cuando, $luego]) {
+            if ($ahora >= $cuando) {
+                unset($this->fibras[$i]);
+                try {
+                    $this->llevar($fibra, $fibra->resume(), $luego, true);
+                } catch (Throwable $fallo) {
+                    $this->anotar('falló una petición al reanudarse', $fallo);
+                }
+            }
+        }
     }
 
     public function estaticos(string $prefijo, string $carpeta, bool|string ...$opciones): self
@@ -350,11 +396,12 @@ final class Servidor
         $accion = $resultado?->accion ?? $this->porDefecto;
         $peticion->variables = $resultado?->variables ?? [];
         $peticion->patron = $resultado?->patron;
-        if ($this->guardia->csrf?->admite($peticion) === false) {
+        if (!isset($this->firmados[$peticion->patron ?? '']) && $this->guardia->csrf?->admite($peticion) === false) {
             return texto('token CSRF ausente o inválido', 403);
         }
         try {
-            return respuesta($accion($peticion));
+            $correr = fn() => respuesta($accion($peticion));
+            return $this->idempotencia === null ? $correr() : $this->idempotencia->correr($peticion, $correr);
         } catch (Throwable $fallo) {
             return $this->recuperar($fallo, $peticion);
         }
@@ -388,6 +435,11 @@ final class Servidor
     public function rehusada(int $estado, string $motivo = ''): Respuesta
     {
         return $this->guardia->blindar($motivo === '' ? new Respuesta($estado) : texto($motivo, $estado));
+    }
+
+    public function advertir(string $mensaje): void
+    {
+        ($this->registro ??= new Registro())->escribir('AVISO', 'cero', $mensaje);
     }
 
     public function anotar(string $mensaje, Throwable $fallo): void
@@ -498,6 +550,7 @@ final class Servidor
     private function turno($oyente, array &$abiertas): void
     {
         $this->latir(reloj());
+        $this->despertar(reloj());
         [$leer, $escribir, $espera] = $this->vigilar($oyente, $abiertas, reloj());
         if (!$leer && !$escribir) {
             usleep((int) ($espera * 1e6));
@@ -531,7 +584,7 @@ final class Servidor
     {
         $leer = $ahora >= $this->pausa ? [0 => $oyente] : [];
         $escribir = [];
-        $proximo = min([$leer ? $ahora + 1 : min($ahora + 1, $this->pausa), $this->parada ?? INF, ...array_map(fn(Tarea $t) => $t->cuando, $this->tareas)]);
+        $proximo = min([$leer ? $ahora + 1 : min($ahora + 1, $this->pausa), $this->parada ?? INF, ...array_map(fn(Tarea $t) => $t->cuando, $this->tareas), ...array_column($this->fibras, 1)]);
         foreach ($abiertas as $id => [$socket, $conexion]) {
             if ($conexion->leyendo()) {
                 $leer[$id] = $socket;
@@ -558,6 +611,7 @@ final class Servidor
     {
         [$socket, $conexion] = $abiertas[$id];
         $conexion->soltar();
+        $conexion->cerrada = true;
         fclose($socket);
         unset($abiertas[$id]);
     }

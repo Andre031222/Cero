@@ -3,15 +3,17 @@
 require __DIR__ . '/cero.php';
 
 use Cero\Acceso;
+use Cero\Csrf;
 use Cero\Metricas;
 use Cero\Peticion;
 use Cero\Rechazo;
 use Cero\Registro;
 use Cero\Respuesta;
 use Cero\Salud;
-use function Cero\servidor;
+use function Cero\{esperar, json, servidor};
 
 const IGNORADAS = ['/salud', '/metricas', '/control'];
+const SECRETO_DE_AVISOS = 'cero-conformidad-pagos-no-es-un-secreto';
 
 $entorno = fn(string $nombre) => getenv($nombre) ?: null;
 $registro = new Registro($entorno('CERO_CONF_LOG'), $entorno('CERO_CONF_NIVEL') ?? 'INFO');
@@ -26,6 +28,7 @@ foreach (array_keys($interruptores) as $nombre) {
     });
 }
 $metricas = new Metricas(ignoradas: IGNORADAS);
+$cuentas = ['avisos' => 0, 'cobros' => 0];
 $eco = fn(Peticion $p) => new Respuesta(200, [['Content-Type', 'application/octet-stream']], $p->cuerpo);
 $servidor = servidor()
     ->registro($registro)
@@ -48,6 +51,30 @@ $servidor = servidor()
         }
         $interruptores[$n] = $estado;
         return null;
+    })
+    ->csrf(new Csrf(['/eco', '/control', '/pagos/cobro']))
+    ->idempotente()
+    ->aviso('/pagos/aviso', SECRETO_DE_AVISOS, function (Peticion $p) use (&$cuentas) {
+        $evento = $p->json();
+        if (($evento->tipo ?? null) === 'falla') {
+            throw new RuntimeException('el aviso falla a propósito');
+        }
+        $cuentas['avisos']++;
+        return json(['id' => $evento->id ?? null]);
+    })
+    ->post('/pagos/cobro', function (Peticion $p) use (&$cuentas) {
+        $cobro = $p->json();
+        $numero = ++$cuentas['cobros'];
+        if (isset($cobro->espera)) {
+            esperar($cobro->espera / 1000);
+        }
+        if (!empty($cobro->falla)) {
+            throw new RuntimeException('el cobro falla a propósito');
+        }
+        return json(['cobro' => $numero, 'monto' => $cobro->monto ?? null]);
+    })
+    ->get('/pagos/cuenta', function () use (&$cuentas) {
+        return json($cuentas);
     })
     ->get('/metricas', $metricas->exponer(...))
     ->get('/registrar', function (string $nivel = 'INFO', string $valor = '') use ($registro) {
