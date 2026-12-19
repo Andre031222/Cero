@@ -1,4 +1,6 @@
+#include <cctype>
 #include <string>
+#include <string_view>
 
 #include "cero/cripto.hpp"
 #include "prueba.hpp"
@@ -30,6 +32,45 @@ PRUEBA(hmac_sha256_cumple_los_vectores_de_rfc_4231) {
                               "This is a test using a larger than block-size key and a larger than block-size data. "
                               "The key needs to be hashed before being used by the HMAC algorithm.")) ==
                   "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2", "caso 7");
+}
+
+string firmar(string_view secreto, long long t, string_view cuerpo) {
+    return "t=" + to_string(t) + ",v1=" + hex(hmac_sha256(secreto, to_string(t) + "." + string(cuerpo)));
+}
+
+constexpr string_view secreto = "secreto-de-prueba-largo";
+
+PRUEBA(pag_002_y_pag_005_la_firma_cubre_los_octetos_tal_como_llegan) {
+    const string cuerpo = R"({ "b":1,  "a":"\u00e9" })";
+    COMPRUEBA(verificar_firma(firmar(secreto, 1000, cuerpo), secreto, cuerpo, 1000, 300) == Firma::valida, "cuerpo crudo");
+    COMPRUEBA(verificar_firma(firmar(secreto, 1000, cuerpo), secreto, cuerpo + " ", 1000, 300) == Firma::mala, "un octeto más");
+    COMPRUEBA(verificar_firma(firmar("otro-secreto-de-prueba", 1000, cuerpo), secreto, cuerpo, 1000, 300) == Firma::mala, "otro secreto");
+}
+
+PRUEBA(pag_004_una_cabecera_ilegible_no_es_un_aviso_firmado) {
+    for (const string_view c : {"", "v1=ab", "t=1000", "t=12a,v1=ab", "t=-1,v1=ab", "t=1,t=2,v1=ab"})
+        COMPRUEBA(verificar_firma(c, secreto, "{}", 1000, 300) == Firma::ilegible, c);
+}
+
+PRUEBA(pag_006_basta_un_v1_y_los_otros_esquemas_se_ignoran) {
+    const auto buena = firmar(secreto, 1000, "{}");
+    const auto hexa = buena.substr(buena.find("v1=") + 3);
+    COMPRUEBA(verificar_firma("t=1000,v1=00,v1=" + hexa, secreto, "{}", 1000, 300) == Firma::valida, "rotación");
+    COMPRUEBA(verificar_firma("t=1000,v0=" + hexa + ",v1=00", secreto, "{}", 1000, 300) == Firma::mala, "v0 no cuenta");
+}
+
+PRUEBA(pag_007_se_comparan_los_octetos_decodificados) {
+    const auto buena = firmar(secreto, 1000, "{}");
+    string mayusculas = buena;
+    for (auto i = buena.find("v1=") + 3; i < mayusculas.size(); ++i) mayusculas[i] = char(toupper(mayusculas[i]));
+    COMPRUEBA(verificar_firma(mayusculas, secreto, "{}", 1000, 300) == Firma::valida, "hex en mayúsculas");
+    COMPRUEBA(verificar_firma(buena + "00", secreto, "{}", 1000, 300) == Firma::mala, "más larga");
+}
+
+PRUEBA(pag_008_la_tolerancia_vale_hacia_atras_y_hacia_delante) {
+    COMPRUEBA(verificar_firma(firmar(secreto, 1000, "{}"), secreto, "{}", 1300, 300) == Firma::valida, "en el borde");
+    COMPRUEBA(verificar_firma(firmar(secreto, 1000, "{}"), secreto, "{}", 1301, 300) == Firma::mala, "vieja");
+    COMPRUEBA(verificar_firma(firmar(secreto, 1000, "{}"), secreto, "{}", 699, 300) == Firma::mala, "futura");
 }
 
 PRUEBA(la_comparacion_no_corta_y_distingue_largos) {

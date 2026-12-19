@@ -1,6 +1,8 @@
 #include "cero/cripto.hpp"
 
 #include <bit>
+#include <charconv>
+#include <vector>
 #include <cstddef>
 
 namespace cero {
@@ -94,6 +96,59 @@ bool iguales_en_tiempo_constante(std::string_view a, std::string_view b) {
     unsigned diferencia = a.size() != b.size();
     for (std::size_t i = 0; i < a.size(); ++i) diferencia |= unsigned(a[i]) ^ unsigned(i < b.size() ? b[i] : 0);
     return diferencia == 0;
+}
+
+std::optional<std::string> de_hex(std::string_view texto) {
+    if (texto.size() % 2) return std::nullopt;
+    const auto valor = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::string bytes;
+    for (std::size_t i = 0; i < texto.size(); i += 2) {
+        const int alto = valor(texto[i]), bajo = valor(texto[i + 1]);
+        if (alto < 0 || bajo < 0) return std::nullopt;
+        bytes += char(alto << 4 | bajo);
+    }
+    return bytes;
+}
+
+Firma verificar_firma(std::string_view cabecera, std::string_view secreto, std::string_view cuerpo,
+                      std::int64_t ahora, std::int64_t tolerancia) {
+    std::optional<std::int64_t> t;
+    std::vector<std::string_view> firmas;
+    while (!cabecera.empty()) {
+        const auto coma = cabecera.find(',');
+        auto parte = cabecera.substr(0, coma);
+        cabecera = coma == std::string_view::npos ? std::string_view{} : cabecera.substr(coma + 1);
+        while (!parte.empty() && (parte.front() == ' ' || parte.front() == '\t')) parte.remove_prefix(1);
+        while (!parte.empty() && (parte.back() == ' ' || parte.back() == '\t')) parte.remove_suffix(1);
+        const auto igual = parte.find('=');
+        if (igual == std::string_view::npos) continue;
+        const auto nombre = parte.substr(0, igual), valor = parte.substr(igual + 1);
+        if (nombre == "t") {
+            if (t || valor.empty() || valor.size() > 18) return Firma::ilegible;
+            for (const char c : valor)
+                if (c < '0' || c > '9') return Firma::ilegible;
+            std::int64_t n = 0;
+            std::from_chars(valor.data(), valor.data() + valor.size(), n);
+            t = n;
+        } else if (nombre == "v1") {
+            firmas.push_back(valor);
+        }
+    }
+    if (!t || firmas.empty()) return Firma::ilegible;
+    const auto esperada = hmac_sha256(secreto, std::to_string(*t) + "." + std::string(cuerpo));
+    const std::string_view crudo(reinterpret_cast<const char*>(esperada.data()), esperada.size());
+    bool alguna = false;
+    for (const auto f : firmas) {
+        const auto bytes = de_hex(f);
+        if (bytes && iguales_en_tiempo_constante(*bytes, crudo)) alguna = true;
+    }
+    const auto desvio = ahora > *t ? ahora - *t : *t - ahora;
+    return alguna && desvio <= tolerancia ? Firma::valida : Firma::mala;
 }
 
 }
