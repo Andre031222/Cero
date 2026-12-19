@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cero_http::ruta::{Patron, Resolucion};
-use cero_http::{json, Fallo, Json, Peticion, Respuesta, Router, Servidor};
+use cero_http::ruta::Patron;
+use cero_http::{json, Fallo, Json, Peticion, Respuesta, Servidor};
 
 fn peticion(metodo: &str, destino: &str) -> Peticion {
     Peticion {
@@ -20,13 +20,6 @@ fn cuerpo(r: &Respuesta) -> String {
 
 fn cabecera<'a>(r: &'a Respuesta, n: &str) -> Option<&'a str> {
     r.extra.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str())
-}
-
-fn atiende(r: &Router, camino: &str) -> String {
-    match r.resolver("GET", camino) {
-        Resolucion::Encontrada(nombre, _) => nombre,
-        otra => panic!("no resolvió {camino}: {otra:?}"),
-    }
 }
 
 #[test]
@@ -69,23 +62,22 @@ fn rut_006_y_007_un_patron_malo_no_llega_a_existir() {
 
 #[test]
 fn rut_008_el_literal_gana_al_variable() {
-    let r = Router::nuevo()
-        .ruta("GET", "/usuarios/{id}", "ver").unwrap()
-        .ruta("GET", "/usuarios/nuevo", "alta").unwrap();
-    assert_eq!(atiende(&r, "/usuarios/nuevo"), "alta", "RUT-008");
-    assert_eq!(atiende(&r, "/usuarios/7"), "ver", "y la variable sigue atendiendo lo suyo");
+    let s = cero_http::servidor()
+        .get("/usuarios/{id}", |_| "ver")
+        .get("/usuarios/nuevo", |_| "alta");
+    assert_eq!(cuerpo(&s.responder(&peticion("GET", "/usuarios/nuevo"), "x")), "alta", "RUT-008");
+    assert_eq!(cuerpo(&s.responder(&peticion("GET", "/usuarios/7"), "x")), "ver",
+               "y la variable sigue atendiendo lo suyo");
 }
 
 #[test]
 fn rut_009_a_011_no_hay_ruta_no_es_verbo_equivocado() {
-    let r = Router::nuevo().ruta("GET", "/a", "ver").unwrap();
-    assert_eq!(r.resolver("GET", "/no-existe"), Resolucion::NoHay, "RUT-009");
-    assert_eq!(r.resolver("POST", "/a"),
-               Resolucion::VerboNoPermitido(vec!["GET".into(), "HEAD".into()]), "RUT-010");
-    let Resolucion::Encontrada(nombre, _) = r.resolver("HEAD", "/a") else {
-        panic!("RUT-011: HEAD se resuelve contra el GET")
-    };
-    assert_eq!(nombre, "ver", "RUT-011");
+    let s = cero_http::servidor().get("/a", |_| "ver");
+    assert_eq!(s.responder(&peticion("GET", "/no-existe"), "x").estado, 404, "RUT-009");
+    let mal = s.responder(&peticion("POST", "/a"), "x");
+    assert_eq!(mal.estado, 405, "RUT-010");
+    assert_eq!(cabecera(&mal, "Allow"), Some("GET, HEAD"), "RUT-010");
+    assert_eq!(s.responder(&peticion("HEAD", "/a"), "x").estado, 200, "RUT-011: HEAD se resuelve contra el GET");
 }
 
 fn servidor() -> Servidor {

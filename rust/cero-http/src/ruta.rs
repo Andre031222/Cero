@@ -90,7 +90,7 @@ pub struct Ruta {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum Resolucion {
+pub(crate) enum Resolucion {
     Encontrada(String, Captura),
     VerboNoPermitido(Vec<String>),
     NoHay,
@@ -102,13 +102,8 @@ pub struct Router {
 }
 
 impl Router {
-    pub fn nuevo() -> Router {
+    pub(crate) fn nuevo() -> Router {
         Router::default()
-    }
-
-    pub fn ruta(mut self, metodo: &str, patron: &str, nombre: &str) -> Result<Router, String> {
-        self.agregar(metodo, Patron::nuevo(patron)?, nombre);
-        Ok(self)
     }
 
     pub(crate) fn agregar(&mut self, metodo: &str, patron: Patron, nombre: &str) {
@@ -123,7 +118,7 @@ impl Router {
             .map(|(r, _)| r.patron.crudo.clone())
     }
 
-    pub fn resolver(&self, metodo: &str, camino: &str) -> Resolucion {
+    pub(crate) fn resolver(&self, metodo: &str, camino: &str) -> Resolucion {
         let buscado = verbo(metodo);
         let candidatas = self.candidatas(camino);
         if let Some((r, captura)) = candidatas.iter().find(|(r, _)| r.metodo == buscado) {

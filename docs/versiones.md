@@ -577,7 +577,7 @@ cambiar esto:
 
 - **`servidor()`** crea el servidor. Salen `Servidor::vacio()`, `Servidor::nuevo(router)` y
   `.accion(nombre, …)`: las rutas se registran solo con `get`, `post`, `put`, `delete` y `patch`.
-  `Router` sigue, como pieza de ruteo suelta.
+  `Router::nuevo`, `Router::ruta` y `Resolucion` dejan de ser públicos.
 - **`escuchar()` sin argumentos** toma el puerto de `PUERTO`, o 8080, y devuelve `Err` si `PUERTO`
   no es un número de 1 a 65535. Para fijarlo, `.puerto(9000)` antes de `escuchar()`. **Por defecto
   atiende en `127.0.0.1`**, no en `0.0.0.0`: para abrir la máquina a la red,
