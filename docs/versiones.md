@@ -243,7 +243,7 @@ omisión, 100 000 claves y 256 MiB, y cada clave en curso aparta 1 MiB; los octe
 tipo y cabeceras. Lo vencido se purga como mucho cada 5 s. Si el almacén falla al reservar, 503 con
 `Retry-After`; si falla al guardar, la respuesta se entrega igual y el fallo va al log. Un estado
 fuera de 100 a 599 es una respuesta que no se pudo formar: 500 y la clave queda usada. El 400 de
-`variable_como` (`SinEnlace`) es anterior a la acción y deja la clave libre. El tope del aviso vale por patrón de ruta antes de leer el cuerpo, con
+`variable_como` sale de dentro de la acción y gasta la clave, como el de `cuerpo_json`. El tope del aviso vale por patrón de ruta antes de leer el cuerpo, con
 `Content-Length`, con trozos y, en HTTP/2, con el `content-length` anunciado y los DATA.
 
 Cambios que se ven fuera de pagos:

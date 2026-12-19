@@ -129,7 +129,7 @@ string identidad_de(const Peticion& p, string_view clave) {
 }
 
 optional<Respuesta> para_guardar(const Respuesta& r) {
-    if (r.cuerpo.size() > kMaxGuardada) return nullopt;
+    if (peso(r) > kMaxGuardada) return nullopt;
     auto copia = r;
     erase_if(copia.extra, [](const auto& c) { return minuscula(c.first) == "set-cookie"; });
     return copia;

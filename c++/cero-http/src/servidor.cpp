@@ -87,6 +87,13 @@ optional<string> de_pares(string_view cadena, string_view nombre) {
     return nullopt;
 }
 
+bool se_puede_escribir(const Respuesta& r) {
+    return r.estado >= 100 && r.estado <= 599 && es_valor_de_campo(r.tipo) &&
+           ranges::all_of(r.extra, [](const auto& c) {
+               return es_nombre_de_campo(c.first) && es_valor_de_campo(c.second);
+           });
+}
+
 class Latido {
 public:
     Latido(Claves& claves, const string& clave, const string& ficha) {
@@ -437,8 +444,10 @@ Respuesta Servidor::sin_repetir(const Contexto& ctx, string_view nombre, string_
     const auto identidad = identidad_de(p, *clave);
     const auto huella = huella_de(p);
     Reserva reserva;
+    optional<Latido> latido;
     try {
         reserva = claves_->reservar(identidad, huella);
+        if (const auto* nueva = get_if<Nueva>(&reserva)) latido.emplace(*claves_, identidad, nueva->ficha);
     } catch (...) {
         log_->escribir(Nivel::Error, "{}: el almacén de claves falló al reservar: {}", {ruta, en_curso().mensaje});
         return Respuesta::codigo(503, "el almacén de claves no responde").cabecera("Retry-After", "5");
@@ -456,22 +465,23 @@ Respuesta Servidor::sin_repetir(const Contexto& ctx, string_view nombre, string_
     }
 
     const auto& ficha = std::get<Nueva>(reserva).ficha;
-    auto desenlace = Desenlace::accion;
+    bool sin_forma = false;
     Respuesta r;
     try {
-        const Latido latido{*claves_, identidad, ficha};
-        r = actuar(ctx, nombre, ruta, &desenlace);
+        r = actuar(ctx, nombre, ruta, &sin_forma);
     } catch (...) {
-        claves_->soltar(identidad, ficha);
+        claves_->cerrar(identidad, ficha, nullopt);
         throw;
     }
+    latido.reset();
+    sin_forma = sin_forma || !se_puede_escribir(r);
     try {
-        if (desenlace == Desenlace::antes || (r.estado >= 500 && desenlace == Desenlace::accion)) {
+        if (r.estado >= 500 && !sin_forma) {
             claves_->soltar(identidad, ficha);
             return r;
         }
-        auto guardada = desenlace == Desenlace::sin_forma ? nullopt : para_guardar(r);
-        if (desenlace == Desenlace::accion && !guardada) {
+        auto guardada = sin_forma ? nullopt : para_guardar(r);
+        if (!sin_forma && !guardada) {
             log_->escribir(Nivel::Aviso, "{} dio una respuesta de más de 1 MiB: no se guarda y la clave queda usada", {ruta});
         }
         claves_->cerrar(identidad, ficha, std::move(guardada));
@@ -490,26 +500,17 @@ size_t Servidor::tope_de(const Peticion& p, size_t general) const {
     return aviso == avisos_.end() ? general : min(general, aviso->second.firmado.tope);
 }
 
-Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta, Desenlace* desenlace) const {
+Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta, bool* sin_forma) const {
     const auto accion = acciones_.find(nombre);
     if (accion == acciones_.end()) {
         const auto huerfana = formato("la ruta {} no tiene acción registrada", nombre);
         return del_fallo(ctx, ruta, Fallo::interno(huerfana));
     }
-    const auto marcar = [desenlace](Desenlace d) {
-        if (desenlace) *desenlace = d;
-    };
     try {
-        auto r = accion->second(ctx);
-        if (r.estado >= 100 && r.estado <= 599) return r;
-        marcar(Desenlace::sin_forma);
-        return del_fallo(ctx, ruta, Fallo::interno(formato("la acción respondió el estado {}", r.estado)));
+        return accion->second(ctx);
     } catch (const SinForma& e) {
-        marcar(Desenlace::sin_forma);
+        if (sin_forma) *sin_forma = true;
         return del_fallo(ctx, ruta, Fallo::interno(e.what()));
-    } catch (const SinEnlace& f) {
-        marcar(Desenlace::antes);
-        return del_fallo(ctx, ruta, f);
     } catch (...) {
         return del_fallo(ctx, ruta, en_curso());
     }
@@ -540,10 +541,8 @@ string Servidor::patron(const Peticion& p, string_view camino) const {
 Respuesta Servidor::rematar(Respuesta r, const Peticion& p, string_view camino,
                             chrono::steady_clock::time_point empezo,
                             const optional<Guardada>& sesion) const {
-    if (!es_valor_de_campo(r.tipo) || !ranges::all_of(r.extra, [](const auto& c) {
-            return es_nombre_de_campo(c.first) && es_valor_de_campo(c.second);
-        })) {
-        log_->escribir(Nivel::Error, "{} respondió una cabecera con caracteres prohibidos", {patron(p, camino)});
+    if (!se_puede_escribir(r)) {
+        log_->escribir(Nivel::Error, "{} respondió un estado fuera de 100 a 599 o una cabecera con caracteres prohibidos", {patron(p, camino)});
         r = Respuesta::json(Objeto{{"error", "error interno"}}, 500);
     }
     const auto proteccion = proteccion_.aplicar(seguro_);

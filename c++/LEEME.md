@@ -438,8 +438,13 @@ nombre de campo hacen que `escuchar()` no arranque. El almacén de claves es cua
 `reservar` tiene que ser una sola operación de insertar si no existe, porque las acciones corren en
 hilos, y devuelve una ficha; `cerrar` y `soltar` solo actúan si la reserva sigue siendo la de esa
 ficha. Un almacén compartido declara `arriendo()` y Cero lo renueva mientras la acción corre; el de
-memoria no vence lo que está en curso. El 400 de `variable_como` deja la clave libre, como los
-rechazos anteriores a la acción. Las pruebas de `pruebas/pagos.cpp` citan de `PAG-001` a `PAG-033`, y `pruebas/cripto.cpp`
+memoria no vence lo que está en curso.
+
+El 400 de `variable_como` gasta la clave: en C++ no hay enlace de argumentos antes de la acción, es
+la acción la que lee la variable y pudo haber cobrado ya. Repetir la petición da el mismo 400;
+corregir el camino es otra petición y pide otra clave.
+
+Las pruebas de `pruebas/pagos.cpp` citan de `PAG-001` a `PAG-033`, y `pruebas/cripto.cpp`
 trae los vectores de FIPS 180-4 y RFC 4231. C++ no tiene autenticador propio, así que la identidad
 es `Authorization` más la cookie de sesión.
 
