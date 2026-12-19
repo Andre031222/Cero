@@ -933,7 +933,7 @@ servidor() \
   CSRF ni abre sesión, y no pasa por `idempotente()`: tiene su propia memoria de repeticiones.
 - **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, alrededor de la acción: lo que
   rechazan antes los medios, CSRF, el limitador o el tope no gasta la clave, y tampoco una acción
-  que lanza un error. Cualquier respuesta de la acción por debajo de 500 se guarda, también el 400
+  que lanza un error, salvo que `manejar()` lo convierta en una respuesta por debajo de 500. Cualquier respuesta de la acción por debajo de 500 se guarda, también el 400
   de un JSON roto que la acción leyó con `p.json()`; un 5xx libera la clave. Si la acción terminó pero su resultado no se
   puede convertir en respuesta (un `NaN`, un tipo que no es JSON), es 500 y la clave queda usada:
   la repetición es 409, nunca un segundo cobro. La clave vale dentro de `Authorization` y la
@@ -943,12 +943,23 @@ servidor() \
   `Idempotent-Replayed: true` en la repetición, sin el `Set-Cookie` de la primera. Una respuesta de más de 1 MiB se entrega, no se
   guarda, se anota un `AVISO` en el log sin la clave ni el cuerpo, y su repetición es 409
   (`PAG-030`).
-- **El almacén** es `Claves(retencion=24 h, maximo=100 000, octetos=64 MiB)`. Una clave en curso
-  aparta 1 MiB, lo más que puede ocupar su respuesta, así que el 503 llega antes de la acción y
-  nunca después: con los valores por omisión caben 64 peticiones con clave a la vez. Otro, compartido, se
-  pasa como `idempotente(almacen)` y tiene tres métodos: `reservar(clave, huella)`, que inserta «en
-  curso» si no existe en una sola operación atómica y si existe devuelve `(huella, respuesta)`, con
-  `None` en curso; `guardar(clave, huella, respuesta)`, que devuelve si cupo; y `liberar(clave)`.
+- **El almacén** es `Claves(retencion=24 h, maximo=100 000, octetos=256 MiB)`. Una clave en curso
+  aparta 1 MiB, lo más que puede ocupar su respuesta con cabeceras, así que el 503 llega antes de la
+  acción y nunca después: con los valores por omisión caben 256 peticiones con clave a la vez. La
+  marca «en curso» no caduca: dura lo que dure la acción.
+- **Otro almacén**, compartido, se pasa como `idempotente(almacen)`. La `ficha` es una cadena al azar
+  que identifica cada reserva:
+  - `reservar(clave, huella, ficha)` inserta «en curso» si no existe, en una sola operación atómica, y
+    devuelve `None`; si existe devuelve `(huella, respuesta)`, con `None` en curso. Lleno, lanza
+    `cero.pagos.Lleno`.
+  - `guardar(clave, ficha, respuesta)` y `liberar(clave, ficha)` solo actúan si la clave sigue en curso
+    con esa ficha, comparando y cambiando en una sola operación atómica. `guardar` devuelve `False` si
+    no guardó. La respuesta puede ser también la cadena `"no cabe"`, que se guarda y se devuelve igual.
+  - `arriendo`, en segundos, y `renovar(clave, ficha)`: la marca caduca sola tras `arriendo`, por si la
+    instancia se cae, y Cero la renueva cada medio arriendo hasta que la respuesta queda guardada.
+
+  Si el almacén falla antes de la acción, la respuesta es 503 con `Retry-After`; si falla después, la
+  respuesta de la acción se entrega igual y el fallo queda como `ERROR` en el log.
 
 `PAG-007`, `PAG-010`, `PAG-015`, `PAG-025` a `PAG-030` y `PAG-033` no los ve el banco; los prueba
 `pruebas/test_pagos.py`.

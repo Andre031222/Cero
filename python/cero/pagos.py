@@ -196,7 +196,7 @@ class Idempotencia:
         self.almacen = almacen
         self.registro = registro
 
-    def atender(self, peticion, accion):
+    def atender(self, peticion, accion, recuperar):
         valores = peticion.todas("idempotency-key")
         if peticion.verbo not in ESCRITURAS or not valores:
             return como_respuesta(accion(peticion))
@@ -215,29 +215,30 @@ class Idempotencia:
             return texto(503, "el almacén de idempotencia no responde", [("Retry-After", ESPERA_LLENO)])
         if previa is not None:
             return self._repetir(huella, *previa)
+        with self._latido(peticion, llave, ficha):
+            return self._ejecutar(peticion, accion, recuperar, llave, ficha)
+
+    def _ejecutar(self, peticion, accion, recuperar, llave, ficha):
         try:
-            with self._latido(peticion, llave, ficha):
+            try:
                 valor = accion(peticion)
-        except Rechazo as rechazo:
-            if rechazo.estado in range(500, 600):
-                self._tocar(peticion, self.almacen.liberar, llave, ficha)
-                raise
-            valor = texto(rechazo.estado, rechazo.motivo)
+            except Exception as fallo:
+                valor = recuperar(peticion, fallo)
         except BaseException:
             self._tocar(peticion, self.almacen.liberar, llave, ficha)
             raise
         try:
             respuesta = como_respuesta(valor)
             comprobar(respuesta)
+            guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
+                                                    if n.lower() != "set-cookie"], bytes(respuesta.cuerpo))
+            peso = _peso(guardada)
         except BaseException:
             self._tocar(peticion, self.almacen.guardar, llave, ficha, NO_CABE)
             raise
-        guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
-                                                if n.lower() != "set-cookie"], bytes(respuesta.cuerpo))
         if respuesta.estado >= 500:
             self._tocar(peticion, self.almacen.liberar, llave, ficha)
-        elif _peso(guardada) > TOPE_GUARDADA or self._tocar(peticion, self.almacen.guardar, llave, ficha,
-                                                            guardada) is False:
+        elif peso > TOPE_GUARDADA or self._tocar(peticion, self.almacen.guardar, llave, ficha, guardada) is False:
             self._tocar(peticion, self.almacen.guardar, llave, ficha, NO_CABE)
             self.registro.escribir("AVISO", "cero", "{} {}: la respuesta no cabe en el almacén de "
                                    "idempotencia y no se guarda", peticion.verbo, peticion.camino)

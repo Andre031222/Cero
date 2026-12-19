@@ -213,7 +213,7 @@ class Servidor:
         try:
             if self.idempotencia is None or isinstance(accion, Aviso):
                 return como_respuesta(accion(peticion))
-            return self.idempotencia.atender(peticion, accion)
+            return self.idempotencia.atender(peticion, accion, self._recuperar)
         except Exception as fallo:
             return self._recuperar(peticion, fallo)
 

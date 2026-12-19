@@ -10,7 +10,7 @@ from cero.hpack import codificar
 from cero.http2 import FIN_CABECERAS
 from cero.observabilidad import Registro
 from cero.pagos import Claves
-from cero.peticion import Peticion
+from cero.peticion import Peticion, Rechazo
 from cero.respuesta import Respuesta
 from cero.seguridad import Csrf
 from cero.servidor import Servidor
@@ -531,7 +531,6 @@ class Reservas(unittest.TestCase):
         self.assertEqual((cabeceras(r)["idempotent-replayed"], len(self.cobros)), ("true", 1))
 
     def test_pag_031_un_estado_imposible_de_la_accion_gasta_la_clave(self):
-        from cero.peticion import Rechazo
         for valor in (Rechazo(600, "raro"), Respuesta(600, [], b"x"), Rechazo(99, "raro")):
             with self.subTest(valor=valor):
                 cobros = []
@@ -544,6 +543,27 @@ class Reservas(unittest.TestCase):
                 app = Servidor(registro=Registro(self.lineas.append)).idempotente().post("/x", accion)
                 estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
                 self.assertEqual((estados, len(cobros)), ([500, 409], 1))
+
+    def test_pag_024_un_error_que_manejar_vuelve_4xx_gasta_la_clave_y_un_5xx_no(self):
+        for estado, corridas in ((402, 1), (503, 2)):
+            with self.subTest(estado=estado):
+                self.cobros.clear()
+
+                def accion(p):
+                    self.cobros.append(1)
+                    raise LookupError("sin saldo")
+                app = Servidor().idempotente().post("/x", accion)
+                app.manejar(LookupError, lambda p, fallo, estado=estado: Respuesta(estado, [], b"sin saldo"))
+                estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
+                self.assertEqual((estados, len(self.cobros)), ([estado] * 2, corridas))
+
+    def test_pag_026_la_marca_se_renueva_hasta_guardar_la_respuesta(self):
+        class Lento(Arrendado):
+            def guardar(self, clave, ficha, respuesta):
+                time.sleep(0.5)
+                return super().guardar(clave, ficha, respuesta)
+        app = Servidor().idempotente(Lento()).post("/x", self.lenta(0))
+        self.assertEqual((self.en_paralelo(app, 0.3).estado, len(self.cobros)), (409, 1))
 
     def test_pag_026_un_almacen_caido_es_503_antes_y_no_pierde_la_respuesta_despues(self):
         class Caido(Claves):
