@@ -283,6 +283,13 @@ Dos cambios de comportamiento y uno incompatible, de la revisión de seguridad:
 - **Devolver un `Json` con un número que JSON no representa** (`NaN`, infinito) es 500, no `null`.
   `Json::escribir` sigue escribiendo `null`. `http2::conexion::servir_con_tope` se suma a `servir`,
   que no cambia.
+- **`Operaciones` cambia** (`PAG-026`): `reservar` devuelve `Result<Reserva, String>` y
+  `Reserva::Nueva(ficha)`; `terminar` recibe la ficha y devuelve `Result<(), String>`, y solo toca
+  la reserva propia. Se suman `arriendo()` y `renovar()`, con valores por omisión, para que un
+  almacén compartido renueve la marca en curso mientras la acción corre. Un almacén propio tiene
+  que adaptarse; `Memoria` ya lo hace. `Memoria::default()` pasa de 64 a 256 MiB, una clave en
+  curso aparta 1 MiB y lo guardado cuenta también el tipo y las cabeceras. Un estado fuera de 100 a
+  599 que da la acción es 500 y deja la clave usada (`PAG-031`).
 
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
