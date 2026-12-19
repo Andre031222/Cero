@@ -282,21 +282,42 @@ def sin_csrf():
     return estado == 200 and not galletas, f"estado {estado}, Set-Cookie {galletas or 'ninguna'}"
 
 
+def en_paralelo(primera, duplicada):
+    salida = {}
+
+    def correr():
+        salida["r"] = primera()
+        salida["fin"] = time.monotonic()
+
+    hilo = threading.Thread(target=correr)
+    hilo.start()
+    time.sleep(0.4)
+    otra = duplicada()
+    llego = time.monotonic()
+    hilo.join(10)
+    return salida.get("r", (0, {}, b"")), salida.get("fin", float("inf")), otra, llego
+
+
+def duplicada_valida(primera, fin: float, otra, llego: float) -> bool:
+    estado = otra[0]
+    if estado == 409:
+        return True
+    return 200 <= primera[0] < 300 and 200 <= estado < 300 and llego >= fin
+
+
 def aviso_en_curso():
     cuerpo = evento(espera=1500)
     t = int(time.time())
     antes = avisos()
-    primera = {}
-    hilo = threading.Thread(target=lambda: primera.setdefault("r", avisar(cuerpo, t=t)))
-    hilo.start()
-    time.sleep(0.4)
-    durante, _, _ = avisar(cuerpo, t=t)
-    hilo.join(10)
-    a = primera.get("r", (0,))[0]
+    primera, fin, otra, llego = en_paralelo(lambda: avisar(cuerpo, t=t), lambda: avisar(cuerpo, t=t))
     despues, _, _ = avisar(cuerpo, t=t)
     cuantos = avisos() - antes
-    ok = a == 200 and durante == 409 and 200 <= despues < 300 and cuantos == 1
-    return ok, f"primero {a}, durante {durante}, después {despues}; la acción corrió {cuantos} veces"
+    fallida = evento("falla", espera=1500)
+    f1, ffin, f2, fllego = en_paralelo(lambda: avisar(fallida, t=t), lambda: avisar(fallida, t=t))
+    ok = (primera[0] == 200 and duplicada_valida(primera, fin, otra, llego) and 200 <= despues < 300 and cuantos == 1
+          and f1[0] == 500 and not 200 <= f2[0] < 300)
+    return ok, (f"primero {primera[0]}, duplicado {otra[0]}{' antes de que terminara' if otra[0] != 409 and llego < fin else ''}, "
+                f"después {despues}; la acción corrió {cuantos} veces; con la acción que falla: {f1[0]} y {f2[0]}")
 
 
 def sin_pistas():
@@ -391,16 +412,14 @@ def otro_cuerpo():
 def concurrente():
     k = clave()
     cuerpo = {"monto": 40, "espera": 1500}
-    primera = {}
-    hilo = threading.Thread(target=lambda: primera.setdefault("r", cobrar(k, cuerpo)))
-    hilo.start()
-    time.sleep(0.4)
-    durante, _, _ = cobrar(k, cuerpo)
-    hilo.join(10)
-    a, _, cuerpo_a = primera.get("r", (0, {}, b""))
-    despues, cabeceras, cuerpo_b = cobrar(k, cuerpo)
-    ok = a == 200 and durante == 409 and despues == 200 and cuerpo_a == cuerpo_b and cabeceras.get("idempotent-replayed") == ["true"]
-    return ok, f"primera {a}, durante {durante}, después {despues}"
+    antes = cobros()
+    primera, fin, otra, llego = en_paralelo(lambda: cobrar(k, cuerpo), lambda: cobrar(k, cuerpo))
+    despues, cabeceras, repetida = cobrar(k, cuerpo)
+    cuantos = cobros() - antes
+    copia = otra[0] == 409 or (otra[2] == primera[2] and otra[1].get("idempotent-replayed") == ["true"])
+    ok = (primera[0] == 200 and duplicada_valida(primera, fin, otra, llego) and copia and despues == 200
+          and repetida == primera[2] and cabeceras.get("idempotent-replayed") == ["true"] and cuantos == 1)
+    return ok, f"primera {primera[0]}, la otra {otra[0]}, después {despues}; la acción corrió {cuantos} veces"
 
 
 def otra_identidad():
@@ -502,7 +521,7 @@ VECTORES = [
     ("PAG-008", "marca de tiempo futura: 401", futura),
     ("PAG-008", "dentro de la tolerancia pasa", dentro_de_tolerancia),
     ("PAG-009", "el mismo aviso dos veces: 2xx y la acción una sola vez", repeticion),
-    ("PAG-009", "el mismo aviso mientras el primero corre: 409", aviso_en_curso),
+    ("PAG-009", "el mismo aviso mientras el primero corre: 409 o esperar, y una sola vez", aviso_en_curso),
     ("PAG-011", "cuerpo de más de 1 MiB: 413", cuerpo_grande),
     ("PAG-011", "Content-Length de más de 1 MiB: 413 sin esperar el cuerpo", anunciado_grande),
     ("PAG-012", "firmado pero no JSON: 400", firmado_no_json),
@@ -515,7 +534,7 @@ VECTORES = [
     ("PAG-019", "entre comillas es la misma clave", clave_entre_comillas),
     ("PAG-020", "misma clave y mismo cuerpo: la respuesta guardada", repeticion_idempotente),
     ("PAG-021", "misma clave y otro cuerpo: 422 sin tocar lo guardado", otro_cuerpo),
-    ("PAG-022", "misma clave en curso: 409", concurrente),
+    ("PAG-022", "misma clave en curso: 409 o la copia al terminar, y una sola vez", concurrente),
     ("PAG-023", "misma clave desde otra identidad: otra operación", otra_identidad),
     ("PAG-024", "un 500 libera la clave", falla_libera),
     ("PAG-024", "un 403 de CSRF, antes de la acción, no gasta la clave", rechazo_no_gasta),

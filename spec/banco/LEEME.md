@@ -105,7 +105,7 @@ python3 spec/banco/pagos.py 127.0.0.1 8777
 
 **Todavía no ha juzgado a ninguna implementación,** porque ninguna tiene pagos. `./cero verificar`
 lo muestra como «n/a». El juez se escribió con el contrato y se probó contra un servidor simulado
-de unas cien líneas que no está en el repositorio: con él dio 33 de 33; la primera versión, de 28 vectores, dio 28 de 28 y, con tres defectos puestos
+de unas cien líneas que no está en el repositorio: con él dio 33 de 33, igual atendiendo de una en una que con hilos; la primera versión, de 28 vectores, dio 28 de 28 y, con tres defectos puestos
 a propósito —tolerancia sin límite, sin memoria de avisos vistos y sin 409— dio 23 de 28.
 
 El servidor de conformidad tiene que ofrecer, además de lo de arriba, estas rutas, con CSRF activo
@@ -113,7 +113,7 @@ y `/pagos/cobro` eximida de él (`/pagos/protegido`, no):
 
 | Ruta | Verbo | Qué tiene que hacer |
 |---|---|---|
-| `/pagos/aviso` | POST | aviso con el secreto `cero-conformidad-pagos-no-es-un-secreto` y la tolerancia y el tope por defecto. La acción lee el JSON; si `tipo` es `falla`, falla; si no, espera `espera` ms si viene, suma uno a `avisos` y devuelve `{"id": <id del evento>}` |
+| `/pagos/aviso` | POST | aviso con el secreto `cero-conformidad-pagos-no-es-un-secreto` y la tolerancia y el tope por defecto. La acción lee el JSON y espera `espera` ms si viene; después, si `tipo` es `falla`, falla; si no, suma uno a `avisos` y devuelve `{"id": <id del evento>}` |
 | `/pagos/cobro` | POST | con `idempotente()` activo en el servidor. Lee `{"monto", "espera", "falla", "irrepresentable"}` (un JSON roto es su 400), suma uno a `cobros`, espera `espera` ms si viene, falla si `falla` es verdadero; si `irrepresentable` es verdadero devuelve algo que Cero no puede serializar (un NaN, un ciclo); si no, `{"cobro": <cobros>, "monto": <monto>}` |
 | `/pagos/protegido` | POST | sujeta a CSRF y a `idempotente()`; sin token, su 403 abre sesión con `Set-Cookie`. La acción no se alcanza en el juez |
 | `/pagos/cuenta` | GET | `{"avisos": <n>, "cobros": <n>}` |
@@ -142,9 +142,9 @@ lo que guardó la anterior.
 | `PAG-019` | clave vacía, de 256, con espacio, con `ñ`, con `/` y dos cabeceras; y una de 255 | 400 las seis, 200 la última; entre comillas y sin ellas, la misma |
 | `PAG-020` | la misma clave y el mismo cuerpo | el mismo estado y cuerpo, `Idempotent-Replayed: true` solo en la segunda, y `cobros` sube uno |
 | `PAG-021` | la misma clave con otro monto, y otra vez con el original | 422, y después la respuesta original |
-| `PAG-022` | un cobro que espera 1,5 s y, a los 0,4 s, otro con la misma clave | 409 el de en medio; al terminar, la repetición |
+| `PAG-022` | un cobro que espera 1,5 s y, a los 0,4 s, otro con la misma clave | la acción una vez; el de en medio, 409 o la copia con `Idempotent-Replayed: true` cuando la primera ya terminó |
 | `PAG-023` | la misma clave con otro `Authorization` | otra operación: `cobros` sube dos |
-| `PAG-009` | un aviso que espera 1,5 s y, a los 0,4 s, el mismo | 409 el de en medio; después, 2xx y la acción una vez |
+| `PAG-009` | un aviso que espera 1,5 s y, a los 0,4 s, el mismo; y lo mismo con uno que falla | la acción una vez; el duplicado, 409 o un 2xx que llega cuando el primero ya terminó; con el que falla, el duplicado nunca 2xx |
 | `PAG-024` | un cobro que falla, dos veces con la misma clave | 500 y 500, con la acción dos veces |
 | `PAG-024` | `POST /pagos/protegido` sin token con la clave, y después un cobro con ella | 403 y después 200: el 403 no la gastó |
 | `PAG-024` | un JSON roto dos veces con la misma clave, y después uno bueno | 400, 400 con `Idempotent-Replayed: true`, y 422 |
