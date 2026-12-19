@@ -260,9 +260,9 @@ rust|rust|cargo|cargo test --all && cargo clippy --all-targets -- -D warnings|ca
 c++|c++|cmake ctest|cmake -S . -B "$OBJ" -DCMAKE_BUILD_TYPE=Release && cmake --build "$OBJ" -j && ctest --test-dir "$OBJ" --output-on-failure||"$OBJ/conforme"|pruebas|186|h2
 python|python|python3|python3 -B -I -m unittest discover -s pruebas -t . -v||python3 -B -m cero.conforme|--include=*.py pruebas|188|h2
 php|php|php|php pruebas/correr.php||php conforme.php|pruebas|190|h2
-go|go|go|go vet ./... && go test -count=1 -v ./...|go build -o "$OBJ/conforme" ./cmd/conforme|"$OBJ/conforme"|--include=*_test.go .|48|
-csharp|csharp|dotnet|dotnet build -c Release -nologo -v q && dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet Conforme/bin/Release/net10.0/Conforme.dll|--include=*.cs Pruebas|53|
-typescript|typescript|node|node --test --test-reporter=tap "pruebas/*.test.ts"||node conforme.ts|pruebas|52|
+go|go|go|go vet ./... && go test -count=1 -v ./...|go build -o "$OBJ/conforme" ./cmd/conforme|"$OBJ/conforme"|--include=*_test.go .|49|
+csharp|csharp|dotnet|dotnet build -c Release -nologo -v q && dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet Conforme/bin/Release/net10.0/Conforme.dll|--include=*.cs Pruebas|54|
+typescript|typescript|node|node --test --test-reporter=tap "pruebas/*.test.ts"||node conforme.ts|pruebas|53|
 '
 
 EJEMPLOS='

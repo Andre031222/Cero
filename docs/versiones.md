@@ -670,6 +670,12 @@ requisitos a 194.
 - **`SIGTERM` para con margen:** termina lo empezado, en HTTP/1.1 y en h2, y `escuchar()` devuelve 0.
   `Plazos` gana el campo `apagado`, 10 s por defecto.
 
+### `RUT-038`: un camino con barras dobles es 400 antes de las rutas
+
+- Go: `Responder` da 400 a `//admin`, que antes casaba con `/admin` y no lo veía la acción que miraba el camino.
+- C#: `Responder` da 400 a `//admin`, que antes llegaba a las rutas con un camino que la acción no reconocía como `/admin`.
+- TypeScript: `new Peticion` rechaza con 400 un camino con `//`, que antes casaba con la ruta sin la barra de más.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026

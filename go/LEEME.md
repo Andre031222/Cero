@@ -4,12 +4,12 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **23 de 23 vectores del banco**, 13 de 13 ataques de
-HTTP/1.1 y 84 pruebas propias, que citan 48 requisitos.
+**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **27 de 27 vectores del banco**, 13 de 13 ataques de
+HTTP/1.1 y 85 pruebas propias, que citan 49 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, plazos y topes | 23 de 23 vectores · 13 de 13 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 13 de 13 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | por empezar |
 | 3 | Seguridad transversal | por empezar |
 | 4 | Observabilidad | por empezar |
@@ -95,6 +95,11 @@ Las rutas se registran antes de `Escuchar`. Después, las rutas solo se leen.
 hace falta un bucle de eventos propio. Una goroutine que falla se recupera sola: un `panic` en una
 acción da 500, y uno en cualquier otro punto de la conexión la cierra sin tumbar el proceso.
 
+**Un camino sin barra inicial o con barras dobles es 400 (`RUT-038`).** `Responder` lo comprueba
+antes de buscar la ruta, así que `//admin` no llega a la acción de `/admin` ni esquiva la que mira
+el camino; en *absolute-form* se mira el camino que queda tras la autoridad. `OPTIONS *` sigue valiendo y la
+consulta no cuenta: `/x?a=//b` es 200.
+
 **Los plazos.**
 
 | Plazo | Por defecto | Qué corta |
@@ -162,8 +167,8 @@ a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 `/grande` y `/descarga` como pide [`spec/banco/LEEME.md`](../spec/banco/LEEME.md). Con un plazo de
 0 o negativo sale con 1 sin escuchar.
 
-Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 23 de 23 vectores, 13 de 13 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 84 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 27 de 27 vectores, 13 de 13 ataques de HTTP/1.1
+(los ocho de HTTP/2 salen «n/a») y 85 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto
@@ -201,7 +206,7 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 48: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013` y `RUT-024`–`RUT-026`.
+Hoy son 49: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` y `RUT-038`.
 
 ## Lo que falta
 

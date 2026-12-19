@@ -4,13 +4,13 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **23 de 23 vectores del banco**, **13 de 13 en los
-ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **53 requisitos citados** por 99
+**Estado: en marcha, hito 1.** HTTP/1.1 y ruteo. **27 de 27 vectores del banco**, **13 de 13 en los
+ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican todavía) y **54 requisitos citados** por 99
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 23 de 23 · 13 de 13 · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026` |
+| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 13 de 13 · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | por hacer |
 | 3 | Seguridad transversal | por hacer |
 | 4 | Observabilidad | por hacer |
@@ -157,8 +157,13 @@ pruebas, con el guion bajo leído como guion.
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 53: los 32 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
-`RUT-026`, que la forma corta de la API necesitaba para devolver JSON, 204, 302 y 500.
+Da 54: los 32 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
+`RUT-026`, que la forma corta de la API necesitaba para devolver JSON, 204, 302 y 500, y `RUT-038`.
+
+**Un camino sin barra inicial o con barras dobles es 400 (`RUT-038`).** `Responder` lo comprueba
+antes de buscar la ruta, así que `//admin` no llega a la acción de `/admin` ni esquiva la que mira
+el camino; en *absolute-form* se mira el camino que queda tras la autoridad. `OPTIONS *` sigue
+valiendo y la consulta no cuenta: `/x?a=//b` es 200.
 
 ## Lo que falta
 

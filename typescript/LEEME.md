@@ -4,13 +4,13 @@ Octava implementación del contrato de [`spec/`](../spec), escrita contra los re
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 23 vectores del banco y los ocho ataques de
-HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 52 requisitos. Todavía no habla
+**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 27 vectores del banco y los ocho ataques de
+HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 53 requisitos. Todavía no habla
 HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 23 de 23 vectores · 13 de 13 ataques de HTTP/1.1 · 52 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 27 de 27 vectores · 13 de 13 ataques de HTTP/1.1 · 53 requisitos citados |
 
 ## Cómo se usa
 
@@ -159,6 +159,11 @@ llegar a 800 KB de cabeceras. Los trailers de un cuerpo por trozos se validan co
 espacios es 400, y en *absolute-form* la autoridad acaba en `/`, `?` o `#`, así que
 `http://x?a=1` conserva su consulta.
 
+**Un camino sin barra inicial o con barras dobles es 400 (`RUT-038`).** `new Peticion` lo
+rechaza antes de buscar la ruta, así que `//admin` no llega a la acción de `/admin` ni esquiva la
+que mira el camino; en *absolute-form* se mira el camino que queda tras la autoridad. `OPTIONS *` sigue valiendo y la
+consulta no cuenta: `/x?a=//b` es 200.
+
 **HTTP/1.0 con `Transfer-Encoding` se cierra al responder,** aunque pida `keep-alive`: en 1.0 ese
 encuadre no existe, y seguir leyendo por la misma conexión sería fiarse de él (`HTTP-029`,
 RFC 9112 §6.1).
@@ -204,8 +209,8 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 52: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021` y `RUT-023` a
-`RUT-026`.
+Da 53: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+`RUT-026` y `RUT-038`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,
