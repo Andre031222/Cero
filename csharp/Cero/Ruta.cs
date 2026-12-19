@@ -74,7 +74,7 @@ sealed class Patron
 
 abstract record Resultado;
 
-sealed record Resuelto(Func<Peticion, Task<object?>?> Accion, IReadOnlyDictionary<string, string> Variables, string Patron) : Resultado;
+sealed record Resuelto(Func<Peticion, Task<object?>?> Accion, IReadOnlyDictionary<string, string> Variables, string Patron, bool Aviso) : Resultado;
 
 sealed record NoEncontrado : Resultado;
 
@@ -82,7 +82,7 @@ sealed record NoPermitido(IReadOnlyList<string> Verbos) : Resultado;
 
 sealed class Router
 {
-    readonly List<(string Verbo, Patron Patron, Func<Peticion, Task<object?>?> Accion)> rutas = [];
+    readonly List<(string Verbo, Patron Patron, Func<Peticion, Task<object?>?> Accion, bool Aviso)> rutas = [];
 
     static readonly Comparer<int[]> PorPeso = Comparer<int[]>.Create((a, b) =>
     {
@@ -92,18 +92,18 @@ sealed class Router
         return a.Length.CompareTo(b.Length);
     });
 
-    public Router Agregar(string verbo, string patron, Func<Peticion, Task<object?>?> accion)
+    public Router Agregar(string verbo, string patron, Func<Peticion, Task<object?>?> accion, bool aviso = false)
     {
         var nuevo = new Patron(patron);
         if (rutas.Any(r => r.Verbo == verbo && r.Patron.Igual(nuevo)))
             throw new ArgumentException($"ruta duplicada: {verbo} {patron}");
-        rutas.Add((verbo, nuevo, accion));
+        rutas.Add((verbo, nuevo, accion, aviso));
         return this;
     }
 
     public Resultado Resolver(string verbo, string camino)
     {
-        var casan = rutas.Select(r => (r.Verbo, r.Patron, r.Accion, Variables: r.Patron.Casar(camino)))
+        var casan = rutas.Select(r => (r.Verbo, r.Patron, r.Accion, r.Aviso, Variables: r.Patron.Casar(camino)))
                          .Where(r => r.Variables is not null).ToList();
         if (casan.Count == 0)
             return new NoEncontrado();
@@ -113,7 +113,7 @@ sealed class Router
             if (candidatos.Count > 0)
             {
                 var elegido = candidatos.MinBy(c => c.Patron.Peso, PorPeso);
-                return new Resuelto(elegido.Accion, elegido.Variables!, elegido.Patron.Texto);
+                return new Resuelto(elegido.Accion, elegido.Variables!, elegido.Patron.Texto, elegido.Aviso);
             }
         }
         var verbos = casan.Select(c => c.Verbo).ToHashSet();

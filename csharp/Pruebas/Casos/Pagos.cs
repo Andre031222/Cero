@@ -120,7 +120,7 @@ public static class Pagos
         Afirmar.Igual(200, visto.Estado, "PAG-003");
         var grande = await Cliente.Pedir(red.Puerto, $"POST /red/b HTTP/1.1\r\nHost: x\r\nFirma: t=1,v1=00\r\nContent-Length: {(1 << 20) + 1}\r\n\r\n");
         Afirmar.Igual(413, grande.Estado, "PAG-011 por patrón, sin esperar el cuerpo");
-        Afirmar.Igual(1L << 20, servidor.LimiteDe(new Peticion("POST", "/aviso/otro")), "PAG-011");
+        Afirmar.Igual(1L << 20, servidor.LimiteDe(servidor.Resolver(new Peticion("POST", "/aviso/otro"))), "PAG-011");
     }
 
     public static void Pag_010_los_vistos_vencen_con_la_tolerancia()
@@ -201,9 +201,8 @@ public static class Pagos
         Afirmar.Igual(200, (await primera).Estado, "PAG-022");
         Afirmar.Igual(antes + 1, cobros, "PAG-022 una vez");
         var almacen = new AlmacenIdempotenteEnMemoria();
-        Afirmar.Verdad(almacen.Reservar("k", "h", DateTimeOffset.UtcNow.AddMilliseconds(-1), out _), "PAG-026");
-        Afirmar.Verdad(almacen.Reservar("k", "h", DateTimeOffset.UtcNow.AddSeconds(1), out _), "PAG-026 la marca vence");
-        Afirmar.Verdad(!almacen.Reservar("k", "h", DateTimeOffset.UtcNow.AddSeconds(1), out var previa) && previa!.EnCurso, "PAG-026 atómica");
+        Afirmar.Verdad(almacen.Reservar("k", "h") is Reserva.Hecha, "PAG-026");
+        Afirmar.Verdad(almacen.Reservar("k", "h") is Reserva.Ocupada { Guardada.Estado: EstadoClave.EnCurso }, "PAG-026 atómica");
     }
 
     public static void Pag_023_identidad()
@@ -213,7 +212,7 @@ public static class Pagos
         Pedir("/cobro", "x", ("Idempotency-Key", clave), ("Cookie", "pref=1"), ("Cookie", "sesion=a"));
         Pedir("/cobro", "x", ("Idempotency-Key", clave), ("Cookie", "pref=1"), ("Cookie", "sesion=b"));
         Pedir("/cobro", "x", ("Idempotency-Key", clave), ("Authorization", "Bearer c"));
-        Afirmar.Igual(antes + 3, cobros, "PAG-023");
+        Afirmar.Igual(antes + 2, cobros, "PAG-023 sin sesiones la cookie no cuenta, Authorization sí");
     }
 
     public static void Pag_024_quinientos_libera_y_cuatrocientos_se_guarda()

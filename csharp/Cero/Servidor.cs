@@ -15,7 +15,6 @@ public sealed class Servidor : IDisposable
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
     readonly Router router = new();
-    readonly HashSet<string> avisos = [];
     Idempotencia? idempotencia;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
@@ -34,9 +33,9 @@ public sealed class Servidor : IDisposable
 
     internal int Puerto { get; private set; }
 
-    Servidor Ruta(string verbo, string patron, Func<Peticion, Task<object?>?> accion)
+    Servidor Ruta(string verbo, string patron, Func<Peticion, Task<object?>?> accion, bool aviso = false)
     {
-        router.Agregar(verbo, patron, accion);
+        router.Agregar(verbo, patron, accion, aviso);
         return this;
     }
 
@@ -57,9 +56,7 @@ public sealed class Servidor : IDisposable
     public Servidor Aviso(string camino, string secreto, Func<Peticion, Task<object?>?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null)
     {
         var aviso = new Aviso(secreto, accion, cabecera, tolerancia ?? TimeSpan.FromSeconds(300));
-        Ruta("POST", camino, aviso.Atender);
-        avisos.Add(camino);
-        return this;
+        return Ruta("POST", camino, aviso.Atender, true);
     }
 
     public Servidor Aviso(string camino, string secreto, Func<Peticion, object?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null) =>
@@ -105,13 +102,19 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
-    public async Task<Respuesta> Responder(Peticion peticion)
+    public Task<Respuesta> Responder(Peticion peticion) => Responder(peticion, Resolver(peticion));
+
+    internal Resultado Resolver(Peticion peticion) => router.Resolver(peticion.Verbo, peticion.Camino);
+
+    internal long LimiteDe(Resultado resultado) =>
+        resultado is Resuelto { Aviso: true } ? Math.Min(limiteCuerpo, Cero.Aviso.Tope) : limiteCuerpo;
+
+    async Task<Respuesta> Responder(Peticion peticion, Resultado resultado)
     {
         if (peticion.Destino == "*")
             return Respuesta.Vacia(200).Con("Allow", string.Join(", ", Http1.Metodos));
         if (!peticion.Camino.StartsWith('/') || peticion.Camino.Contains("//"))
             return Respuesta.Texto("camino mal formado", 400);
-        var resultado = router.Resolver(peticion.Verbo, peticion.Camino);
         if (resultado is NoEncontrado)
             return Respuesta.Texto("no encontrado", 404);
         if (resultado is NoPermitido noPermitido)
@@ -119,8 +122,8 @@ public sealed class Servidor : IDisposable
         var resuelto = (Resuelto)resultado;
         peticion.Variables = resuelto.Variables;
         peticion.Ruta = resuelto.Patron;
-        if (idempotencia is not null && !avisos.Contains(resuelto.Patron) && Idempotencia.Aplica(peticion))
-            return await idempotencia.Atender(peticion, espera + plazoCuerpo, () => Ejecutar(peticion, resuelto.Accion));
+        if (idempotencia is not null && !resuelto.Aviso && Idempotencia.Aplica(peticion))
+            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
         return (await Ejecutar(peticion, resuelto.Accion)).Respuesta;
     }
 
@@ -136,7 +139,7 @@ public sealed class Servidor : IDisposable
         }
         catch (Rechazo rechazo)
         {
-            return (Respuesta.Texto(rechazo.Message, rechazo.Estado), true);
+            valor = Respuesta.Texto(rechazo.Message, rechazo.Estado);
         }
         catch (Exception fallo)
         {
@@ -350,12 +353,14 @@ public sealed class Servidor : IDisposable
     {
         conexion.Plazo(plazoCabecera);
         Peticion? peticion;
+        Resultado resultado;
         try
         {
             peticion = await Http1.Cabecera(conexion);
             if (peticion is null)
                 return false;
-            var limite = LimiteDe(peticion);
+            resultado = Resolver(peticion);
+            var limite = LimiteDe(resultado);
             var forma = Http1.Encuadre(peticion, limite);
             conexion.Plazo(plazoCuerpo);
             var expect = peticion.Cabecera("expect");
@@ -379,7 +384,7 @@ public sealed class Servidor : IDisposable
             return false;
         }
 
-        var respuesta = await Responder(peticion);
+        var respuesta = await Responder(peticion, resultado);
         var seguir = Persistente(peticion) && (!apagado.IsCancellationRequested || conexion.Pendiente);
         var modo = !seguir ? "close" : peticion.Version == "HTTP/1.0" ? "keep-alive" : null;
         var sinCuerpo = peticion.Verbo == "HEAD";
@@ -398,11 +403,6 @@ public sealed class Servidor : IDisposable
         await conexion.Enviar(cabeza, respuesta.LlevaCuerpo && !sinCuerpo ? respuesta.Cuerpo : default);
         return seguir;
     }
-
-    internal long LimiteDe(Peticion peticion) =>
-        router.Resolver(peticion.Verbo, peticion.Camino) is Resuelto resuelto && avisos.Contains(resuelto.Patron)
-            ? Math.Min(limiteCuerpo, Cero.Aviso.Tope)
-            : limiteCuerpo;
 
     static bool Persistente(Peticion peticion)
     {
