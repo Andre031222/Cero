@@ -12,7 +12,7 @@ garantiza que todos se portan igual.
 [![En vivo: cero.ginit.dev](https://img.shields.io/badge/en_vivo-cero.ginit.dev-555?style=flat-square&labelColor=000)](https://cero.ginit.dev)
 
 > [!NOTE]
-> **English** — Cero is a backend framework defined as a language-neutral contract: 194 numbered
+> **English** — Cero is a backend framework defined as a language-neutral contract: 195 numbered
 > requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python, PHP and Go, and checked by a
 > black-box test bench that only sees bytes on a socket. Zero runtime dependencies everywhere.
 > One install line per language is in the table below. Documentation in English lives at
@@ -92,7 +92,7 @@ empaquetar un WAR y confiar en la configuración del servidor. Por eso Cero trae
 HTTP/1.1 y HTTP/2, con TLS: `java -jar app.jar` y está corriendo.
 
 De ahí salió la idea que lo define: **lo que importa no es una implementación, sino el
-comportamiento**. Ese comportamiento está escrito en [`spec/`](spec/) como 194 requisitos numerados
+comportamiento**. Ese comportamiento está escrito en [`spec/`](spec/) como 195 requisitos numerados
 —rutas, pipeline, petición y respuesta, sesiones, seguridad, HTTP/2— y cada lenguaje lo implementa
 desde cero, sin copiar el código de otro.
 
@@ -119,7 +119,7 @@ Tres principios:
 | [C#](csharp/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
 | [TypeScript](typescript/) | en marcha, hito 1 | 23 de 23 | 13 de 13, sin HTTP/2 | todavía no | 52 citados en pruebas |
 
-- **Banco:** 23 vectores de conformidad con HTTP/1.1 (RFC 9112).
+- **Banco:** 27 vectores de conformidad con HTTP/1.1 (RFC 9112), cuatro de ellos de `RUT-038`.
 - **Ataques:** 21 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
 - **h2spec:** el único fallo es el mismo en las cinco, porque la prueba asume un puerto dedicado a h2c.

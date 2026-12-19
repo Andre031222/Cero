@@ -96,8 +96,21 @@ no puede distinguir `?q=` de una petición sin `q`, y eso cambia el significado 
 | `RUT-030` | Un manejador por defecto DEBE poder atender lo no enrutado, y su respuesta DEBE llevar igualmente las cabeceras que puso el middleware. | `fallback` |
 | `RUT-031` | Que exista un manejador por defecto NO DEBE alterar el 405: un verbo no admitido sigue siendo 405, no cae al manejador. | `fallback` |
 
+| `RUT-038` | Antes de que corra el middleware o la ruta, el camino DEBE empezar por `/` y NO DEBE tener un segmento vacío (`//`); si no, la respuesta DEBE ser 400. El middleware y la ruta DEBEN ver exactamente el camino que se validó. `OPTIONS *` sigue valiendo, la consulta no cuenta y un destino en forma absoluta (`http://h/x`) se reduce a su camino antes de comprobarlo. | `robustez` |
+
 `RUT-029` es la que más se incumple en la práctica. Un middleware de cabeceras de seguridad que
 no corre en los 404 deja sin proteger justo las respuestas que más se provocan desde fuera.
+
+`RUT-038` existe para que un guardia sobre `/admin` no se esquive con `//admin` ni con `admin`, y su fuente es `c++/pruebas/robustez.cpp`, no Java.
+Si el enrutador parte el camino por `/` y descarta los segmentos vacíos, `//admin` y `/admin`
+casan la misma ruta, pero un middleware que compara el camino con `starts_with("/admin")` solo
+reconoce el segundo: la ruta protegida se atiende sin pasar por el guardia. Normalizar en
+silencio tampoco vale, porque entonces el middleware y la ruta verían caminos distintos. Lo que
+queda es rechazar. El origin-form de RFC 9112 §3.2.1 es `absolute-path [ "?" query ]`, y el
+`absolute-path` de RFC 9110 §4.1 es `1*( "/" segment )`: empieza por `/` siempre. Un segmento
+vacío es legal en RFC 3986 §3.3, pero ningún patrón de ruta lo nombra, y RFC 3986 §6.2.2 no lo
+cuenta entre las normalizaciones que conservan el significado. El asterisk-form de RFC 9112
+§3.2.4 es la única excepción. La consulta (RFC 3986 §3.4) queda fuera: `/eco?x=//y` es válido.
 
 ## Inyección de dependencias
 

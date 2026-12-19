@@ -1,6 +1,6 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 194 requisitos numerados. Java los pasa todos, y
+**Estado: 0.2. Manda en lo que cubre.** 195 requisitos numerados. Java los pasa todos, y
 Rust, C++, PHP y Python, todos los que les aplican. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
@@ -45,7 +45,7 @@ parte es detalle de la implementación en Java.
 |---|---|---|
 | Protocolo HTTP/1.1 | 6 | [conformidad.md](conformidad.md) · **32 requisitos** |
 | Protocolo HTTP/2 | 3 | [http2.md](http2.md) · **61 requisitos + h2spec** |
-| Ruteo y despacho | 5 | [ruteo.md](ruteo.md) · **37 requisitos** |
+| Ruteo y despacho | 5 | [ruteo.md](ruteo.md) · **38 requisitos** |
 | Petición y respuesta | 9 | por escribir |
 | Sesiones y cookies | 4 | [sesiones.md](sesiones.md) · **13 requisitos** |
 | Seguridad transversal | 8 | [seguridad.md](seguridad.md) · **28 requisitos** |
@@ -85,7 +85,7 @@ benchmarks/           mide, no especifica
 
 ## El banco ya no es una idea
 
-[`spec/banco/`](banco/) corre los 23 vectores de HTTP/1.1 contra cualquier servidor que escuche,
+[`spec/banco/`](banco/) corre los 27 vectores de HTTP/1.1 contra cualquier servidor que escuche,
 en el lenguaje que sea, y los veintiún ataques de plazos, topes, memoria, arranque, parada y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
 dé, que arranca él mismo con plazos cortos. Y h2spec, que lo escribió otra gente, juzga HTTP/2
 igual de ciego.

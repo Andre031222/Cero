@@ -30,7 +30,7 @@ misma semana, en otra capa.
 
 ## Los vectores
 
-23, sobre 13 apartados de RFC 9112 y RFC 9110, extraídos de la batería de Java a
+27, sobre 16 apartados de RFC 9112, RFC 9110 y RFC 3986: 23 extraídos de la batería de Java y cuatro de `RUT-038`, en
 `conformidad-http1.json`. Cada uno lleva el apartado que lo exige, los octetos que se mandan y el
 estado que se espera.
 
