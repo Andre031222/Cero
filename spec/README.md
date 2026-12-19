@@ -97,9 +97,9 @@ igual de ciego.
 | `c++/` | 27 de 27 | 21 de 21 | 145 de 146 | los 187 aplicables |
 | `python/` | 25 de 27 | 21 de 21 | 145 de 146 | 188 de 189 aplicables |
 | `php/` | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
-| `go/` | 25 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 48 citados en pruebas |
-| `csharp/` | 25 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
-| `typescript/` | 25 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 52 citados en pruebas |
+| `go/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 49 citados en pruebas |
+| `csharp/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 54 citados en pruebas |
+| `typescript/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
 
 El fallo que les queda a las cinco que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
