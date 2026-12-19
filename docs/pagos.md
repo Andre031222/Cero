@@ -1,6 +1,6 @@
 # Pagos con Cero
 
-**Estado: contrato aprobado; Java, Python, Rust y PHP lo implementan y pasan los 33 vectores; Go pasa 31 de 33: los dos que faltan necesitan CSRF y sesiones, que Go todavía no tiene; los demás lenguajes vienen.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
+**Estado: contrato aprobado; Java, Python, Rust y PHP lo implementan y pasan los 33 vectores; Go pasa 31 y los otros dos no le aplican, porque todavía no tiene CSRF ni sesiones; los demás lenguajes vienen.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
 `PAG-033`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
 lenguaje lo implementa todavía. Lo que sigue es la forma aprobada.
 

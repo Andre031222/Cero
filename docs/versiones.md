@@ -216,13 +216,16 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 
 ### Go: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
-`Servidor()` suma `Aviso(camino, secreto, accion, opciones...)` e `Idempotente(almacen...)`, con
-`CabeceraFirma`, `Tolerancia`, la interfaz `Almacen` y `AlmacenEnMemoria()`. Solo biblioteca
-estándar: `crypto/hmac`, `crypto/sha256` y `crypto/subtle`. La reserva de una clave es una sola
-operación bajo un mutex; `go test -race` pasa. Varias líneas `Cookie` se unen ahora con `"; "`
-en vez de `", "`. Nada de lo que había cambia de firma. `cmd/conforme` suma `/pagos/aviso`,
-`/pagos/cobro` y `/pagos/cuenta`; `pagos.py` da 31 de 33 tres veces seguidas contra el mismo
-proceso. Los dos que faltan necesitan `/pagos/protegido`, con CSRF y sesiones, que Go no tiene.
+`Servidor()` suma `Aviso(camino, secreto, accion, opciones...)`, `Idempotente()` e
+`IdempotenteEn(almacen)`, con `CabeceraFirma`, `Tolerancia`, la interfaz `Almacen` y
+`AlmacenEnMemoria()`. Solo usa la biblioteca estándar. Varias líneas `Cookie` se unen ahora con `"; "`
+en vez de `", "`. Nada de lo que había cambia de firma. `pagos.py` da 31 de 33 y 2 que no aplican:
+necesitan CSRF y sesiones, que Go no tiene.
+
+Tras una revisión independiente: la marca en curso no vence mientras la acción corre, y en un almacén
+compartido se renueva; guardar y liberar exigen la ficha de la reserva; la identidad es solo
+`Authorization`; ser aviso es de la ruta resuelta y no del camino; y una respuesta con un estado o una
+cabecera que no se puede mandar gasta la clave.
 
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
