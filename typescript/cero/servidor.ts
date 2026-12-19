@@ -4,6 +4,7 @@ import { Lector, ahora } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
 import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion } from "./ruta.ts"
+import { aviso, type OpcionesAviso } from "./pagos.ts"
 
 export type Ajustes = {
   maximoConexiones: number
@@ -125,6 +126,7 @@ export class Servidor {
   private abiertas = new Map<Socket, Lector>()
   private parando = false
   private llegadas = 0
+  private topes = new Map<string, number>()
   avisar = (mensaje: string) => console.error(mensaje)
 
   constructor(ajustes: Partial<Ajustes> = {}) {
@@ -144,6 +146,12 @@ export class Servidor {
   put(patron: string, accion: Accion) { return this.ruta("PUT", patron, accion) }
   delete(patron: string, accion: Accion) { return this.ruta("DELETE", patron, accion) }
   patch(patron: string, accion: Accion) { return this.ruta("PATCH", patron, accion) }
+
+  aviso(camino: string, secreto: string | Buffer, accion: Accion, opciones: OpcionesAviso = {}): this {
+    const atender = aviso(secreto, accion, opciones)
+    this.topes.set(camino, atender.tope)
+    return this.ruta("POST", camino, atender)
+  }
 
   direccion(anfitrion: string): this {
     this.anfitrion = anfitrion
@@ -252,14 +260,15 @@ export class Servidor {
     try {
       peticion = await leerCabecera(lector)
       if (!peticion) return false
-      const forma = encuadre(peticion, limiteCuerpo)
+      const tope = Math.min(limiteCuerpo, this.topes.get(peticion.camino) ?? limiteCuerpo)
+      const forma = encuadre(peticion, tope)
       lector.plazo(plazoCuerpo, espera)
       const expect = peticion.cabecera("expect")
       if (expect !== undefined) {
         if (expect.toLowerCase() !== "100-continue") throw new Rechazo(417, "Expect no admitido")
         if (peticion.version === "HTTP/1.1" && forma !== 0) await escribir(socket, [CONTINUAR], espera)
       }
-      peticion.cuerpo = await leerCuerpo(lector, forma, limiteCuerpo)
+      peticion.cuerpo = await leerCuerpo(lector, forma, tope)
     } catch (fallo) {
       if (fallo instanceof Rechazo) await cortar(socket, texto(fallo.message, fallo.estado), espera)
       else if (fallo instanceof Agotado) await cortar(socket, texto("la petición tardó demasiado", 408), espera)

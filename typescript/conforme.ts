@@ -1,4 +1,4 @@
-import { servidor as crear, type Servidor } from "./cero/indice.ts"
+import { json, servidor as crear, type Servidor } from "./cero/indice.ts"
 
 const [puerto, plazo] = process.argv.slice(2)
 const ajustes = plazo === undefined ? {} : { espera: Number(plazo), inactividad: 2 * Number(plazo) }
@@ -12,6 +12,8 @@ try {
 }
 
 let descarga: Buffer | undefined
+const cuenta = { avisos: 0, cobros: 0 }
+const dormir = (ms: number) => new Promise((listo) => setTimeout(listo, ms))
 servidor
   .get("/", () => "ok")
   .get("/eco", (p) => p.cuerpo)
@@ -21,6 +23,14 @@ servidor
   .get("/falla", () => {
     throw new Error("SECRETO-7f3")
   })
+  .aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", async (p) => {
+    const evento = JSON.parse(p.cuerpo.toString("utf8"))
+    if (typeof evento.espera === "number") await dormir(evento.espera)
+    if (evento.tipo === "falla") throw new Error("falla")
+    cuenta.avisos++
+    return json({ id: evento.id })
+  })
+  .get("/pagos/cuenta", () => json(cuenta))
   .get("/suelta", () => {
     Promise.reject(new Error("suelta"))
     return "ok"
