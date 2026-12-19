@@ -214,6 +214,16 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`regenerateId()` descarta el token CSRF**, también en servlet: quien lo vio antes de entrar no lo
   puede usar después. Tras el inicio de sesión hay que pedirlo otra vez con `Csrf.token(context)`.
 
+### Go: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
+
+`Servidor()` suma `Aviso(camino, secreto, accion, opciones...)` e `Idempotente(almacen...)`, con
+`CabeceraFirma`, `Tolerancia`, la interfaz `Almacen` y `AlmacenEnMemoria()`. Solo biblioteca
+estándar: `crypto/hmac`, `crypto/sha256` y `crypto/subtle`. La reserva de una clave es una sola
+operación bajo un mutex; `go test -race` pasa. Varias líneas `Cookie` se unen ahora con `"; "`
+en vez de `", "`. Nada de lo que había cambia de firma. `cmd/conforme` suma `/pagos/aviso`,
+`/pagos/cobro` y `/pagos/cuenta`; `pagos.py` da 31 de 33 tres veces seguidas contra el mismo
+proceso. Los dos que faltan necesitan `/pagos/protegido`, con CSRF y sesiones, que Go no tiene.
+
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `servidor()->aviso($camino, $secreto, $accion)` y `->idempotente()`, en `php/cero/Pagos.php`, con

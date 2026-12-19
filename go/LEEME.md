@@ -4,8 +4,9 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **27 de 27 vectores del banco**, 13 de 13 ataques de
-HTTP/1.1 y 85 pruebas propias, que citan 49 requisitos.
+**Estado: hito 1, más pagos.** HTTP/1.1, ruteo, plazos, avisos firmados e idempotencia. **27 de 27
+vectores del banco**, 13 de 13 ataques de HTTP/1.1, 31 de 33 en `pagos.py` y 101 pruebas propias,
+que citan 49 requisitos y de `PAG-001` a `PAG-033`.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -88,6 +89,35 @@ func main() {
   plazos y los topes. Un valor de 0 o negativo hace que `Escuchar` y `Servir` no lleguen a atender (`HTTP-025`).
 
 Las rutas se registran antes de `Escuchar`. Después, las rutas solo se leen.
+
+## Pagos
+
+```go
+cero.Servidor().
+	Aviso("/pagos/aviso", os.Getenv("SECRETO_PAGOS"), func(p *cero.Peticion) any { ... }).
+	Idempotente().
+	Post("/cobros", crearCobro).
+	Escuchar()
+```
+
+- `Aviso(camino, secreto, accion)` registra un `POST` que solo ejecuta la acción con una firma
+  `Firma: t=<segundos>,v1=<hex>` correcta y reciente ([`spec/pagos.md`](../spec/pagos.md),
+  `PAG-001` a `PAG-016`). `cero.CabeceraFirma("Stripe-Signature")` y `cero.Tolerancia(d)` cambian el
+  nombre de la cabecera y los 300 s. Un secreto de menos de 16 octetos no arranca. El tope de 1 MiB
+  vale para el patrón de la ruta y se comprueba con el `Content-Length` o mientras llegan los trozos,
+  antes de leer el cuerpo entero.
+- `Idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` repetido reciba la primera
+  respuesta (`PAG-017` a `PAG-033`). `Idempotente(almacen)` cambia el almacén en memoria por otro
+  que cumpla `cero.Almacen`: `Reservar` es el insertar-si-no-existe atómico, `Guardar` y `Liberar`.
+  El de memoria aparta 1 MiB por clave en curso, tiene tope de 10 000 claves y 256 MiB, y lleno da
+  503 con `Retry-After` antes de la acción. La marca en curso vence con el margen de `Apagado`.
+- La identidad es `Authorization` más la cabecera `Cookie` entera; varias líneas `Cookie` se unen
+  con `"; "`. Go no tiene sesiones todavía: cuando las tenga, la identidad pasará a ser la cookie de
+  sesión, y el principal cuando haya autenticación.
+- Una acción que devuelve un `error` o entra en pánico con 5xx libera la clave; cualquier respuesta
+  menor que 500 se guarda, también un 4xx de `cero.Falla` o de un JSON roto. Si la acción terminó y
+  su valor no se puede serializar (un `NaN`), la respuesta es 500 y la clave queda usada: repetirla
+  da 409. `Set-Cookie` no se guarda.
 
 ## Decisiones
 
@@ -210,7 +240,9 @@ Hoy son 49: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026
 
 ## Lo que falta
 
-- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`).
+- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`). Sin CSRF ni sesiones,
+  `cmd/conforme` no tiene `/pagos/protegido`, y `pagos.py` da 31 de 33: fallan el 403 de CSRF que
+  no gasta la clave (`PAG-024`) y las cookies partidas con dos sesiones (`PAG-023`).
 - El resto del despacho: conversión de variables, middleware, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
 - HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.
