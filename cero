@@ -149,7 +149,7 @@ texto_en() {
     ver-omitido)      printf '%s' 'skipped on request' ;;
     ver-sin-h2)       printf '%s' 'not applicable: no HTTP/2 yet' ;;
     ver-pagos)        printf '%s' 'payments' ;;
-    ver-pagos-na)     printf '%s' 'judge written; no implementation runs it yet' ;;
+    ver-pagos-na)     printf '%s' 'judge written; Python passes it, verificar does not run it yet' ;;
     ver-h2-na)        printf '%s' 'h2 n/a' ;;
     ver-no-ci)        printf '%s' 'the rest is fine, but this run is NOT equivalent to CI: real engines skipped on request' ;;
     ver-sin-vectores) printf '%s' 'no bench summary' ;;
