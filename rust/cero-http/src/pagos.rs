@@ -94,7 +94,9 @@ impl Aviso {
         if p.cuerpo.len() > TOPE_AVISO {
             return Ok(Respuesta::texto("cuerpo demasiado grande").estado(413));
         }
-        let Some((t, texto_t, firmas)) = leer_firma(p.cabecera(&self.firma.cabecera)) else {
+        let nombre = self.firma.cabecera.to_ascii_lowercase();
+        let valor = p.cabecera(&nombre).filter(|_| !p.repetidas.contains(&nombre));
+        let Some((t, texto_t, firmas)) = leer_firma(valor) else {
             return Ok(Respuesta::texto("falta una firma legible").estado(400));
         };
         let ahora = ahora();

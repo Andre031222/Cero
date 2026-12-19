@@ -23,6 +23,7 @@ fn peticion(destino: &str) -> Peticion {
         version: "HTTP/1.1".into(),
         cabeceras: [("host".to_string(), "x".to_string())].into_iter().collect(),
         cuerpo: Vec::new(),
+        repetidas: Vec::new(),
     }
 }
 

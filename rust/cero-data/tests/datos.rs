@@ -119,6 +119,7 @@ fn un_fallo_de_datos_sube_con_interrogacion_y_es_un_500_que_no_cuenta_de_mas() {
         version: "HTTP/1.1".into(),
         cabeceras: [("host".to_string(), "x".to_string())].into_iter().collect(),
         cuerpo: Vec::new(),
+        repetidas: Vec::new(),
     };
     let r = s.responder(&p, "x");
     assert_eq!(r.estado, 500);

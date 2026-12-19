@@ -36,6 +36,7 @@ pub struct Peticion {
     pub version: String,
     pub cabeceras: HashMap<String, String>,
     pub cuerpo: Vec<u8>,
+    pub repetidas: Vec<String>,
 }
 
 impl Peticion {
@@ -62,9 +63,9 @@ pub fn leer<R: BufRead>(lector: &mut R, max_cuerpo: usize) -> Result<Peticion, R
 pub fn leer_con_tope<R: BufRead>(lector: &mut R, tope: impl Fn(&Peticion) -> usize) -> Result<Peticion, Rechazo> {
     let inicial = linea(lector)?;
     let (metodo, destino, version) = partir_linea_inicial(&inicial)?;
-    let cabeceras = leer_cabeceras(lector)?;
+    let (cabeceras, repetidas) = leer_cabeceras(lector)?;
     comprobar_host(&version, &cabeceras)?;
-    let mut p = Peticion { metodo, destino, version, cabeceras, cuerpo: Vec::new() };
+    let mut p = Peticion { metodo, destino, version, cabeceras, cuerpo: Vec::new(), repetidas };
     p.cuerpo = leer_cuerpo(lector, &p.cabeceras, tope(&p))?;
     Ok(p)
 }
@@ -115,13 +116,16 @@ fn partir_linea_inicial(linea: &str) -> Result<(String, String, String), Rechazo
     Ok((metodo.into(), destino.into(), version.into()))
 }
 
-fn leer_cabeceras<R: BufRead>(lector: &mut R) -> Result<HashMap<String, String>, Rechazo> {
+type Cabeceras = (HashMap<String, String>, Vec<String>);
+
+fn leer_cabeceras<R: BufRead>(lector: &mut R) -> Result<Cabeceras, Rechazo> {
     let mut cabeceras: HashMap<String, String> = HashMap::new();
+    let mut repetidas = Vec::new();
     let mut vistas = 0;
     loop {
         let l = linea(lector)?;
         if l.is_empty() {
-            return Ok(cabeceras);
+            return Ok((cabeceras, repetidas));
         }
         if vistas >= MAX_CABECERAS {
             return Err(Rechazo::Demasiado);
@@ -155,7 +159,10 @@ fn leer_cabeceras<R: BufRead>(lector: &mut R) -> Result<HashMap<String, String>,
                     return Err(repetida);
                 }
             }
-            Some(previo) => juntar(previo, &clave, valor),
+            Some(previo) => {
+                juntar(previo, &clave, valor);
+                repetidas.push(clave);
+            }
         }
     }
 }

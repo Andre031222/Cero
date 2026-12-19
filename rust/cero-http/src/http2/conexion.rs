@@ -446,6 +446,7 @@ fn armar(cabeceras: Vec<(String, String)>, cuerpo: Vec<u8>) -> Peticion {
     let mut metodo = String::new();
     let mut destino = String::from("/");
     let mut mapa = HashMap::new();
+    let mut repetidas = Vec::new();
     for (nombre, valor) in cabeceras {
         match nombre.as_str() {
             ":method" => metodo = valor,
@@ -455,14 +456,17 @@ fn armar(cabeceras: Vec<(String, String)>, cuerpo: Vec<u8>) -> Peticion {
             }
             ":scheme" => {}
             _ => match mapa.get_mut(&nombre) {
-                Some(previo) => juntar(previo, &nombre, &valor),
+                Some(previo) => {
+                    juntar(previo, &nombre, &valor);
+                    repetidas.push(nombre);
+                }
                 None => {
                     mapa.insert(nombre, valor);
                 }
             },
         }
     }
-    Peticion { metodo, destino, version: "HTTP/2".into(), cabeceras: mapa, cuerpo }
+    Peticion { metodo, destino, version: "HTTP/2".into(), cabeceras: mapa, cuerpo, repetidas }
 }
 
 pub fn asomar_preambulo(socket: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {

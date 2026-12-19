@@ -200,6 +200,7 @@ fn seg_017_el_token_se_emite_y_lo_ata_una_sesion() {
             version: "HTTP/1.1".into(),
             cabeceras: [("host".to_string(), "x".to_string())].into_iter().collect(),
             cuerpo: Vec::new(),
+            repetidas: Vec::new(),
         };
         for (n, v) in cabeceras {
             p.cabeceras.insert(n.into(), v.into());

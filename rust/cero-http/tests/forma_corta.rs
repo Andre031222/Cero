@@ -9,6 +9,7 @@ fn peticion(metodo: &str, destino: &str, cuerpo: &str) -> Peticion {
         version: "HTTP/1.1".into(),
         cabeceras: [("host".to_string(), "x".to_string())].into_iter().collect(),
         cuerpo: cuerpo.as_bytes().to_vec(),
+        repetidas: Vec::new(),
     }
 }
 

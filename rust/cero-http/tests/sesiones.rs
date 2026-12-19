@@ -178,6 +178,7 @@ fn ses_012_un_almacen_compartido_reconoce_la_sesion_en_otra_instancia() {
         version: "HTTP/1.1".into(),
         cabeceras: [("host".to_string(), "x".to_string())].into_iter().collect(),
         cuerpo: Vec::new(),
+        repetidas: Vec::new(),
     };
     let entrada = una.responder(&p, "x");
     let cookie = entrada.extra.iter().find(|(k, _)| k == "Set-Cookie")

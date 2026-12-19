@@ -23,6 +23,7 @@ fn peticion(metodo: &str, destino: &str, cabeceras: &[(&str, &str)], cuerpo: &[u
         version: "HTTP/1.1".into(),
         cabeceras: todas.into_iter().collect(),
         cuerpo: cuerpo.to_vec(),
+        repetidas: Vec::new(),
     }
 }
 
@@ -575,4 +576,18 @@ fn pag_015_el_nombre_de_la_cabecera_de_firma_es_un_token() {
     let cuerpo = br#"{"id":"evt_15","tipo":"pago.aprobado"}"#;
     let r = p.s.responder(&peticion("POST", "/aviso", &[("Stripe-Signature", &firmar(ahora(), cuerpo))], cuerpo), "x");
     assert_eq!(r.estado, 200, "PAG-004: el nombre se configura");
+}
+
+#[test]
+fn pag_004_dos_campos_de_firma_son_400_aunque_se_junten() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_4d","tipo":"pago.aprobado"}"#;
+    let crudo = format!(
+        "POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: {}\r\nFirma: v1={}\r\nContent-Length: {}\r\n\r\n{}",
+        firmar(ahora(), cuerpo), "0".repeat(64), cuerpo.len(), String::from_utf8_lossy(cuerpo)
+    );
+    let leida = peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 1 << 20).unwrap();
+    assert_eq!(leida.repetidas, ["firma"], "PAG-004");
+    assert_eq!(p.s.responder(&leida, "x").estado, 400, "PAG-004: dos campos, aunque el segundo no traiga t");
+    assert_eq!(p.avisos(), 0, "PAG-004");
 }
