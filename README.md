@@ -110,10 +110,10 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 25 de 27 | 21 de 21 | 145 de 146 | 194 de 195 |
+| [Java](java/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 195 |
 | [Rust](rust/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
 | [C++](c++/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 187 aplicables |
-| [Python](python/) | sin TLS ni ALPN | 25 de 27 | 21 de 21 | 145 de 146 | 188 de 189 aplicables |
+| [Python](python/) | sin TLS ni ALPN | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
 | [PHP](php/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
 | [Go](go/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 49 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 54 citados en pruebas |

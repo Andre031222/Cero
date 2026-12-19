@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 195 requisitos numerados. Rust, C++ y PHP pasan todos
-los que les aplican; Java y Python, todos menos `RUT-038`. En las áreas que
+**Estado: 0.2. Manda en lo que cubre.** 195 requisitos numerados. Java los pasa todos, y Rust, C++,
+PHP y Python, todos los que les aplican. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -92,10 +92,10 @@ igual de ciego.
 
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
-| `java/` | 25 de 27 | 21 de 21 | 145 de 146 | 194 de 195 |
+| `java/` | 27 de 27 | 21 de 21 | 145 de 146 | los 195 |
 | `rust/` | 27 de 27 | 21 de 21 | 145 de 146 | los 189 aplicables |
 | `c++/` | 27 de 27 | 21 de 21 | 145 de 146 | los 187 aplicables |
-| `python/` | 25 de 27 | 21 de 21 | 145 de 146 | 188 de 189 aplicables |
+| `python/` | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
 | `php/` | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
 | `go/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 49 citados en pruebas |
 | `csharp/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 54 citados en pruebas |
@@ -109,9 +109,6 @@ Los 187 de C++ son los 195 menos siete que se retiran por no poderse observar de
 `SES-011` y `SES-013`. `RUT-035`, el ciclo de dependencias, se queda. Java y Rust los cumplen
 también. Tampoco le aplica `H2-059`, el cambio a h2c sobre TLS, porque C++ no termina TLS él mismo.
 Los 190 de PHP son los 195 menos los cinco de `RUT-`.
-
-Los dos vectores que fallan Java, Python, Go, C# y TypeScript son los de `RUT-038`: `GET //eco` y
-`GET http://x//eco` reciben 200 (404 en C#) en vez de 400.
 
 Los 189 de Rust son los 195 menos `H2-056` a `H2-061`: Rust habla h2c por conocimiento previo,
 pero no tiene el cambio por `Upgrade: h2c`, y esos seis dicen cómo se hace y cuándo no.
