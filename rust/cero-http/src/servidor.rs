@@ -320,6 +320,9 @@ impl Servidor {
     pub fn responder(&self, p: &Peticion, cliente: &str) -> Respuesta {
         let empezo = Instant::now();
         let camino = p.camino();
+        if camino != "*" && (!camino.starts_with('/') || camino.contains("//")) {
+            return self.rematar(Respuesta::texto("camino mal formado").estado(400), p, SIN_RUTA, empezo, None);
+        }
         let sonda = self.salud.is_some() && matches!(camino, "/cero/vivo" | "/cero/listo");
         let patron = self
             .router
