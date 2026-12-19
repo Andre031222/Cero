@@ -26,6 +26,7 @@ type Peticion struct {
 	Cuerpo    []byte
 	Cliente   string
 	cabeceras map[string]string
+	repetidas map[string]bool
 	variables map[string]string
 }
 
@@ -115,7 +116,7 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.cabeceras, err = l.cabeceras(); err != nil {
+	if p.cabeceras, p.repetidas, err = l.cabeceras(); err != nil {
 		return nil, err
 	}
 	host, hay := p.cabeceras["host"]
@@ -189,32 +190,36 @@ func partirInicial(linea string) (*Peticion, error) {
 	return &Peticion{Metodo: metodo, Destino: destino, Version: version}, nil
 }
 
-func (l *lectura) cabeceras() (map[string]string, error) {
+func (l *lectura) cabeceras() (map[string]string, map[string]bool, error) {
 	cabeceras := map[string]string{}
+	repetidas := map[string]bool{}
 	for vistas := 0; ; vistas++ {
 		linea, err := l.linea()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if linea == "" {
-			return cabeceras, nil
+			return cabeceras, repetidas, nil
 		}
 		if vistas >= maxCabeceras {
-			return nil, &rechazo{431, "demasiadas cabeceras"}
+			return nil, nil, &rechazo{431, "demasiadas cabeceras"}
 		}
 		clave, valor, err := campo(linea)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		previo, repetida := cabeceras[clave]
+		if repetida {
+			repetidas[clave] = true
+		}
 		switch {
 		case !repetida:
 			cabeceras[clave] = valor
 		case clave == "host":
-			return nil, mal("Host repetido")
+			return nil, nil, mal("Host repetido")
 		case clave == "content-length":
 			if previo != valor {
-				return nil, mal("Content-Length repetido con otro valor")
+				return nil, nil, mal("Content-Length repetido con otro valor")
 			}
 		case clave == "cookie":
 			cabeceras[clave] = previo + "; " + valor

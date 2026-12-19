@@ -122,9 +122,10 @@ func (a *aviso) firma(valor string) (int64, [][]byte, bool) {
 
 func (a *aviso) envolver(accion Accion) Accion {
 	return func(p *Peticion) any {
-		valor, hay := p.cabeceras[strings.ToLower(a.cabecera)]
-		if !hay {
-			return Estado(400, "falta la cabecera de firma")
+		nombre := strings.ToLower(a.cabecera)
+		valor, hay := p.cabeceras[nombre]
+		if !hay || p.repetidas[nombre] {
+			return Estado(400, "falta la cabecera de firma o viene dos veces")
 		}
 		t, firmas, ok := a.firma(valor)
 		if !ok {

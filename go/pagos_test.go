@@ -77,6 +77,11 @@ func TestPAG_004_FirmaAusenteIlegibleODobleDa400(t *testing.T) {
 			t.Fatalf("%q dio %d", firma, r.Estado)
 		}
 	}
+	texto := "POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: " + buena + "\r\nFirma: v1=00\r\nContent-Length: 2\r\n\r\n{}"
+	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), maxCuerpo: 10}
+	if p, err := l.peticion(); err != nil || s.Responder(p).Estado != 400 {
+		t.Fatalf("dos cabeceras Firma tienen que dar 400: %v", err)
+	}
 	if r := s.Responder(peticion("POST", "/aviso", "{}", nil)); r.Estado != 400 || veces.Load() != 0 {
 		t.Fatalf("sin firma: %d", r.Estado)
 	}
