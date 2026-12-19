@@ -1,0 +1,392 @@
+import hashlib
+import hmac
+import json
+import threading
+import time
+import unittest
+from unittest import mock
+
+from cero.hpack import codificar
+from cero.http2 import FIN_CABECERAS
+from cero.observabilidad import Registro
+from cero.pagos import Claves
+from cero.peticion import Peticion
+from cero.respuesta import Respuesta
+from cero.seguridad import Csrf
+from cero.servidor import Servidor
+from pruebas.test_http2 import Cliente, cab, datos
+from pruebas.test_servidor import pedir
+
+SECRETO = "secreto-de-prueba-de-pagos"
+
+
+def firmar(cuerpo, t=None, secreto=SECRETO):
+    t = int(time.time()) if t is None else t
+    firma = hmac.new(secreto.encode(), str(t).encode() + b"." + cuerpo, hashlib.sha256).hexdigest()
+    return f"t={t},v1={firma}"
+
+
+def peticion(verbo, camino, *cabeceras, cuerpo=b""):
+    lista = [("host", "x"), *((n.lower(), v) for n, v in cabeceras)]
+    destino, _, consulta = camino.partition("?")
+    return Peticion(verbo, camino, destino, consulta, "HTTP/1.1", lista, bytearray(cuerpo))
+
+
+def cabeceras(respuesta):
+    return {n.lower(): v for n, v in respuesta.cabeceras}
+
+
+class Caja:
+
+    def __init__(self):
+        self.avisos = []
+        self.cobros = 0
+
+    def avisar(self, p):
+        evento = p.json()
+        if evento["tipo"] == "falla":
+            raise RuntimeError("falla a propósito")
+        self.avisos.append(evento["id"])
+        return {"id": evento["id"]}
+
+    def cobrar(self, p):
+        datos = p.json()
+        self.cobros += 1
+        time.sleep(datos.get("espera", 0))
+        if datos.get("falla"):
+            raise RuntimeError("falla a propósito")
+        return {"cobro": self.cobros, "monto": datos["monto"]}
+
+
+class Base(unittest.TestCase):
+
+    def setUp(self):
+        self.lineas = []
+        self.caja = Caja()
+        self.claves = Claves()
+        self.app = Servidor(csrf=Csrf(exentas=["/cobro", "/enorme"]), registro=Registro(self.lineas.append)) \
+            .aviso("/aviso", SECRETO, self.caja.avisar) \
+            .aviso("/stripe", SECRETO, self.caja.avisar, cabecera="Stripe-Signature", tolerancia=10) \
+            .idempotente(self.claves) \
+            .post("/cobro", self.caja.cobrar) \
+            .post("/enorme", lambda p: b"x" * ((1 << 20) + 1)) \
+            .put("/cobro", self.caja.cobrar) \
+            .post("/protegida", self.caja.cobrar)
+
+    def avisar(self, cuerpo, firma=None, camino="/aviso", cabecera="Firma"):
+        firma = firmar(cuerpo) if firma is None else firma
+        return self.app.responder(peticion("POST", camino, (cabecera, firma), cuerpo=cuerpo))
+
+    def cobrar(self, clave, cuerpo, identidad="Bearer a", verbo="POST", camino="/cobro", *extra):
+        lista = [("Authorization", identidad), *extra]
+        if clave is not None:
+            lista.append(("Idempotency-Key", clave))
+        return self.app.responder(peticion(verbo, camino, *lista, cuerpo=json.dumps(cuerpo).encode()))
+
+
+def evento(tipo="pago.aprobado", id="evt_1"):
+    return json.dumps({"id": id, "tipo": tipo}).encode()
+
+
+class Avisos(Base):
+
+    def test_pag_001_solo_un_aviso_autentico_ejecuta_la_accion(self):
+        self.assertEqual(self.avisar(evento()).estado, 200)
+        self.assertEqual(self.avisar(evento(id="evt_2"), "t=1,v1=" + "0" * 64).estado, 401)
+        self.assertEqual(self.caja.avisos, ["evt_1"])
+
+    def test_pag_002_la_firma_es_sobre_el_cuerpo_crudo(self):
+        cuerpo = b'{ "tipo" :"pago.aprobado",\n "id":"caf\\u00e9" }'
+        r = self.avisar(cuerpo)
+        self.assertEqual((r.estado, r.cuerpo), (200, '{"id":"café"}'.encode()))
+
+    def test_pag_004_cabecera_ausente_repetida_o_ilegible_es_400(self):
+        cuerpo, t = evento(), int(time.time())
+        buena = firmar(cuerpo).split(",")[1]
+        for valor in ("basura", buena, f"t={t}", f"t={t},v0=ab", f"t={t}a,{buena}", f"t=+{t},{buena}",
+                      f"t={t},t={t},{buena}"):
+            with self.subTest(valor=valor):
+                self.assertEqual(self.avisar(cuerpo, valor).estado, 400)
+        sin = self.app.responder(peticion("POST", "/aviso", cuerpo=cuerpo))
+        dos = self.app.responder(peticion("POST", "/aviso", ("Firma", firmar(cuerpo)), ("Firma", firmar(cuerpo)),
+                                          cuerpo=cuerpo))
+        self.assertEqual((sin.estado, dos.estado), (400, 400))
+        self.assertEqual(self.caja.avisos, [])
+
+    def test_pag_005_firma_que_no_coincide_es_401_con_www_authenticate(self):
+        cuerpo = evento()
+        r = self.avisar(cuerpo, firmar(cuerpo, secreto="otro-secreto-de-prueba"))
+        self.assertEqual((r.estado, cabeceras(r)["www-authenticate"]), (401, "Firma"))
+        self.assertEqual(self.avisar(cuerpo.replace(b"aprobado", b"aprobadO"), firmar(cuerpo)).estado, 401)
+
+    def test_pag_006_basta_un_v1_y_v0_no_cuenta(self):
+        cuerpo, t = evento(), int(time.time())
+        buena = firmar(cuerpo, t).split("v1=")[1]
+        self.assertEqual(self.avisar(cuerpo, f"t={t},v1={'0' * 64},v1=zz,v1={buena}").estado, 200)
+        self.assertEqual(self.avisar(evento(id="evt_2"), f"t={t},v0={buena},v1={'0' * 64}").estado, 401)
+
+    def test_pag_007_compara_octetos_en_tiempo_constante(self):
+        cuerpo, t = evento(), int(time.time())
+        buena = firmar(cuerpo, t).split("v1=")[1]
+        self.assertEqual(self.avisar(cuerpo, f"t={t},v1={buena.upper()}").estado, 401)
+        with mock.patch("hmac.compare_digest", return_value=False) as comparar:
+            self.assertEqual(self.avisar(cuerpo, f"t={t},v1={buena}").estado, 401)
+        self.assertEqual(comparar.call_args[0][1], bytes.fromhex(buena))
+
+    def test_pag_008_fuera_de_la_tolerancia_es_401_y_dentro_pasa(self):
+        ahora = int(time.time())
+        self.assertEqual(self.avisar(evento(id="a"), firmar(evento(id="a"), ahora - 301)).estado, 401)
+        self.assertEqual(self.avisar(evento(id="b"), firmar(evento(id="b"), ahora + 301)).estado, 401)
+        self.assertEqual(self.avisar(evento(id="c"), firmar(evento(id="c"), ahora - 240)).estado, 200)
+        self.assertEqual(self.avisar(evento(id="d"), firmar(evento(id="d"), ahora + 240)).estado, 200)
+
+    def test_pag_008_la_tolerancia_y_la_cabecera_se_configuran(self):
+        ahora = int(time.time())
+        cuerpo = evento()
+        self.assertEqual(self.avisar(cuerpo, firmar(cuerpo, ahora - 30), "/stripe", "Stripe-Signature").estado, 401)
+        self.assertEqual(self.avisar(cuerpo, firmar(cuerpo), "/stripe", "Firma").estado, 400)
+        self.assertEqual(self.avisar(cuerpo, firmar(cuerpo), "/stripe", "Stripe-Signature").estado, 200)
+
+    def test_pag_009_el_mismo_aviso_no_repite_la_accion(self):
+        cuerpo = evento()
+        firma = firmar(cuerpo)
+        self.assertEqual(self.avisar(cuerpo, firma).estado, 200)
+        self.assertEqual(self.avisar(cuerpo, firma).estado, 200)
+        self.assertEqual(self.caja.avisos, ["evt_1"])
+
+    def test_pag_010_la_memoria_de_avisos_olvida_los_vencidos(self):
+        aviso = self.app.avisos["/aviso"]
+        viejo = int(time.time()) - 299
+        self.avisar(evento(id="a"), firmar(evento(id="a"), viejo))
+        self.assertEqual(len(aviso.vistos), 1)
+        with mock.patch("time.time", return_value=time.time() + 2):
+            self.avisar(evento(id="b"))
+        self.assertEqual(len(aviso.vistos), 1)
+
+    def test_pag_011_mas_de_1_mib_es_413_sin_firmar(self):
+        grande = b'{"id":"x","tipo":"' + b"a" * (1 << 20) + b'"}'
+        with mock.patch("hmac.digest") as digerir:
+            self.assertEqual(self.avisar(grande).estado, 413)
+        digerir.assert_not_called()
+        self.assertEqual(self.app.tope(peticion("POST", "/aviso")), 1 << 20)
+        self.assertEqual(self.app.tope(peticion("POST", "/cobro")), self.app.limite_cuerpo)
+
+    def test_pag_012_firmado_pero_no_json_es_400(self):
+        self.assertEqual(self.avisar(b"tipo=pago").estado, 400)
+        self.assertEqual(self.caja.avisos, [])
+
+    def test_pag_013_la_accion_que_falla_es_500_y_el_reintento_la_repite(self):
+        cuerpo = evento("falla")
+        firma = firmar(cuerpo)
+        self.assertEqual(self.avisar(cuerpo, firma).estado, 500)
+        self.assertEqual(self.avisar(cuerpo, firma).estado, 500)
+        self.assertEqual("\n".join(self.lineas).count("falla a propósito"), 2)
+
+    def test_pag_014_sin_csrf_y_sin_sesion(self):
+        r = self.avisar(evento())
+        self.assertEqual(r.estado, 200)
+        self.assertNotIn("set-cookie", cabeceras(r))
+        self.assertEqual(self.app.responder(peticion("POST", "/protegida", cuerpo=b"{}")).estado, 403)
+
+    def test_pag_015_un_secreto_corto_falla_al_registrar(self):
+        for secreto in ("", "corto", "quince-octetos!"):
+            with self.subTest(secreto=secreto), self.assertRaises(ValueError) as fallo:
+                Servidor().aviso("/aviso", secreto, print)
+            self.assertNotIn(secreto or "\0", str(fallo.exception))
+        Servidor().aviso("/aviso", b"dieciseis-octeto", print)
+
+    def test_pag_016_los_401_no_dan_pistas(self):
+        cuerpo, t = evento(), int(time.time())
+        malo = self.avisar(cuerpo, f"t={t},v1={'0' * 64}")
+        viejo = self.avisar(cuerpo, firmar(cuerpo, t - 600))
+        self.assertEqual((malo.estado, malo.cuerpo, malo.cabeceras), (viejo.estado, viejo.cuerpo, viejo.cabeceras))
+        esperada = firmar(cuerpo, t).split("v1=")[1].encode()
+        for r in (malo, viejo):
+            todo = r.cuerpo + repr(r.cabeceras).encode()
+            self.assertNotIn(esperada, todo)
+            self.assertNotIn(SECRETO.encode(), todo)
+
+    def test_pag_028_pag_029_el_log_no_guarda_firma_secreto_ni_cuerpo(self):
+        cuerpo = evento("falla")
+        firma = firmar(cuerpo)
+        r = self.avisar(cuerpo, firma)
+        self.cobrar("k1", {"monto": 1, "falla": True})
+        self.assertEqual(r.estado, 500)
+        for dato in (SECRETO, firma, "evt_1", "Bearer a", "k1", "monto"):
+            self.assertNotIn(dato, "\n".join(self.lineas))
+            self.assertNotIn(dato.encode(), r.cuerpo)
+        self.assertNotIn(SECRETO, repr(self.app.avisos["/aviso"]))
+
+
+class Idempotencia(Base):
+
+    def test_pag_017_la_clave_se_ignora_fuera_de_post_y_patch(self):
+        r = self.cobrar("no vale", {"monto": 1}, verbo="PUT")
+        self.assertEqual(r.estado, 200)
+
+    def test_pag_018_sin_clave_la_accion_corre_cada_vez(self):
+        self.cobrar(None, {"monto": 1})
+        self.cobrar(None, {"monto": 1})
+        self.assertEqual(self.caja.cobros, 2)
+
+    def test_pag_019_claves_malas_son_400_y_las_comillas_no_cuentan(self):
+        for clave in ("", "a" * 256, "a b", "añ", "a/b"):
+            with self.subTest(clave=clave):
+                self.assertEqual(self.cobrar(clave, {"monto": 1}).estado, 400)
+        dos = self.app.responder(peticion("POST", "/cobro", ("Idempotency-Key", "a"), ("Idempotency-Key", "b"),
+                                          cuerpo=b'{"monto":1}'))
+        self.assertEqual(dos.estado, 400)
+        self.assertEqual(self.caja.cobros, 0)
+        self.assertEqual(self.cobrar("b" * 255, {"monto": 1}).estado, 200)
+        primera = self.cobrar('"k:1._-"', {"monto": 2})
+        segunda = self.cobrar("k:1._-", {"monto": 2})
+        self.assertEqual((primera.cuerpo, cabeceras(segunda)["idempotent-replayed"]), (segunda.cuerpo, "true"))
+
+    def test_pag_020_la_repeticion_recibe_la_primera_respuesta(self):
+        primera = self.cobrar("k", {"monto": 5})
+        segunda = self.cobrar("k", {"monto": 5})
+        self.assertNotIn("idempotent-replayed", cabeceras(primera))
+        self.assertEqual((segunda.estado, segunda.cuerpo), (primera.estado, primera.cuerpo))
+        self.assertEqual(cabeceras(segunda)["content-type"], "application/json")
+        self.assertEqual(cabeceras(segunda)["idempotent-replayed"], "true")
+        self.assertEqual(self.caja.cobros, 1)
+
+    def test_pag_021_otra_huella_es_422_sin_tocar_lo_guardado(self):
+        primera = self.cobrar("k", {"monto": 5})
+        self.assertEqual(self.cobrar("k", {"monto": 6}).estado, 422)
+        otra = self.app.responder(peticion("POST", "/cobro?x=1", ("Authorization", "Bearer a"),
+                                           ("Idempotency-Key", "k"), cuerpo=b'{"monto": 5}'))
+        self.assertEqual(otra.estado, 422)
+        self.assertEqual(self.cobrar("k", {"monto": 5}).cuerpo, primera.cuerpo)
+        self.assertEqual(self.caja.cobros, 1)
+
+    def test_pag_022_la_misma_clave_en_curso_es_409(self):
+        hilo = threading.Thread(target=self.cobrar, args=("k", {"monto": 5, "espera": 0.3}))
+        hilo.start()
+        time.sleep(0.1)
+        self.assertEqual(self.cobrar("k", {"monto": 5, "espera": 0.3}).estado, 409)
+        hilo.join()
+        self.assertEqual(self.cobrar("k", {"monto": 5, "espera": 0.3}).estado, 200)
+        self.assertEqual(self.caja.cobros, 1)
+
+    def test_pag_023_la_clave_vale_dentro_de_la_identidad(self):
+        self.cobrar("k", {"monto": 5}, "Bearer a")
+        otra = self.cobrar("k", {"monto": 5}, "Bearer b")
+        galleta = self.cobrar("k", {"monto": 5}, "Bearer a", "POST", "/cobro", ("Cookie", "cero_sid=" + "a" * 64))
+        self.assertNotIn("idempotent-replayed", cabeceras(otra))
+        self.assertNotIn("idempotent-replayed", cabeceras(galleta))
+        self.assertEqual(self.caja.cobros, 3)
+
+    def test_pag_024_un_5xx_libera_y_un_rechazo_no_gasta(self):
+        self.assertEqual(self.cobrar("k", {"monto": 5, "falla": True}).estado, 500)
+        self.assertEqual(self.cobrar("k", {"monto": 5, "falla": True}).estado, 500)
+        self.assertEqual(self.caja.cobros, 2)
+        roto = self.app.responder(peticion("POST", "/cobro", ("Authorization", "Bearer a"),
+                                           ("Idempotency-Key", "j"), cuerpo=b"{no"))
+        self.assertEqual(roto.estado, 400)
+        self.assertEqual(self.cobrar("j", {"monto": 5}).estado, 200)
+        sin_csrf = Servidor(csrf=Csrf()).idempotente().post("/x", lambda p: "x")
+        self.assertEqual(sin_csrf.responder(peticion("POST", "/x", ("Idempotency-Key", "z"))).estado, 403)
+
+    def test_pag_025_lo_guardado_dura_24_horas(self):
+        self.cobrar("k", {"monto": 5})
+        dentro = time.time() + 24 * 3600 - 60
+        with mock.patch("time.time", return_value=dentro):
+            self.assertEqual(cabeceras(self.cobrar("k", {"monto": 5}))["idempotent-replayed"], "true")
+        with mock.patch("time.time", return_value=dentro + 120):
+            self.assertNotIn("idempotent-replayed", cabeceras(self.cobrar("k", {"monto": 5})))
+        self.assertEqual(self.caja.cobros, 2)
+
+    def test_pag_026_el_almacen_se_cambia_y_reservar_es_atomico(self):
+        class Compartido(Claves):
+            llamadas = []
+
+            def reservar(self, clave, huella):
+                self.llamadas.append(clave)
+                return super().reservar(clave, huella)
+        compartido = Compartido()
+        uno = Servidor().idempotente(compartido).post("/x", lambda p: {"n": time.time_ns()})
+        dos = Servidor().idempotente(compartido).post("/x", lambda p: {"n": time.time_ns()})
+        a = uno.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        b = dos.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        self.assertEqual((a.cuerpo, cabeceras(b)["idempotent-replayed"]), (b.cuerpo, "true"))
+        self.assertEqual(len(compartido.llamadas), 2)
+        resultados = []
+        hilos = [threading.Thread(target=lambda: resultados.append(Claves.reservar(compartido, "c", "h")))
+                 for _ in range(20)]
+        for hilo in hilos:
+            hilo.start()
+        for hilo in hilos:
+            hilo.join()
+        self.assertEqual(resultados.count(None), 1)
+
+    def test_pag_027_lleno_es_503_sin_olvidar_claves(self):
+        app = Servidor().idempotente(Claves(maximo=1)).post("/x", lambda p: "x")
+        self.assertEqual(app.responder(peticion("POST", "/x", ("Idempotency-Key", "a"))).estado, 200)
+        lleno = app.responder(peticion("POST", "/x", ("Idempotency-Key", "b")))
+        self.assertEqual(lleno.estado, 503)
+        self.assertIn("retry-after", cabeceras(lleno))
+        repetida = app.responder(peticion("POST", "/x", ("Idempotency-Key", "a")))
+        self.assertEqual(cabeceras(repetida)["idempotent-replayed"], "true")
+        pequeno = Claves(octetos=10)
+        pequeno.reservar("k", "h")
+        self.assertFalse(pequeno.guardar("k", "h", Respuesta(200, [], b"x" * 20)))
+        self.assertEqual(pequeno.reservar("k", "h"), ("h", "no cabe"))
+
+    def test_pag_030_una_respuesta_que_no_cabe_se_entrega_y_la_clave_queda_usada(self):
+        primera = self.app.responder(peticion("POST", "/enorme", ("Idempotency-Key", "k")))
+        self.assertEqual((primera.estado, len(primera.cuerpo)), (200, (1 << 20) + 1))
+        segunda = self.app.responder(peticion("POST", "/enorme", ("Idempotency-Key", "k")))
+        self.assertEqual(segunda.estado, 409)
+        self.assertIn(b"no se pudo guardar", segunda.cuerpo)
+        self.assertIn("AVISO", "\n".join(self.lineas))
+        self.assertNotIn("k\n", "\n".join(self.lineas))
+
+
+class Red(unittest.TestCase):
+
+    def setUp(self):
+        self.caja = Caja()
+        self.app = Servidor().aviso("/aviso", SECRETO, self.caja.avisar).idempotente().post("/cobro", self.caja.cobrar)
+        hilo = threading.Thread(target=self.app.escuchar, args=(0,), daemon=True)
+        hilo.start()
+        self.app.listo.wait(5)
+        self.addCleanup(hilo.join, 5)
+        self.addCleanup(self.app.cerrar)
+
+    def test_pag_003_un_aviso_por_trozos_verifica(self):
+        cuerpo = evento()
+        trozos = b"".join(f"{len(p):x}\r\n".encode() + p + b"\r\n" for p in (cuerpo[:9], cuerpo[9:])) + b"0\r\n\r\n"
+        estado, _, _ = pedir(self.app.puerto, b"POST /aviso HTTP/1.1\r\nHost: x\r\nConnection: close\r\n"
+                             b"Firma: " + firmar(cuerpo).encode() + b"\r\nTransfer-Encoding: chunked\r\n\r\n" + trozos)
+        self.assertEqual(estado, 200)
+
+    def test_pag_011_un_content_length_grande_es_413_sin_esperar_el_cuerpo(self):
+        inicio = time.monotonic()
+        estado, _, _ = pedir(self.app.puerto, b"POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: t=1,v1=00\r\n"
+                             b"Content-Length: 1048577\r\n\r\n")
+        self.assertEqual(estado, 413)
+        self.assertLess(time.monotonic() - inicio, 3)
+
+    def test_pag_001_pag_011_pag_020_en_http2(self):
+        c = Cliente(self.app.puerto)
+        self.addCleanup(c.cerrar)
+        cuerpo = evento()
+        c.mandar(cab(1, codificar([(":method", "POST"), (":scheme", "http"), (":path", "/aviso"),
+                                   (":authority", "x"), ("firma", firmar(cuerpo))]), FIN_CABECERAS), datos(1, cuerpo))
+        self.assertEqual(c.respuesta(1).estado, 200)
+        c.mandar(cab(3, codificar([(":method", "POST"), (":scheme", "http"), (":path", "/aviso"),
+                                   (":authority", "x"), ("firma", "t=1,v1=00"),
+                                   ("content-length", str((1 << 20) + 1))]), FIN_CABECERAS))
+        self.assertEqual(c.respuesta(3).estado, 413)
+        for id in (5, 7):
+            c.mandar(cab(id, codificar([(":method", "POST"), (":scheme", "http"), (":path", "/cobro"),
+                                        (":authority", "x"), ("idempotency-key", "k")]), FIN_CABECERAS),
+                     datos(id, b'{"monto":1}'))
+            self.assertEqual(c.respuesta(id).estado, 200)
+        self.assertEqual(c.flujo(7).cabeceras.get("idempotent-replayed"), "true")
+        self.assertEqual((self.caja.avisos, self.caja.cobros), (["evt_1"], 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
