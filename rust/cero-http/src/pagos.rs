@@ -71,7 +71,7 @@ impl From<String> for Firma {
 
 pub(crate) struct Aviso {
     firma: Firma,
-    vistos: Mutex<HashMap<[u8; 32], u64>>,
+    vistos: Mutex<HashMap<[u8; 32], (u64, bool)>>,
 }
 
 type Accion = Box<dyn Fn(&Contexto) -> Result<Respuesta, Fallo> + Send + Sync>;
@@ -108,18 +108,25 @@ impl Aviso {
         }
         {
             let mut vistos = self.vistos.lock().map_err(|_| Fallo::nuevo(500, "avisos envenenados"))?;
-            vistos.retain(|_, visto| ahora.abs_diff(*visto) <= tolerancia);
-            if vistos.contains_key(&esperada) {
-                return Ok(Respuesta::nada());
+            vistos.retain(|_, (visto, hecho)| !*hecho || ahora.abs_diff(*visto) <= tolerancia);
+            match vistos.get(&esperada) {
+                Some((_, true)) => return Ok(Respuesta::nada()),
+                Some((_, false)) => return Ok(Respuesta::texto("el mismo aviso sigue en curso").estado(409)),
+                None => {}
             }
             if std::str::from_utf8(&p.cuerpo).ok().and_then(|s| json::leer(s).ok()).is_none() {
                 return Ok(Respuesta::texto("el cuerpo no es JSON válido").estado(400));
             }
-            vistos.insert(esperada, t);
+            vistos.insert(esperada, (t, false));
         }
         let hecho = catch_unwind(AssertUnwindSafe(|| f(c).en_respuesta()));
         let fallo = match hecho {
-            Ok(Ok(r)) if (200..300).contains(&r.estado) => return Ok(r),
+            Ok(Ok(r)) if (200..300).contains(&r.estado) => {
+                if let Ok(mut vistos) = self.vistos.lock() {
+                    vistos.insert(esperada, (t, true));
+                }
+                return Ok(r);
+            }
             Ok(Ok(r)) => Fallo::nuevo(500, &format!("la acción del aviso respondió {}", r.estado)),
             Ok(Err(f)) => Fallo::nuevo(500, &f.mensaje),
             Err(_) => Fallo::nuevo(500, "pánico en la acción del aviso"),

@@ -49,6 +49,9 @@ fn prueba_con(firma: Firma, almacen: Option<Arc<dyn Operaciones>>) -> Prueba {
             if e.get("tipo").and_then(|t| t.texto()) == Some("panico") {
                 panic!("pánico pedido");
             }
+            if let Some(ms) = e.get("espera").and_then(|e| e.entero()) {
+                thread::sleep(Duration::from_millis(ms as u64));
+            }
             a.fetch_add(1, Ordering::SeqCst);
             Ok(json!({"id": e.get("id").and_then(|i| i.texto()).unwrap_or("")}))
         })
@@ -533,4 +536,18 @@ fn pag_023_dos_campos_cookie_no_borran_la_sesion_de_la_identidad() {
     assert_ne!(a.cuerpo, b.cuerpo, "PAG-023: otra sesión es otra identidad");
     assert!(cabecera(&b, "Idempotent-Replayed").is_none(), "PAG-023");
     assert_eq!(p.cobros(), 2, "PAG-023");
+}
+
+#[test]
+fn pag_009_el_mismo_aviso_mientras_el_primero_corre_es_409() {
+    let p = Arc::new(prueba());
+    let cuerpo = br#"{"id":"evt_9c","tipo":"pago.aprobado","espera":600}"#;
+    let firma = firmar(ahora(), cuerpo);
+    let (q, f) = (Arc::clone(&p), firma.clone());
+    let primero = thread::spawn(move || q.avisar(cuerpo, &f).estado);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(p.avisar(cuerpo, &firma).estado, 409, "PAG-009: en curso");
+    assert_eq!(primero.join().unwrap(), 200, "PAG-009");
+    assert_eq!(p.avisar(cuerpo, &firma).estado, 204, "PAG-009: visto solo después del 2xx");
+    assert_eq!(p.avisos(), 1, "PAG-009");
 }
