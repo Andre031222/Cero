@@ -216,6 +216,8 @@ func (l *lectura) cabeceras() (map[string]string, error) {
 			if previo != valor {
 				return nil, mal("Content-Length repetido con otro valor")
 			}
+		case clave == "cookie":
+			cabeceras[clave] = previo + "; " + valor
 		default:
 			cabeceras[clave] = previo + ", " + valor
 		}

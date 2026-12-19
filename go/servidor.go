@@ -47,6 +47,7 @@ type Aplicacion struct {
 	direccion  string
 	malas      []string
 	avisos     []*aviso
+	almacen    Almacen
 	registro   *log.Logger
 }
 
@@ -382,21 +383,31 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 		return Estado(404, "no encontrado")
 	}
 	p.variables = resolucion.variables
-	return s.actuar(resolucion, p)
+	if s.almacen != nil && (p.Metodo == "POST" || p.Metodo == "PATCH") && !s.esAviso(p) {
+		return s.idempotente(resolucion, p)
+	}
+	r, _ := s.actuar(resolucion, p)
+	return r
 }
 
-func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta) {
+func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta, fallo bool) {
 	patron := resolucion.molde.String()
 	defer func() {
 		if v := recover(); v != nil {
 			r = s.fallar(p, patron, v)
+			fallo = r.Estado >= 500
 		}
 	}()
 	v := resolucion.accion(p)
-	if err, ok := v.(error); ok {
-		return s.fallar(p, patron, err)
+	switch v := v.(type) {
+	case error:
+		r = s.fallar(p, patron, v)
+		return r, r.Estado >= 500
+	case Respuesta, *Respuesta:
+		r = comoRespuesta(v)
+		return r, r.Estado >= 500
 	}
-	return comoRespuesta(v)
+	return comoRespuesta(v), false
 }
 
 func (s *Aplicacion) fallar(p *Peticion, patron string, v any) Respuesta {

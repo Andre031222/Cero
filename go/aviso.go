@@ -69,12 +69,19 @@ func (s *Aplicacion) Aviso(camino, secreto string, accion Accion, opciones ...Op
 	return s.registrar("POST", camino, a.envolver(accion))
 }
 
-func (s *Aplicacion) topeDe(p *Peticion) int {
+func (s *Aplicacion) esAviso(p *Peticion) bool {
 	camino := p.Camino()
 	for _, a := range s.avisos {
 		if _, ok := a.molde.casar(camino); ok {
-			return topeAvisos
+			return true
 		}
+	}
+	return false
+}
+
+func (s *Aplicacion) topeDe(p *Peticion) int {
+	if s.esAviso(p) {
+		return topeAvisos
 	}
 	return s.maxCuerpo
 }
