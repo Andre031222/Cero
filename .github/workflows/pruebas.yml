@@ -105,7 +105,7 @@ jobs:
 
       - name: Compilar
         working-directory: java
-        run: mvn -B -q -DskipTests -pl cero-http -am install
+        run: mvn -B -q -DskipTests -pl cero-core -am install
 
       - name: El banco, los ataques y h2spec
         run: |
@@ -132,6 +132,12 @@ jobs:
           fi
           echo "Conforme salvo el 3.5.2, que asume un puerto dedicado a h2c."
 
+      - name: Los pagos
+        run: |
+          java -cp java/cero-http/target/classes:java/cero-core/target/classes:java/cero-core/target/test-classes cero.core.Conforme 8778 > /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8778/ && break || sleep 1; done
+          python3 spec/banco/pagos.py 127.0.0.1 8778
+
   rust:
     name: rust/ · pruebas, banco, ataques y h2spec
     runs-on: ubuntu-latest
@@ -150,11 +156,11 @@ jobs:
       - name: Requisitos citados por las pruebas
         working-directory: rust
         run: |
-          N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' cero-http/tests cero-data/tests \
+          N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' cero-http/tests cero-data/tests \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 168 ]; then
-            echo "::error::Las pruebas de Rust citan $N requisitos; eran 168."
+          if [ "$N" -lt 201 ]; then
+            echo "::error::Las pruebas de Rust citan $N requisitos; eran 201."
             exit 1
           fi
 
@@ -187,6 +193,13 @@ jobs:
             echo "::error::h2spec encontró $FALLOS fallos en Rust; solo se admite el 3.5.2."
             exit 1
           fi
+
+      - name: Los pagos
+        working-directory: rust
+        run: |
+          ./target/release/conforme 8778 > /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8778/ && break || sleep 1; done
+          python3 ../spec/banco/pagos.py 127.0.0.1 8778
 
   cxx:
     name: c++/ · pruebas, banco, ataques y h2spec
@@ -266,11 +279,11 @@ jobs:
       - name: Requisitos citados por las pruebas
         working-directory: python
         run: |
-          N=$(grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
+          N=$(grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 189 ]; then
-            echo "::error::Las pruebas de Python citan $N requisitos; eran 189."
+          if [ "$N" -lt 222 ]; then
+            echo "::error::Las pruebas de Python citan $N requisitos; eran 222."
             exit 1
           fi
           for r in $(seq -f 'RUT-%03g' 1 13) HTTP-024 HTTP-025 HTTP-026; do
@@ -302,6 +315,13 @@ jobs:
             echo "::error::h2spec encontró $FALLOS fallos en Python; solo se admite el 3.5.2."
             exit 1
           fi
+
+      - name: Los pagos
+        working-directory: python
+        run: |
+          python3 -B -m cero.conforme 8778 > /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8778/ && break || sleep 1; done
+          python3 ../spec/banco/pagos.py 127.0.0.1 8778
 
   php:
     name: php/ · pruebas, banco, ataques y h2spec
@@ -344,11 +364,11 @@ jobs:
       - name: Requisitos citados por las pruebas
         working-directory: php
         run: |
-          N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
+          N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 190 ]; then
-            echo "::error::Las pruebas de PHP citan $N requisitos; son 190, todos los aplicables."
+          if [ "$N" -lt 223 ]; then
+            echo "::error::Las pruebas de PHP citan $N requisitos; son 223, todos los aplicables."
             exit 1
           fi
 
@@ -385,6 +405,13 @@ jobs:
             echo "::error::h2spec encontró $FALLOS fallos en PHP; solo se admite el 3.5.2."
             exit 1
           fi
+
+      - name: Los pagos
+        working-directory: php
+        run: |
+          php conforme.php 8778 > /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8778/ && break || sleep 1; done
+          python3 ../spec/banco/pagos.py 127.0.0.1 8778
 
       - name: El ejemplo, desde la carpeta y desde cero.phar
         run: |
