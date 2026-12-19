@@ -2,8 +2,10 @@ import hashlib
 import heapq
 import hmac
 import re
+import secrets
 import threading
 import time
+from contextlib import contextmanager
 
 from cero.peticion import Rechazo
 from cero.respuesta import Respuesta, como_respuesta, comprobar, texto
@@ -17,7 +19,7 @@ HEX = re.compile(r"[0-9a-f]{64}")
 CLAVE = re.compile(r"[A-Za-z0-9\-_.:]{1,255}")
 RETENCION = 24 * 60 * 60
 MAXIMO_CLAVES = 100_000
-OCTETOS_CLAVES = 64 << 20
+OCTETOS_CLAVES = 256 << 20
 TOPE_GUARDADA = 1 << 20
 ESPERA_LLENO = "60"
 ESCRITURAS = {"POST", "PATCH"}
@@ -58,8 +60,7 @@ class Aviso:
         self.cabecera = cabecera
         self.tolerancia = tolerancia
         self.tope = tope
-        self.vistos = set()
-        self.en_curso = set()
+        self.vistos = {}
         self.vencen = []
         self.cerrojo = threading.Lock()
 
@@ -77,12 +78,12 @@ class Aviso:
         visto = (t, hashlib.sha256(peticion.cuerpo).digest())
         with self.cerrojo:
             while self.vencen and self.vencen[0][0] < ahora:
-                self.vistos.discard(heapq.heappop(self.vencen)[1])
+                vencido = heapq.heappop(self.vencen)[1]
+                if self.vistos.get(vencido):
+                    del self.vistos[vencido]
             if visto in self.vistos:
-                return Respuesta(200)
-            if visto in self.en_curso:
-                return texto(409, "el mismo aviso sigue en curso")
-            self.en_curso.add(visto)
+                return Respuesta(200) if self.vistos[visto] else texto(409, "el mismo aviso sigue en curso")
+            self.vistos[visto] = False
         try:
             respuesta = como_respuesta(self.accion(peticion))
             comprobar(respuesta)
@@ -94,10 +95,11 @@ class Aviso:
 
     def _terminar(self, visto, bien):
         with self.cerrojo:
-            self.en_curso.discard(visto)
             if bien:
-                self.vistos.add(visto)
+                self.vistos[visto] = True
                 heapq.heappush(self.vencen, (visto[0] + self.tolerancia, visto))
+            else:
+                del self.vistos[visto]
 
 
 class Lleno(Exception):
@@ -115,42 +117,50 @@ class Claves:
         self.cerrojo = threading.Lock()
 
     def _purgar(self, ahora):
-        while self.entradas:
-            clave, (vence, _, _) = next(iter(self.entradas.items()))
+        vencidas = []
+        for clave, (vence, _, _, guardada) in self.entradas.items():
+            if guardada is None:
+                continue
             if vence > ahora:
-                return
+                break
+            vencidas.append(clave)
+        for clave in vencidas:
             self._quitar(clave)
 
     def _quitar(self, clave):
-        _, _, guardada = self.entradas.pop(clave)
-        self.usados -= _peso(guardada)
+        self.usados -= _peso(self.entradas.pop(clave)[3])
 
-    def reservar(self, clave, huella):
-        ahora = time.time()
+    def _propia(self, clave, ficha):
+        entrada = self.entradas.get(clave)
+        return entrada is not None and entrada[1] == ficha and entrada[3] is None
+
+    def reservar(self, clave, huella, ficha):
         with self.cerrojo:
-            self._purgar(ahora)
+            self._purgar(time.time())
             previa = self.entradas.get(clave)
             if previa is not None:
-                return previa[1], previa[2]
+                return previa[2], previa[3]
             if len(self.entradas) >= self.maximo or self.usados + TOPE_GUARDADA > self.octetos:
                 raise Lleno()
-            self.entradas[clave] = (ahora + self.retencion, huella, None)
             self.usados += TOPE_GUARDADA
+            self.entradas[clave] = (None, ficha, huella, None)
             return None
 
-    def guardar(self, clave, huella, respuesta):
+    def guardar(self, clave, ficha, respuesta):
         peso = _peso(respuesta)
         with self.cerrojo:
-            if clave in self.entradas:
-                self._quitar(clave)
+            if not self._propia(clave, ficha):
+                return False
+            huella = self.entradas[clave][2]
+            self._quitar(clave)
             cabe = self.usados + peso <= self.octetos
-            self.entradas[clave] = (time.time() + self.retencion, huella, respuesta if cabe else NO_CABE)
+            self.entradas[clave] = (time.time() + self.retencion, ficha, huella, respuesta if cabe else NO_CABE)
             self.usados += peso if cabe else 0
             return cabe
 
-    def liberar(self, clave):
+    def liberar(self, clave, ficha):
         with self.cerrojo:
-            if clave in self.entradas:
+            if self._propia(clave, ficha):
                 self._quitar(clave)
 
 
@@ -186,7 +196,7 @@ class Idempotencia:
         self.almacen = almacen
         self.registro = registro
 
-    def atender(self, peticion, accion):
+    def atender(self, peticion, accion, recuperar):
         valores = peticion.todas("idempotency-key")
         if peticion.verbo not in ESCRITURAS or not valores:
             return como_respuesta(accion(peticion))
@@ -195,37 +205,71 @@ class Idempotencia:
         llave = identidad + ":" + _clave(valores)
         huella = _resumen(peticion.verbo.encode(), (peticion.camino + "?" + peticion.consulta).encode(),
                           bytes(peticion.cuerpo))
+        ficha = secrets.token_hex(16)
         try:
-            previa = self.almacen.reservar(llave, huella)
+            previa = self.almacen.reservar(llave, huella, ficha)
         except Lleno:
             return texto(503, "demasiadas claves de idempotencia", [("Retry-After", ESPERA_LLENO)])
+        except Exception as fallo:
+            self._anotar(peticion, fallo)
+            return texto(503, "el almacén de idempotencia no responde", [("Retry-After", ESPERA_LLENO)])
         if previa is not None:
             return self._repetir(huella, *previa)
+        with self._latido(peticion, llave, ficha):
+            return self._ejecutar(peticion, accion, recuperar, llave, ficha)
+
+    def _ejecutar(self, peticion, accion, recuperar, llave, ficha):
         try:
-            valor = accion(peticion)
-        except Rechazo as rechazo:
-            if rechazo.estado >= 500:
-                self.almacen.liberar(llave)
-                raise
-            valor = texto(rechazo.estado, rechazo.motivo)
+            try:
+                valor = accion(peticion)
+            except Exception as fallo:
+                valor = recuperar(peticion, fallo)
         except BaseException:
-            self.almacen.liberar(llave)
+            self._tocar(peticion, self.almacen.liberar, llave, ficha)
             raise
         try:
             respuesta = como_respuesta(valor)
             comprobar(respuesta)
+            guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
+                                                    if n.lower() != "set-cookie"], bytes(respuesta.cuerpo))
+            peso = _peso(guardada)
         except BaseException:
-            self.almacen.guardar(llave, huella, NO_CABE)
+            self._tocar(peticion, self.almacen.guardar, llave, ficha, NO_CABE)
             raise
-        guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
-                                                if n.lower() != "set-cookie"], bytes(respuesta.cuerpo))
         if respuesta.estado >= 500:
-            self.almacen.liberar(llave)
-        elif len(guardada.cuerpo) > TOPE_GUARDADA or not self.almacen.guardar(llave, huella, guardada):
-            self.almacen.guardar(llave, huella, NO_CABE)
+            self._tocar(peticion, self.almacen.liberar, llave, ficha)
+        elif peso > TOPE_GUARDADA or self._tocar(peticion, self.almacen.guardar, llave, ficha, guardada) is False:
+            self._tocar(peticion, self.almacen.guardar, llave, ficha, NO_CABE)
             self.registro.escribir("AVISO", "cero", "{} {}: la respuesta no cabe en el almacén de "
                                    "idempotencia y no se guarda", peticion.verbo, peticion.camino)
         return respuesta
+
+    @contextmanager
+    def _latido(self, peticion, llave, ficha):
+        arriendo = getattr(self.almacen, "arriendo", None)
+        parar = threading.Event()
+        if arriendo:
+            threading.Thread(target=self._latir, args=(peticion, llave, ficha, arriendo / 2, parar),
+                             daemon=True).start()
+        try:
+            yield
+        finally:
+            parar.set()
+
+    def _latir(self, peticion, llave, ficha, pausa, parar):
+        while not parar.wait(pausa):
+            self._tocar(peticion, self.almacen.renovar, llave, ficha)
+
+    def _tocar(self, peticion, metodo, *argumentos):
+        try:
+            return metodo(*argumentos)
+        except Exception as fallo:
+            self._anotar(peticion, fallo)
+            return None
+
+    def _anotar(self, peticion, fallo):
+        self.registro.escribir("ERROR", "cero", "{} {}: el almacén de idempotencia falló",
+                               peticion.verbo, peticion.camino, excepcion=fallo)
 
     def _repetir(self, huella, previa, guardada):
         if previa != huella:

@@ -10,7 +10,7 @@ from cero.hpack import codificar
 from cero.http2 import FIN_CABECERAS
 from cero.observabilidad import Registro
 from cero.pagos import Claves
-from cero.peticion import Peticion
+from cero.peticion import Peticion, Rechazo
 from cero.respuesta import Respuesta
 from cero.seguridad import Csrf
 from cero.servidor import Servidor
@@ -155,7 +155,7 @@ class Avisos(Base):
         self.assertEqual(self.caja.avisos, ["evt_1"])
 
     def test_pag_010_la_memoria_de_avisos_olvida_los_vencidos(self):
-        aviso = self.app.avisos["/aviso"]
+        aviso = self.app._router.resolver("POST", "/aviso").accion
         viejo = int(time.time()) - 299
         self.avisar(evento(id="a"), firmar(evento(id="a"), viejo))
         self.assertEqual(len(aviso.vistos), 1)
@@ -215,7 +215,7 @@ class Avisos(Base):
         for dato in (SECRETO, firma, "evt_1", "Bearer a", "k1", "monto"):
             self.assertNotIn(dato, "\n".join(self.lineas))
             self.assertNotIn(dato.encode(), r.cuerpo)
-        self.assertNotIn(SECRETO, repr(self.app.avisos["/aviso"]))
+        self.assertNotIn(SECRETO, repr(self.app._router.resolver("POST", "/aviso").accion))
 
 
 class Idempotencia(Base):
@@ -306,9 +306,9 @@ class Idempotencia(Base):
         class Compartido(Claves):
             llamadas = []
 
-            def reservar(self, clave, huella):
+            def reservar(self, clave, huella, ficha):
                 self.llamadas.append(clave)
-                return super().reservar(clave, huella)
+                return super().reservar(clave, huella, ficha)
         compartido = Compartido()
         uno = Servidor().idempotente(compartido).post("/x", lambda p: {"n": time.time_ns()})
         dos = Servidor().idempotente(compartido).post("/x", lambda p: {"n": time.time_ns()})
@@ -317,7 +317,7 @@ class Idempotencia(Base):
         self.assertEqual((a.cuerpo, cabeceras(b)["idempotent-replayed"]), (b.cuerpo, "true"))
         self.assertEqual(len(compartido.llamadas), 2)
         resultados = []
-        hilos = [threading.Thread(target=lambda: resultados.append(Claves.reservar(compartido, "c", "h")))
+        hilos = [threading.Thread(target=lambda: resultados.append(Claves.reservar(compartido, "c", "h", "f")))
                  for _ in range(20)]
         for hilo in hilos:
             hilo.start()
@@ -414,6 +414,202 @@ class Revision(Base):
         otra = self.cobrar("k", {"monto": 5}, "", "POST", "/cobro", ("Cookie", "x=1"))
         self.assertEqual(cabeceras(dos)["idempotent-replayed"], "true")
         self.assertNotIn("idempotent-replayed", cabeceras(otra))
+
+
+class Arrendado:
+    arriendo = 0.1
+
+    def __init__(self):
+        self.entradas = {}
+        self.cerrojo = threading.Lock()
+
+    def reservar(self, clave, huella, ficha):
+        with self.cerrojo:
+            previa = self.entradas.get(clave)
+            if previa is not None and (previa[2] is not None or previa[3] > time.monotonic()):
+                return previa[1], previa[2]
+            self.entradas[clave] = [ficha, huella, None, time.monotonic() + self.arriendo]
+            return None
+
+    def renovar(self, clave, ficha):
+        with self.cerrojo:
+            previa = self.entradas.get(clave)
+            if previa is not None and previa[0] == ficha and previa[2] is None:
+                previa[3] = time.monotonic() + self.arriendo
+
+    def guardar(self, clave, ficha, respuesta):
+        with self.cerrojo:
+            previa = self.entradas.get(clave)
+            if previa is None or previa[0] != ficha:
+                return False
+            previa[2] = respuesta
+            return True
+
+    def liberar(self, clave, ficha):
+        with self.cerrojo:
+            if clave in self.entradas and self.entradas[clave][0] == ficha:
+                del self.entradas[clave]
+
+
+class Reservas(unittest.TestCase):
+
+    def setUp(self):
+        self.lineas = []
+        self.cobros = []
+
+    def lenta(self, espera):
+        def accion(p):
+            self.cobros.append(1)
+            time.sleep(espera)
+            return {"cobro": len(self.cobros)}
+        return accion
+
+    def en_paralelo(self, app, espera_antes):
+        hilo = threading.Thread(target=app.responder, args=(peticion("POST", "/x", ("Idempotency-Key", "k")),))
+        hilo.start()
+        time.sleep(espera_antes)
+        segunda = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        hilo.join()
+        return segunda
+
+    def test_pag_026_la_marca_en_curso_no_caduca_en_memoria(self):
+        app = Servidor().idempotente(Claves(retencion=0.1)).post("/x", self.lenta(0.5))
+        self.assertEqual((self.en_paralelo(app, 0.3).estado, len(self.cobros)), (409, 1))
+
+    def test_pag_026_un_almacen_compartido_renueva_la_marca_mientras_corre(self):
+        app = Servidor().idempotente(Arrendado()).post("/x", self.lenta(0.6))
+        self.assertEqual((self.en_paralelo(app, 0.4).estado, len(self.cobros)), (409, 1))
+        repetida = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        self.assertEqual(cabeceras(repetida)["idempotent-replayed"], "true")
+
+    def test_pag_026_quien_termina_tarde_no_toca_la_reserva_de_otro(self):
+        claves = Claves()
+        self.assertIsNone(claves.reservar("k", "h", "a"))
+        claves.liberar("k", "a")
+        self.assertIsNone(claves.reservar("k", "h", "b"))
+        claves.liberar("k", "a")
+        self.assertFalse(claves.guardar("k", "a", Respuesta(200, [], b"tarde")))
+        self.assertEqual(claves.reservar("k", "h", "c"), ("h", None))
+        self.assertTrue(claves.guardar("k", "b", Respuesta(200, [], b"mia")))
+        self.assertEqual(claves.reservar("k", "h", "c")[1].cuerpo, b"mia")
+
+    def test_pag_026_tarde_en_un_compartido_no_pisa_la_marca_nueva(self):
+        class Dormido(Arrendado):
+            primera = None
+
+            def renovar(self, clave, ficha):
+                self.primera = self.primera or ficha
+                if ficha != self.primera:
+                    super().renovar(clave, ficha)
+        almacen = Dormido()
+        app = Servidor().idempotente(almacen).post("/x", lambda p: self.cobros.append(1) or
+                                                     time.sleep(0.4 if len(self.cobros) == 1 else 0.8) or "x")
+        primera = threading.Thread(target=app.responder, args=(peticion("POST", "/x", ("Idempotency-Key", "k")),))
+        primera.start()
+        time.sleep(0.2)
+        segunda = threading.Thread(target=app.responder, args=(peticion("POST", "/x", ("Idempotency-Key", "k")),))
+        segunda.start()
+        primera.join()
+        tercera = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        segunda.join()
+        self.assertEqual((tercera.estado, len(self.cobros)), (409, 2))
+
+    def test_pag_023_otras_cookies_y_su_orden_no_cambian_la_identidad(self):
+        app = Servidor().idempotente().post("/x", self.lenta(0))
+        sid = "cero_sid=" + "c" * 64
+        for galleta in ("a=1; " + sid, sid + "; b=2", "z=9; " + sid + "; a=1"):
+            app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"), ("Cookie", galleta)))
+        self.assertEqual(len(self.cobros), 1)
+
+    def test_pag_032_patch_en_el_camino_de_un_aviso_es_idempotente_y_con_su_tope(self):
+        app = Servidor(limite_cuerpo=1000).aviso("/h/{proveedor}", SECRETO, lambda p: "x", tope=10) \
+            .idempotente().patch("/h/{proveedor}", self.lenta(0))
+        self.assertEqual(app.tope(peticion("POST", "/h/stripe")), 10)
+        self.assertEqual(app.tope(peticion("PATCH", "/h/stripe")), 1000)
+        for _ in range(2):
+            r = app.responder(peticion("PATCH", "/h/stripe", ("Idempotency-Key", "k"), cuerpo=b"{}"))
+        self.assertEqual((cabeceras(r)["idempotent-replayed"], len(self.cobros)), ("true", 1))
+
+    def test_pag_031_un_estado_imposible_de_la_accion_gasta_la_clave(self):
+        for valor in (Rechazo(600, "raro"), Respuesta(600, [], b"x"), Rechazo(99, "raro")):
+            with self.subTest(valor=valor):
+                cobros = []
+
+                def accion(p, valor=valor):
+                    cobros.append(1)
+                    if isinstance(valor, Exception):
+                        raise valor
+                    return valor
+                app = Servidor(registro=Registro(self.lineas.append)).idempotente().post("/x", accion)
+                estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
+                self.assertEqual((estados, len(cobros)), ([500, 409], 1))
+
+    def test_pag_024_un_error_que_manejar_vuelve_4xx_gasta_la_clave_y_un_5xx_no(self):
+        for estado, corridas in ((402, 1), (503, 2)):
+            with self.subTest(estado=estado):
+                self.cobros.clear()
+
+                def accion(p):
+                    self.cobros.append(1)
+                    raise LookupError("sin saldo")
+                app = Servidor().idempotente().post("/x", accion)
+                app.manejar(LookupError, lambda p, fallo, estado=estado: Respuesta(estado, [], b"sin saldo"))
+                estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
+                self.assertEqual((estados, len(self.cobros)), ([estado] * 2, corridas))
+
+    def test_pag_026_la_marca_se_renueva_hasta_guardar_la_respuesta(self):
+        class Lento(Arrendado):
+            def guardar(self, clave, ficha, respuesta):
+                time.sleep(0.5)
+                return super().guardar(clave, ficha, respuesta)
+        app = Servidor().idempotente(Lento()).post("/x", self.lenta(0))
+        self.assertEqual((self.en_paralelo(app, 0.3).estado, len(self.cobros)), (409, 1))
+
+    def test_pag_026_un_almacen_caido_es_503_antes_y_no_pierde_la_respuesta_despues(self):
+        class Caido(Claves):
+            def reservar(self, clave, huella, ficha):
+                raise OSError("sin red")
+        app = Servidor(registro=Registro(self.lineas.append)).idempotente(Caido()).post("/x", self.lenta(0))
+        r = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        self.assertEqual((r.estado, len(self.cobros)), (503, 0))
+        self.assertIn("retry-after", cabeceras(r))
+
+        class Mudo(Claves):
+            def guardar(self, clave, ficha, respuesta):
+                raise OSError("sin red")
+
+            def liberar(self, clave, ficha):
+                raise OSError("sin red")
+        app = Servidor(registro=Registro(self.lineas.append)).idempotente(Mudo()).post("/x", self.lenta(0)) \
+            .post("/y", lambda p: Respuesta(503, [], b"luego"))
+        r = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
+        self.assertEqual((r.estado, r.cuerpo), (200, b'{"cobro":1}'))
+        r = app.responder(peticion("POST", "/y", ("Idempotency-Key", "j")))
+        self.assertEqual((r.estado, r.cuerpo), (503, b"luego"))
+        self.assertIn("ERROR", "\n".join(self.lineas))
+
+    def test_pag_027_valores_por_omision_y_las_cabeceras_cuentan(self):
+        claves = Claves()
+        self.assertEqual((claves.maximo, claves.octetos), (100_000, 256 << 20))
+        justo = Claves(octetos=1 << 20)
+        justo.reservar("k", "h", "a")
+        self.assertFalse(justo.guardar("k", "a", Respuesta(200, [("X-Grande", "y" * 100)], b"x" * ((1 << 20) - 10))))
+
+    def test_pag_009_avisos_duplicados_a_la_vez_corren_una_vez(self):
+        corridas = []
+        app = Servidor().aviso("/aviso", SECRETO, lambda p: corridas.append(1) or time.sleep(0.2) or "x")
+        cuerpo = evento()
+        firma = firmar(cuerpo)
+        estados = []
+        hilos = [threading.Thread(target=lambda: estados.append(
+            app.responder(peticion("POST", "/aviso", ("Firma", firma), cuerpo=cuerpo)).estado)) for _ in range(8)]
+        for hilo in hilos:
+            hilo.start()
+        for hilo in hilos:
+            hilo.join()
+        self.assertEqual((len(corridas), sorted(estados)), (1, [200] + [409] * 7))
+        self.assertEqual(app.responder(peticion("POST", "/aviso", ("Firma", firma), cuerpo=cuerpo)).estado, 200)
+        self.assertEqual(len(corridas), 1)
 
 
 class Red(unittest.TestCase):

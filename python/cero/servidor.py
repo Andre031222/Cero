@@ -82,7 +82,7 @@ class Servidor:
         self.cadena = self._despachar
         self.manejadores = {}
         self.defecto = None
-        self.avisos = {}
+        self.avisos = False
         self.idempotencia = None
 
     def ruta(self, verbo, patron, accion=None):
@@ -110,16 +110,19 @@ class Servidor:
         return self.ruta("PATCH", patron, accion)
 
     def aviso(self, camino, secreto, accion, **ajustes):
-        self.avisos[camino] = Aviso(secreto, accion, **ajustes)
-        return self.ruta("POST", camino, self.avisos[camino])
+        self.avisos = True
+        return self.ruta("POST", camino, Aviso(secreto, accion, **ajustes))
 
     def idempotente(self, almacen=None):
         self.idempotencia = Idempotencia(Claves() if almacen is None else almacen, self.registro)
         return self
 
     def tope(self, peticion):
-        aviso = self.avisos.get(peticion.camino) if peticion.verbo == "POST" else None
-        return self.limite_cuerpo if aviso is None else min(self.limite_cuerpo, aviso.tope)
+        if self.avisos:
+            accion = getattr(self._router.resolver(peticion.verbo, peticion.camino), "accion", None)
+            if isinstance(accion, Aviso):
+                return min(self.limite_cuerpo, accion.tope)
+        return self.limite_cuerpo
 
     def usar(self, capa):
         self.capas.append(capa)
@@ -210,7 +213,7 @@ class Servidor:
         try:
             if self.idempotencia is None or isinstance(accion, Aviso):
                 return como_respuesta(accion(peticion))
-            return self.idempotencia.atender(peticion, accion)
+            return self.idempotencia.atender(peticion, accion, self._recuperar)
         except Exception as fallo:
             return self._recuperar(peticion, fallo)
 
