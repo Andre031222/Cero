@@ -1,8 +1,9 @@
 # Pagos con Cero
 
-**Estado: contrato aprobado; Java, Python, Rust y PHP lo implementan y pasan los 33 vectores; TypeScript lo implementa y pasa 31, y los otros dos no le aplican porque piden CSRF y sesiones; los demás lenguajes vienen.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
-`PAG-033`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
-lenguaje lo implementa todavía. Lo que sigue es la forma aprobada.
+**Estado: los ocho lenguajes lo implementan.** Java, Rust, C++, Python y PHP pasan los 33 vectores
+del juez ([`spec/banco/pagos.py`](../spec/banco/pagos.py)). Go, C# y TypeScript pasan 31; los otros
+dos no les aplican, porque piden CSRF y sesiones. El contrato es [`spec/pagos.md`](../spec/pagos.md),
+`PAG-001` a `PAG-033`.
 
 Cero no cobra: eso lo hace el proveedor (Stripe, Mercado Pago, Culqi, Niubiz, PayPal…). Cero hace
 las dos cosas que todo sistema de pagos repite y casi todos hacen mal: **verificar los avisos** que
