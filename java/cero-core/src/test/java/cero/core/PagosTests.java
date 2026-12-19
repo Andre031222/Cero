@@ -1,7 +1,9 @@
 package cero.core;
 
 import cero.http.ErrorReporter;
+import cero.http.HttpException;
 import cero.http.Server;
+import cero.http.ServerOptions;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -10,11 +12,13 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class PagosTests {
 
@@ -96,6 +100,7 @@ final class PagosTests {
         }
         almacen();
         revision();
+        rondaTres();
     }
 
     static final class Rechazo extends RuntimeException {
@@ -209,6 +214,256 @@ final class PagosTests {
             Check.equal("PAG-009: un 500 escrito por la acción no cuenta como visto", avisos.get(), 2);
         } finally {
             servidor.stop();
+        }
+    }
+
+    private static void rondaTres() throws Exception {
+        Check.group("pagos · ronda 3");
+        var cobros = new AtomicInteger();
+        var avisos = new AtomicInteger();
+        var lento = new Aviso(Firma.de(SECRETO), c -> {
+            Thread.sleep(600);
+            avisos.incrementAndGet();
+            return null;
+        });
+        var opciones = ServerOptions.defaults().toBuilder().host("127.0.0.1").port(0)
+                .handlerTimeoutMillis(300).build();
+        Server servidor = Cero.app().options(opciones).quiet().reporter(ErrorReporter.silent())
+                .idempotente()
+                .post("/lento", c -> {
+                    Thread.sleep(1_500);
+                    return Map.of("n", cobros.incrementAndGet());
+                })
+                .post("/quien", c -> Map.of("n", cobros.incrementAndGet()))
+                .aviso("/aviso", SECRETO, c -> "aviso")
+                .patch("/aviso", c -> Map.of("n", cobros.incrementAndGet(), "largo", c.bodyBytes().length))
+                .post("/raro", c -> {
+                    cobros.incrementAndGet();
+                    return Result.text("raro").status(Integer.parseInt(c.header("X-Estado")));
+                })
+                .post("/rechazo", c -> {
+                    cobros.incrementAndGet();
+                    throw new HttpException(Integer.parseInt(c.header("X-Estado")), "raro");
+                })
+                .post("/escrita", c -> {
+                    cobros.incrementAndGet();
+                    c.response().status(201).text("cobrado");
+                    throw new IllegalStateException("falló al final");
+                })
+                .post("/escrita-500", c -> {
+                    cobros.incrementAndGet();
+                    c.response().status(500).text("falló");
+                    return null;
+                })
+                .start();
+        puerto = servidor.port();
+        try {
+            int antes = cobros.get();
+            var primera = CompletableFuture.supplyAsync(() -> pedirSinFallo(con("/lento", "a-1", "", "")));
+            Thread.sleep(700);
+            var mientras = pedir(con("/lento", "a-1", "", ""));
+            primera.get();
+            Thread.sleep(1_200);
+            var despues = pedir(con("/lento", "a-1", "", ""));
+            Check.equal("PAG-026: la marca en curso no vence mientras la acción corre, aunque pase el plazo del manejador",
+                    mientras.estado() + " " + despues.cabecera("Idempotent-Replayed") + " " + (cobros.get() - antes),
+                    "409 true 1");
+
+            var partida = pedir(con("/quien", "c-1", "Cookie: a=1\r\nCookie: CEROSESSION=s1\r\n", ""));
+            var unida = pedir(con("/quien", "c-1", "Cookie: b=2; CEROSESSION=s1\r\n", ""));
+            var otra = pedir(con("/quien", "c-1", "Cookie: CEROSESSION=s2; a=1\r\n", ""));
+            Check.equal("PAG-023: solo el valor de la cookie de sesión, con los campos Cookie unidos",
+                    unida.cuerpo().equals(partida.cuerpo()) + " " + unida.cabecera("Idempotent-Replayed") + " "
+                            + otra.cabecera("Idempotent-Replayed"), "true true null");
+
+            String grande = "x".repeat((1 << 20) + 10);
+            var parche = pedir("PATCH /aviso HTTP/1.1\r\nHost: x\r\nIdempotency-Key: d-1\r\nContent-Length: "
+                    + grande.length() + "\r\nConnection: close\r\n\r\n" + grande);
+            var otroParche = pedir("PATCH /aviso HTTP/1.1\r\nHost: x\r\nIdempotency-Key: d-1\r\nContent-Length: "
+                    + grande.length() + "\r\nConnection: close\r\n\r\n" + grande);
+            Check.equal("PAG-032: PATCH en el camino de un aviso pasa por idempotente() y el tope normal",
+                    parche.estado() + " " + otroParche.cabecera("Idempotent-Replayed"), "200 true");
+
+            for (String camino : List.of("/raro", "/rechazo")) {
+                for (String estado : List.of("999", "42")) {
+                    antes = cobros.get();
+                    var rara = pedir(con(camino, "f-" + estado + camino.substring(1), "X-Estado: " + estado + "\r\n", ""));
+                    var otraRara = pedir(con(camino, "f-" + estado + camino.substring(1), "X-Estado: " + estado + "\r\n", ""));
+                    Check.equal("PAG-031: " + camino + " con estado " + estado + " es fallo de forma: 500 y la clave usada",
+                            rara.estado() + " " + otraRara.estado() + " " + (cobros.get() - antes), "500 409 1");
+                }
+            }
+
+            antes = cobros.get();
+            var escrita = pedir(con("/escrita", "w-1", "", ""));
+            var otraEscrita = pedir(con("/escrita", "w-1", "", ""));
+            Check.equal("PAG-024: la acción que escribió un 201 y después lanzó gasta la clave",
+                    escrita.estado() + " " + otraEscrita.estado() + " " + (cobros.get() - antes), "201 409 1");
+            antes = cobros.get();
+            pedir(con("/escrita-500", "w-2", "", ""));
+            Check.equal("PAG-024: un 500 escrito por la acción libera la clave",
+                    pedir(con("/escrita-500", "w-2", "", "")).estado() + " " + (cobros.get() - antes), "500 2");
+        } finally {
+            servidor.stop();
+        }
+
+        var falla = new AtomicReference<String>("");
+        var memoria = Idempotencia.enMemoria();
+        Idempotencia roto = new Idempotencia() {
+            @Override
+            public Guardada reservar(String clave, String huella, String ficha) {
+                if (falla.get().equals("reservar")) {
+                    throw new IllegalStateException("sin red");
+                }
+                return memoria.reservar(clave, huella, ficha);
+            }
+
+            @Override
+            public void renovar(String clave, String ficha) {
+            }
+
+            @Override
+            public void guardar(String clave, String ficha, Guardada respuesta) {
+                if (falla.get().equals("guardar")) {
+                    throw new IllegalStateException("sin red");
+                }
+                memoria.guardar(clave, ficha, respuesta);
+            }
+
+            @Override
+            public void liberar(String clave, String ficha) {
+                memoria.liberar(clave, ficha);
+            }
+        };
+        int antes = cobros.get();
+        servidor = Cero.app().port(0).quiet().reporter(ErrorReporter.silent()).idempotente(roto)
+                .post("/c", c -> Map.of("n", cobros.incrementAndGet()))
+                .post("/aviso-lento", lento).start();
+        puerto = servidor.port();
+        try {
+            long t = ahora();
+            String evento = "{\"id\":\"evt_e\"}";
+            String valor = "t=" + t + ",v1=" + firma(t, evento);
+            var entregas = new ArrayList<CompletableFuture<Integer>>();
+            for (int i = 0; i < 6; i++) {
+                entregas.add(CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return avisar("/aviso-lento", "Firma", valor, evento).estado();
+                    } catch (Exception fallo) {
+                        return 0;
+                    }
+                }));
+            }
+            Thread.sleep(200);
+            int enCurso = lento.recordados(t + 100_000);
+            var estados = new ArrayList<Integer>();
+            for (var entrega : entregas) {
+                estados.add(entrega.get());
+            }
+            estados.sort(null);
+            Check.equal("PAG-009: duplicados a la vez, la acción corre una vez y la purga respeta la marca en curso",
+                    avisos.get() + " " + enCurso + " " + estados, "1 1 [204, 409, 409, 409, 409, 409]");
+
+            falla.set("reservar");
+            var antesDe = cobrarEn("/c", "g-1");
+            falla.set("guardar");
+            var despuesDe = cobrarEn("/c", "g-2");
+            Check.equal("almacén caído antes de la acción: 503 con Retry-After, sin ejecutarla",
+                    antesDe.estado() + " " + (antesDe.cabecera("Retry-After") != null), "503 true");
+            Check.equal("almacén caído después de la acción: la respuesta se entrega igual",
+                    despuesDe.estado() + " " + despuesDe.cuerpo() + " " + (cobros.get() - antes), "200 {\"n\":" + cobros.get() + "} 1");
+        } finally {
+            servidor.stop();
+        }
+
+        compartido();
+
+        var porOmision = Idempotencia.enMemoria();
+        int apartadas = 0;
+        try {
+            while (apartadas < 200) {
+                porOmision.reservar("k" + apartadas, "h", "f");
+                apartadas++;
+            }
+        } catch (HttpException lleno) {
+        }
+        Check.equal("PAG-027: por omisión 256 MiB, cada clave en curso aparta 1 MiB", apartadas, 200);
+        Check.equal("PAG-027: los octetos cuentan el nombre y el valor de la cabecera",
+                new Idempotencia.Guardada("h", 200, "text/plain", new byte[3]).octetos(),
+                (long) ("h".length() + "Content-Type".length() + "text/plain".length() + 3));
+    }
+
+    private static final class Compartido implements Idempotencia {
+
+        private record Fila(String ficha, Guardada guardada, long vence) {
+        }
+
+        private final Map<String, Fila> filas = new HashMap<>();
+
+        @Override
+        public long concesionMillis() {
+            return 400;
+        }
+
+        @Override
+        public synchronized Guardada reservar(String clave, String huella, String ficha) {
+            long ahora = System.currentTimeMillis();
+            Fila previa = filas.get(clave);
+            if (previa != null && previa.vence() > ahora) {
+                return previa.guardada();
+            }
+            filas.put(clave, new Fila(ficha, new Guardada(huella, Guardada.EN_CURSO, null, null), ahora + 400));
+            return null;
+        }
+
+        @Override
+        public synchronized void renovar(String clave, String ficha) {
+            poner(clave, ficha, null, 400);
+        }
+
+        @Override
+        public synchronized void guardar(String clave, String ficha, Guardada respuesta) {
+            poner(clave, ficha, respuesta, RETENCION_MILLIS);
+        }
+
+        @Override
+        public synchronized void liberar(String clave, String ficha) {
+            filas.computeIfPresent(clave, (k, fila) -> fila.ficha().equals(ficha) ? null : fila);
+        }
+
+        private void poner(String clave, String ficha, Guardada respuesta, long dura) {
+            filas.computeIfPresent(clave, (k, fila) -> fila.ficha().equals(ficha)
+                    ? new Fila(ficha, respuesta == null ? fila.guardada() : respuesta, System.currentTimeMillis() + dura)
+                    : fila);
+        }
+    }
+
+    private static void compartido() throws Exception {
+        var cobros = new AtomicInteger();
+        Server servidor = Cero.app().port(0).quiet().reporter(ErrorReporter.silent()).idempotente(new Compartido())
+                .post("/lento", c -> {
+                    Thread.sleep(1_500);
+                    return Map.of("n", cobros.incrementAndGet());
+                }).start();
+        puerto = servidor.port();
+        try {
+            var primera = CompletableFuture.supplyAsync(() -> pedirSinFallo(con("/lento", "s-1", "", "")));
+            Thread.sleep(1_000);
+            var mientras = pedir(con("/lento", "s-1", "", ""));
+            primera.get();
+            var despues = pedir(con("/lento", "s-1", "", ""));
+            Check.equal("PAG-026: en un almacén compartido la concesión se renueva mientras la acción corre",
+                    mientras.estado() + " " + despues.cabecera("Idempotent-Replayed") + " " + cobros.get(), "409 true 1");
+        } finally {
+            servidor.stop();
+        }
+    }
+
+    private static Vuelta pedirSinFallo(String peticion) {
+        try {
+            return pedir(peticion);
+        } catch (Exception fallo) {
+            return new Vuelta(0, "", "");
         }
     }
 
@@ -383,49 +638,57 @@ final class PagosTests {
     private static void almacen() throws Exception {
         Check.group("pagos · almacén");
         var corto = new IdempotenciaEnMemoria(10, 4 << 20, 50);
-        corto.reservar("k", "h", 1_000);
-        corto.guardar("k", new Idempotencia.Guardada("h", 200, "text/plain", new byte[1]));
-        Check.that("PAG-025: lo guardado se repite mientras vale", corto.reservar("k", "h", 1_000) != null);
+        corto.reservar("k", "h", "f");
+        corto.guardar("k", "f", new Idempotencia.Guardada("h", 200, "text/plain", new byte[1]));
+        Check.that("PAG-025: lo guardado se repite mientras vale", corto.reservar("k", "h", "f") != null);
         Thread.sleep(80);
-        Check.equal("PAG-025: pasada la retención, la clave es nueva", corto.reservar("k", "h", 1_000), null);
+        Check.equal("PAG-025: pasada la retención, la clave es nueva", corto.reservar("k", "h", "f"), null);
 
         var lleno = new IdempotenciaEnMemoria(1, 4 << 20, 60_000);
-        lleno.reservar("viva", "h", 60_000);
-        Check.raises("PAG-027: lleno, una clave nueva es 503", cero.http.HttpException.class,
-                () -> lleno.reservar("nueva", "h", 60_000));
-        Check.that("PAG-027: y la clave viva sigue", lleno.reservar("viva", "h", 60_000) != null);
+        lleno.reservar("viva", "h", "f");
+        Check.raises("PAG-027: lleno, una clave nueva es 503", HttpException.class,
+                () -> lleno.reservar("nueva", "h", "f"));
+        Check.that("PAG-027: y la clave viva sigue", lleno.reservar("viva", "h", "f") != null);
 
         var chico = new IdempotenciaEnMemoria(10, 2_000, 60_000);
         Check.raises("PAG-027: cada clave en curso aparta 1 MiB, y sin sitio es 503 antes de la acción",
-                cero.http.HttpException.class, () -> chico.reservar("k", "h", 60_000));
+                HttpException.class, () -> chico.reservar("k", "h", "f"));
         var justo = new IdempotenciaEnMemoria(10, (1 << 20) + 1_000, 60_000);
-        justo.reservar("k1", "h", 60_000);
-        justo.guardar("k1", new Idempotencia.Guardada("h", 200, "text/plain", new byte[10]));
-        Check.equal("PAG-027: guardar devuelve lo apartado que no se usó", justo.reservar("k2", "h", 60_000), null);
+        justo.reservar("k1", "h", "f");
+        justo.guardar("k1", "f", new Idempotencia.Guardada("h", 200, "text/plain", new byte[10]));
+        Check.equal("PAG-027: guardar devuelve lo apartado que no se usó", justo.reservar("k2", "h", "f"), null);
 
-        var colgada = new IdempotenciaEnMemoria(10, 4 << 20, 60_000);
-        colgada.reservar("k", "h", 30);
-        Thread.sleep(60);
-        Check.equal("PAG-022: una clave en curso vence con su plazo y no queda atascada",
-                colgada.reservar("k", "h", 30), null);
+        var ajena = new IdempotenciaEnMemoria(10, 4 << 20, 60_000);
+        ajena.reservar("k", "nueva", "f2");
+        ajena.liberar("k", "f1");
+        ajena.guardar("k", "f1", new Idempotencia.Guardada("vieja", 200, "text/plain", new byte[1]));
+        var vigente = ajena.reservar("k", "nueva", "f3");
+        Check.equal("PAG-026: quien termina tarde no libera ni pisa la reserva de otro",
+                vigente.huella() + " " + vigente.estado(), "nueva " + Idempotencia.Guardada.EN_CURSO);
+        ajena.liberar("k", "f2");
+        Check.equal("PAG-026: el dueño sí la libera", ajena.reservar("k", "nueva", "f3"), null);
 
         var reservas = new AtomicInteger();
         var memoria = Idempotencia.enMemoria();
         Idempotencia propio = new Idempotencia() {
             @Override
-            public Guardada reservar(String clave, String huella, long plazoMillis) {
+            public Guardada reservar(String clave, String huella, String ficha) {
                 reservas.incrementAndGet();
-                return memoria.reservar(clave, huella, plazoMillis);
+                return memoria.reservar(clave, huella, ficha);
             }
 
             @Override
-            public void guardar(String clave, Guardada respuesta) {
-                memoria.guardar(clave, respuesta);
+            public void renovar(String clave, String ficha) {
             }
 
             @Override
-            public void liberar(String clave) {
-                memoria.liberar(clave);
+            public void guardar(String clave, String ficha, Guardada respuesta) {
+                memoria.guardar(clave, ficha, respuesta);
+            }
+
+            @Override
+            public void liberar(String clave, String ficha) {
+                memoria.liberar(clave, ficha);
             }
         };
         Server servidor = Cero.app().port(0).quiet().reporter(ErrorReporter.silent()).idempotente(propio)

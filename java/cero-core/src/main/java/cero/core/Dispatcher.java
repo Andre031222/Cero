@@ -35,8 +35,8 @@ final class Dispatcher implements Handler {
 
     Dispatcher(Router router, Registry registry, List<Middleware> middleware,
                Authenticator authenticator, Messages messages,
-               Handler fallback, Idempotencia idempotencia, long plazoMillis) {
-        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia, plazoMillis, this::recuperado);
+               Handler fallback, Idempotencia idempotencia) {
+        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia, this::recuperado);
         this.messages = messages;
         this.fallback = fallback;
         this.router = router;
