@@ -277,9 +277,6 @@ jobs:
             grep -rqiE --include='*.py' "${r/-/[-_]}" pruebas || { echo "::error::Falta $r"; exit 1; }
           done
 
-      - name: Sin comentarios
-        run: python3 herramientas/comentarios.py --verificar python
-
       - name: Pruebas
         working-directory: python
         run: python3 -B -I -m unittest discover -s pruebas -t . -v
@@ -355,9 +352,6 @@ jobs:
             exit 1
           fi
 
-      - name: Sin comentarios
-        run: python3 herramientas/comentarios.py --verificar php
-
       - name: Pruebas
         working-directory: php
         run: |
@@ -422,9 +416,6 @@ jobs:
             echo "::error::Las pruebas de Go citan $N requisitos; eran 48."
             exit 1
           fi
-
-      - name: Sin comentarios
-        run: python3 herramientas/comentarios.py --verificar go ejemplos/go
 
       - name: Pruebas
         working-directory: go

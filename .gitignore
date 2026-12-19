@@ -70,3 +70,5 @@ secring.*
 papers/
 PENDIENTES-PAPER-*.md
 docs/papers.md
+
+.playwright-mcp/
