@@ -93,19 +93,15 @@ expected<void, Rechazo> leer_cabeceras(Lector& lector, Peticion& p) {
             return Fallo{Rechazo::MalFormada};
         }
 
-        const string clave = minuscula(nombre);
-        const string limpio{recortar(valor)};
+        string clave = minuscula(nombre);
+        string limpio{recortar(valor)};
         const auto previo = p.cabeceras.find(clave);
-        if (previo == p.cabeceras.end()) {
-            p.cabeceras.emplace(clave, limpio);
-            continue;
-        }
-        if (clave == "host") return Fallo{Rechazo::MalFormada};
-        if (clave == "content-length") {
+        if (previo != p.cabeceras.end() && clave == "host") return Fallo{Rechazo::MalFormada};
+        if (previo != p.cabeceras.end() && clave == "content-length") {
             if (previo->second != limpio) return Fallo{Rechazo::MalFormada};
             continue;
         }
-        previo->second += ", " + limpio;
+        p.anadir(std::move(clave), std::move(limpio));
     }
 }
 
@@ -192,6 +188,20 @@ optional<string_view> Peticion::cabecera(string_view nombre) const {
     return i->second;
 }
 
+bool Peticion::repetida(string_view nombre) const {
+    return ranges::find(repetidas, minuscula(nombre)) != repetidas.end();
+}
+
+void Peticion::anadir(string nombre, string valor) {
+    const auto previo = cabeceras.find(nombre);
+    if (previo == cabeceras.end()) {
+        cabeceras.emplace(std::move(nombre), std::move(valor));
+        return;
+    }
+    previo->second += (nombre == "cookie" ? "; " : ", ") + valor;
+    if (!repetida(nombre)) repetidas.push_back(std::move(nombre));
+}
+
 string_view Peticion::camino() const {
     string_view d{destino};
     d = d.substr(0, min(d.find('?'), d.size()));
@@ -209,13 +219,17 @@ bool metodo_conocido(string_view metodo) {
 }
 
 expected<Peticion, Rechazo> leer(Lector& lector, size_t max_cuerpo) {
+    return leer(lector, [max_cuerpo](const Peticion&) { return max_cuerpo; });
+}
+
+expected<Peticion, Rechazo> leer(Lector& lector, const Tope& tope) {
     Peticion p;
     const auto inicial = linea(lector);
     if (!inicial) return Fallo{inicial.error()};
     if (auto r = partir_inicial(*inicial, p); !r) return Fallo{r.error()};
     if (auto r = leer_cabeceras(lector, p); !r) return Fallo{r.error()};
     if (p.version == "HTTP/1.1" && !p.cabecera("host")) return Fallo{Rechazo::MalFormada};
-    if (auto r = leer_cuerpo(lector, p, max_cuerpo); !r) return Fallo{r.error()};
+    if (auto r = leer_cuerpo(lector, p, tope(p)); !r) return Fallo{r.error()};
     return p;
 }
 

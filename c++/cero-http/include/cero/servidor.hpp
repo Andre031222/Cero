@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -17,6 +18,7 @@
 #include "cero/fallo.hpp"
 #include "cero/json.hpp"
 #include "cero/observabilidad.hpp"
+#include "cero/pagos.hpp"
 #include "cero/peticion.hpp"
 #include "cero/respuesta.hpp"
 #include "cero/ruta.hpp"
@@ -88,6 +90,10 @@ private:
     Sesiones& fuente_;
 };
 
+struct SinForma : std::runtime_error {
+    SinForma() : std::runtime_error("la acción terminó pero su respuesta no se pudo formar") {}
+};
+
 using Accion = std::function<Respuesta(const Contexto&)>;
 using Medio = std::function<Respuesta(const Contexto&, const Accion&)>;
 using AlFallar = std::function<Respuesta(const Contexto&, const Fallo&)>;
@@ -103,7 +109,12 @@ Respuesta en_respuesta(const F& f, const Contexto& c) {
     } else if constexpr (std::convertible_to<Devuelto, std::string_view>) {
         return Respuesta::texto(f(c));
     } else {
-        return Respuesta::json(f(c));
+        auto&& valor = f(c);
+        try {
+            return Respuesta::json(valor);
+        } catch (...) {
+            throw SinForma{};
+        }
     }
 }
 
@@ -136,6 +147,16 @@ public:
         return std::move(*this);
     }
 
+    template <class F>
+    Servidor&& aviso(std::string_view camino, std::string secreto, F f, Firmado firmado = {}) && {
+        auto nombre = anotar("POST", camino);
+        registrar_aviso(nombre, std::move(secreto), std::move(firmado));
+        acciones_.emplace(std::move(nombre),
+                          [f = std::move(f)](const Contexto& c) { return en_respuesta(f, c); });
+        return std::move(*this);
+    }
+
+    Servidor&& idempotente(std::shared_ptr<Claves> claves = std::make_shared<ClavesEnMemoria>()) &&;
     Servidor&& usar(Medio m) &&;
     Servidor&& al_fallar(AlFallar f) &&;
     Servidor&& proteccion(Proteccion p) &&;
@@ -165,7 +186,18 @@ private:
         return std::move(*this);
     }
 
+    struct Aviso {
+        std::string secreto;
+        Firmado firmado;
+        std::shared_ptr<Vistos> vistos;
+    };
+
     std::string anotar(std::string_view metodo, std::string_view patron);
+    void registrar_aviso(const std::string& nombre, std::string secreto, Firmado firmado);
+    std::size_t tope_de(const Peticion& p, std::size_t general) const;
+    Respuesta avisar(const Contexto& ctx, const Aviso& aviso, std::string_view nombre,
+                     std::string_view ruta) const;
+    Respuesta sin_repetir(const Contexto& ctx, std::string_view nombre, std::string_view ruta) const;
     Respuesta interno(const Json& cuerpo) const;
     Respuesta despachar(const Peticion& p, std::string_view cliente) const;
     void conversar(int cliente, const std::string& desde, Plazos plazos, Limites limites) const;
@@ -173,7 +205,8 @@ private:
                      const Resolucion& resolucion) const;
     Respuesta atender_ruta(const Contexto& ctx, std::string_view camino,
                            const Resolucion& resolucion) const;
-    Respuesta actuar(const Contexto& ctx, std::string_view nombre, std::string_view ruta) const;
+    Respuesta actuar(const Contexto& ctx, std::string_view nombre, std::string_view ruta,
+                     bool* sin_forma = nullptr) const;
     Respuesta del_fallo(const Contexto& ctx, std::string_view ruta, const Fallo& fallo) const;
     std::string patron(const Peticion& p, std::string_view camino) const;
     Respuesta rematar(Respuesta r, const Peticion& p, std::string_view camino,
@@ -183,6 +216,8 @@ private:
     Router router_;
     Textos mal_formadas_;
     PorNombre<Accion> acciones_;
+    PorNombre<Aviso> avisos_;
+    std::shared_ptr<Claves> claves_;
     std::vector<Medio> medios_;
     AlFallar al_fallar_;
     Accion por_defecto_;

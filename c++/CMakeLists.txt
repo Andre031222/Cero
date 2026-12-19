@@ -17,6 +17,7 @@ add_library(cero-http
     cero-http/src/estaticos.cpp
     cero-http/src/json.cpp
     cero-http/src/observabilidad.cpp
+    cero-http/src/pagos.cpp
     cero-http/src/seguridad.cpp
     cero-http/src/sesion.cpp
     cero-http/src/parada.cpp

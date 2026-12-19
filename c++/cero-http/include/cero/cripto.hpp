@@ -19,6 +19,6 @@ std::optional<std::string> de_hex(std::string_view texto);
 enum class Firma { valida, ilegible, mala };
 
 Firma verificar_firma(std::string_view cabecera, std::string_view secreto, std::string_view cuerpo,
-                      std::int64_t ahora, std::int64_t tolerancia);
+                      std::int64_t ahora, std::int64_t tolerancia, Resumen* firmado = nullptr);
 
 }

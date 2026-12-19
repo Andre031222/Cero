@@ -116,7 +116,7 @@ std::optional<std::string> de_hex(std::string_view texto) {
 }
 
 Firma verificar_firma(std::string_view cabecera, std::string_view secreto, std::string_view cuerpo,
-                      std::int64_t ahora, std::int64_t tolerancia) {
+                      std::int64_t ahora, std::int64_t tolerancia, Resumen* firmado) {
     std::optional<std::int64_t> t;
     std::vector<std::string_view> firmas;
     while (!cabecera.empty()) {
@@ -141,6 +141,7 @@ Firma verificar_firma(std::string_view cabecera, std::string_view secreto, std::
     }
     if (!t || firmas.empty()) return Firma::ilegible;
     const auto esperada = hmac_sha256(secreto, std::to_string(*t) + "." + std::string(cuerpo));
+    if (firmado) *firmado = esperada;
     const std::string_view crudo(reinterpret_cast<const char*>(esperada.data()), esperada.size());
     bool alguna = false;
     for (const auto f : firmas) {

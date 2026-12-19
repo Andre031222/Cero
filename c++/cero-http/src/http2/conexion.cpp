@@ -268,6 +268,7 @@ bool anuncia_de_mas(const Cabeceras& cabeceras, size_t tope) {
 struct EnCurso {
     Cabeceras cabeceras;
     string cuerpo;
+    size_t tope;
 };
 
 }
@@ -391,19 +392,15 @@ cero::Peticion armar(Cabeceras cabeceras, string cuerpo) {
         } else if (nombre == ":authority") {
             p.cabeceras.insert_or_assign("host", std::move(valor));
         } else if (!nombre.starts_with(':')) {
-            const auto previo = p.cabeceras.find(nombre);
-            if (previo == p.cabeceras.end()) {
-                p.cabeceras.emplace(std::move(nombre), std::move(valor));
-            } else {
-                previo->second += (nombre == "cookie" ? "; " : ", ") + valor;
-            }
+            p.anadir(std::move(nombre), std::move(valor));
         }
     }
     return p;
 }
 
 void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
-            optional<cero::Peticion> primera, cero::Plazos plazos, cero::Limites limites) {
+            optional<cero::Peticion> primera, cero::Plazos plazos, cero::Limites limites,
+            const cero::Tope& tope_de) {
     const int descriptor = entrada.descriptor();
     sin_sigpipe(descriptor);
     plazo_de_lectura(descriptor, plazos.inactividad);
@@ -541,13 +538,15 @@ void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
                             sesion.desechar(a.flujo);
                             return;
                         }
-                        if (anuncia_de_mas(a.cabeceras, limites.cuerpo)) return cuerpo_de_mas(a.flujo);
+                        const auto cabe = tope_de ? min(tope_de(armar(a.cabeceras, {})), limites.cuerpo)
+                                                  : limites.cuerpo;
+                        if (anuncia_de_mas(a.cabeceras, cabe)) return cuerpo_de_mas(a.flujo);
                         ventanas.abrir(a.flujo);
-                        en_curso[a.flujo] = EnCurso{std::move(a.cabeceras), {}};
+                        en_curso[a.flujo] = EnCurso{std::move(a.cabeceras), {}, cabe};
                     } else if constexpr (is_same_v<A, Cuerpo>) {
                         const auto i = en_curso.find(a.flujo);
                         if (i == en_curso.end()) return;
-                        if (a.datos.size() > limites.cuerpo - i->second.cuerpo.size()) {
+                        if (a.datos.size() > i->second.tope - i->second.cuerpo.size()) {
                             return cuerpo_de_mas(a.flujo);
                         }
                         size_t guardado = a.datos.size();
