@@ -1,0 +1,360 @@
+use crate::contexto::{Contexto, Respuesta};
+use crate::cripto::{de_hex, hex, hmac_sha256, iguales, sha256};
+use crate::fallo::{EnRespuesta, Fallo};
+use crate::json;
+use crate::observabilidad::{Log, Nivel};
+use crate::peticion::Peticion;
+use crate::sesion;
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const SECRETO_MINIMO: usize = 16;
+pub const TOPE_GUARDADA: usize = 1 << 20;
+pub const TOPE_AVISO: usize = 1 << 20;
+const RETENCION: Duration = Duration::from_secs(24 * 3600);
+const RECHAZADA: &str = "firma inválida";
+
+#[derive(Clone)]
+pub struct Firma {
+    secreto: Vec<u8>,
+    cabecera: String,
+    tolerancia: Duration,
+}
+
+impl Firma {
+    pub fn nueva(secreto: &str) -> Firma {
+        Firma {
+            secreto: secreto.as_bytes().to_vec(),
+            cabecera: "Firma".into(),
+            tolerancia: Duration::from_secs(300),
+        }
+    }
+
+    pub fn cabecera(mut self, nombre: &str) -> Firma {
+        self.cabecera = nombre.into();
+        self
+    }
+
+    pub fn tolerancia(mut self, t: Duration) -> Firma {
+        self.tolerancia = t;
+        self
+    }
+
+    pub(crate) fn valida(&self) -> bool {
+        self.secreto.len() >= SECRETO_MINIMO && !self.cabecera.is_empty()
+    }
+
+    pub fn firmar(&self, t: u64, cuerpo: &[u8]) -> String {
+        hex(&hmac_sha256(&self.secreto, &[t.to_string().as_bytes(), b".", cuerpo]))
+    }
+}
+
+impl From<&str> for Firma {
+    fn from(secreto: &str) -> Firma {
+        Firma::nueva(secreto)
+    }
+}
+
+impl From<&String> for Firma {
+    fn from(secreto: &String) -> Firma {
+        Firma::nueva(secreto)
+    }
+}
+
+impl From<String> for Firma {
+    fn from(secreto: String) -> Firma {
+        Firma::nueva(&secreto)
+    }
+}
+
+pub(crate) struct Aviso {
+    firma: Firma,
+    vistos: Mutex<HashMap<[u8; 32], u64>>,
+}
+
+type Accion = Box<dyn Fn(&Contexto) -> Result<Respuesta, Fallo> + Send + Sync>;
+
+impl Aviso {
+    pub(crate) fn nuevo(firma: Firma) -> Aviso {
+        Aviso { firma, vistos: Mutex::new(HashMap::new()) }
+    }
+
+    pub(crate) fn envolver<R: EnRespuesta>(
+        self,
+        f: impl Fn(&Contexto) -> R + Send + Sync + 'static,
+    ) -> Accion {
+        Box::new(move |c| self.atender(c, &f))
+    }
+
+    fn atender<R: EnRespuesta>(&self, c: &Contexto, f: &impl Fn(&Contexto) -> R) -> Result<Respuesta, Fallo> {
+        let p = c.peticion;
+        if p.cuerpo.len() > TOPE_AVISO {
+            return Ok(Respuesta::texto("cuerpo demasiado grande").estado(413));
+        }
+        let Some((t, texto_t, firmas)) = leer_firma(p.cabecera(&self.firma.cabecera)) else {
+            return Ok(Respuesta::texto("falta una firma legible").estado(400));
+        };
+        let ahora = ahora();
+        let tolerancia = self.firma.tolerancia.as_secs();
+        let esperada = hmac_sha256(&self.firma.secreto, &[texto_t.as_bytes(), b".", &p.cuerpo]);
+        let coincide = firmas.iter().fold(false, |ya, v| {
+            let una = de_hex(v).is_some_and(|o| iguales(&o, &esperada));
+            ya | una
+        });
+        if ahora.abs_diff(t) > tolerancia || !coincide {
+            return Ok(Respuesta::texto(RECHAZADA).estado(401).cabecera("WWW-Authenticate", "Firma"));
+        }
+        {
+            let mut vistos = self.vistos.lock().map_err(|_| Fallo::nuevo(500, "avisos envenenados"))?;
+            vistos.retain(|_, visto| ahora.abs_diff(*visto) <= tolerancia);
+            if vistos.contains_key(&esperada) {
+                return Ok(Respuesta::nada());
+            }
+            if std::str::from_utf8(&p.cuerpo).ok().and_then(|s| json::leer(s).ok()).is_none() {
+                return Ok(Respuesta::texto("el cuerpo no es JSON válido").estado(400));
+            }
+            vistos.insert(esperada, t);
+        }
+        let hecho = catch_unwind(AssertUnwindSafe(|| f(c).en_respuesta()));
+        let fallo = match hecho {
+            Ok(Ok(r)) if (200..300).contains(&r.estado) => return Ok(r),
+            Ok(Ok(r)) => Fallo::nuevo(500, &format!("la acción del aviso respondió {}", r.estado)),
+            Ok(Err(f)) => Fallo::nuevo(500, &f.mensaje),
+            Err(_) => Fallo::nuevo(500, "pánico en la acción del aviso"),
+        };
+        if let Ok(mut vistos) = self.vistos.lock() {
+            vistos.remove(&esperada);
+        }
+        Err(fallo)
+    }
+}
+
+fn ahora() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn leer_firma(valor: Option<&str>) -> Option<(u64, &str, Vec<&str>)> {
+    let mut t = None;
+    let mut firmas = Vec::new();
+    for parte in valor?.split(',') {
+        let (k, v) = parte.trim().split_once('=')?;
+        match k {
+            "t" if t.is_none() && !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
+                t = Some((v.parse().ok()?, v));
+            }
+            "t" => return None,
+            "v1" => firmas.push(v),
+            _ => {}
+        }
+    }
+    let (t, texto) = t?;
+    (!firmas.is_empty()).then_some((t, texto, firmas))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Guardada {
+    pub estado: u16,
+    pub tipo: String,
+    pub cuerpo: Vec<u8>,
+    pub extra: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Desenlace {
+    Guardada(Guardada),
+    NoCabe,
+    Libre,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Reserva {
+    Nueva,
+    EnCurso,
+    OtraHuella,
+    Hecha(Guardada),
+    NoCabe,
+    Lleno,
+}
+
+pub trait Operaciones: Send + Sync {
+    fn reservar(&self, llave: &str, huella: &str) -> Reserva;
+    fn terminar(&self, llave: &str, desenlace: Desenlace);
+}
+
+struct Entrada {
+    huella: String,
+    hecha: Option<(Desenlace, Instant)>,
+}
+
+impl Entrada {
+    fn octetos(&self) -> usize {
+        match &self.hecha {
+            Some((Desenlace::Guardada(g), _)) => g.cuerpo.len(),
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Estado {
+    entradas: HashMap<String, Entrada>,
+    octetos: usize,
+}
+
+impl Estado {
+    fn quitar(&mut self, llave: &str) {
+        if let Some(e) = self.entradas.remove(llave) {
+            self.octetos -= e.octetos();
+        }
+    }
+}
+
+pub struct Memoria {
+    estado: Mutex<Estado>,
+    max_entradas: usize,
+    max_octetos: usize,
+    retencion: Duration,
+}
+
+impl Memoria {
+    pub fn nueva(max_entradas: usize, max_octetos: usize, retencion: Duration) -> Memoria {
+        Memoria { estado: Mutex::new(Estado::default()), max_entradas, max_octetos, retencion }
+    }
+
+    fn vencida(&self, e: &Entrada) -> bool {
+        e.hecha.as_ref().is_some_and(|(_, cuando)| cuando.elapsed() > self.retencion)
+    }
+
+    fn lleno(&self, e: &Estado) -> bool {
+        e.entradas.len() >= self.max_entradas || e.octetos >= self.max_octetos
+    }
+}
+
+impl Default for Memoria {
+    fn default() -> Memoria {
+        Memoria::nueva(100_000, 64 << 20, RETENCION)
+    }
+}
+
+impl Operaciones for Memoria {
+    fn reservar(&self, llave: &str, huella: &str) -> Reserva {
+        let Ok(mut estado) = self.estado.lock() else { return Reserva::Lleno };
+        if estado.entradas.get(llave).is_some_and(|e| self.vencida(e)) {
+            estado.quitar(llave);
+        }
+        if let Some(e) = estado.entradas.get(llave) {
+            return match &e.hecha {
+                _ if e.huella != huella => Reserva::OtraHuella,
+                Some((Desenlace::Guardada(g), _)) => Reserva::Hecha(g.clone()),
+                Some(_) => Reserva::NoCabe,
+                None => Reserva::EnCurso,
+            };
+        }
+        if self.lleno(&estado) {
+            let vencidas: Vec<String> =
+                estado.entradas.iter().filter(|(_, e)| self.vencida(e)).map(|(k, _)| k.clone()).collect();
+            for k in vencidas {
+                estado.quitar(&k);
+            }
+            if self.lleno(&estado) {
+                return Reserva::Lleno;
+            }
+        }
+        estado.entradas.insert(llave.into(), Entrada { huella: huella.into(), hecha: None });
+        Reserva::Nueva
+    }
+
+    fn terminar(&self, llave: &str, desenlace: Desenlace) {
+        let Ok(mut estado) = self.estado.lock() else { return };
+        if desenlace == Desenlace::Libre {
+            estado.quitar(llave);
+            return;
+        }
+        let Some(e) = estado.entradas.get_mut(llave) else { return };
+        let antes = e.octetos();
+        e.hecha = Some((desenlace, Instant::now()));
+        let despues = e.octetos();
+        estado.octetos = estado.octetos - antes + despues;
+    }
+}
+
+struct Pendiente<'a> {
+    almacen: &'a dyn Operaciones,
+    llave: &'a str,
+    hecha: bool,
+}
+
+impl Drop for Pendiente<'_> {
+    fn drop(&mut self) {
+        if !self.hecha {
+            self.almacen.terminar(self.llave, Desenlace::Libre);
+        }
+    }
+}
+
+const NO_GASTAN: [u16; 5] = [400, 401, 403, 413, 429];
+
+pub(crate) fn idempotente(
+    almacen: &dyn Operaciones,
+    p: &Peticion,
+    log: &Log,
+    correr: impl FnOnce() -> Respuesta,
+) -> Respuesta {
+    if p.metodo != "POST" && p.metodo != "PATCH" {
+        return correr();
+    }
+    let Some(valor) = p.cabecera("idempotency-key") else { return correr() };
+    let Some(clave) = clave_valida(valor) else {
+        return Respuesta::texto("Idempotency-Key inválida").estado(400);
+    };
+    let autorizacion = p.cabecera("authorization").unwrap_or("");
+    let sesion = sesion::id_de_cookie(p.cabecera("cookie")).unwrap_or("");
+    let llave = hex(&sha256(&[autorizacion.as_bytes(), b"\n", sesion.as_bytes(), b"\n", clave.as_bytes()]));
+    let huella = hex(&sha256(&[p.metodo.as_bytes(), b" ", p.destino.as_bytes(), b"\n", &sha256(&[&p.cuerpo])]));
+    match almacen.reservar(&llave, &huella) {
+        Reserva::Nueva => {}
+        Reserva::EnCurso => return Respuesta::texto("la operación sigue en curso").estado(409),
+        Reserva::NoCabe => {
+            return Respuesta::texto("la primera respuesta no se pudo guardar; la operación no se repite").estado(409)
+        }
+        Reserva::OtraHuella => {
+            return Respuesta::texto("la Idempotency-Key ya se usó con otra petición").estado(422)
+        }
+        Reserva::Lleno => {
+            return Respuesta::texto("sin lugar para más operaciones").estado(503).cabecera("Retry-After", "60")
+        }
+        Reserva::Hecha(g) => {
+            let mut r = Respuesta { estado: g.estado, tipo: g.tipo, cuerpo: g.cuerpo, extra: g.extra };
+            r.extra.push(("Idempotent-Replayed".into(), "true".into()));
+            return r;
+        }
+    }
+    let mut pendiente = Pendiente { almacen, llave: &llave, hecha: false };
+    let r = correr();
+    let desenlace = if r.estado >= 500 || NO_GASTAN.contains(&r.estado) {
+        Desenlace::Libre
+    } else if r.cuerpo.len() > TOPE_GUARDADA {
+        log.escribir(Nivel::Aviso, "una respuesta de {} octetos a {} {} no se guarda: pasa de 1 MiB",
+                     &[&r.cuerpo.len().to_string(), &p.metodo, p.camino()]);
+        Desenlace::NoCabe
+    } else {
+        Desenlace::Guardada(Guardada {
+            estado: r.estado,
+            tipo: r.tipo.clone(),
+            cuerpo: r.cuerpo.clone(),
+            extra: r.extra.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("set-cookie")).cloned().collect(),
+        })
+    };
+    almacen.terminar(&llave, desenlace);
+    pendiente.hecha = true;
+    r
+}
+
+fn clave_valida(valor: &str) -> Option<&str> {
+    let clave = valor.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(valor);
+    let buena = (1..=255).contains(&clave.len())
+        && clave.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b));
+    buena.then_some(clave)
+}

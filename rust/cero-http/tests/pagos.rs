@@ -1,0 +1,503 @@
+use std::io::{BufReader, Cursor, ErrorKind};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use cero_http::cripto::{de_hex, hex, hmac_sha256, iguales, sha256};
+use cero_http::pagos::{Desenlace, Guardada, Reserva};
+use cero_http::{json, peticion, servidor, Fallo, Firma, Memoria, Operaciones, Peticion, Respuesta, Servidor};
+
+const SECRETO: &str = "un-secreto-de-prueba-largo";
+
+fn ahora() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+fn peticion(metodo: &str, destino: &str, cabeceras: &[(&str, &str)], cuerpo: &[u8]) -> Peticion {
+    let mut todas: Vec<(String, String)> = vec![("host".into(), "x".into())];
+    todas.extend(cabeceras.iter().map(|(n, v)| (n.to_ascii_lowercase(), v.to_string())));
+    Peticion {
+        metodo: metodo.into(),
+        destino: destino.into(),
+        version: "HTTP/1.1".into(),
+        cabeceras: todas.into_iter().collect(),
+        cuerpo: cuerpo.to_vec(),
+    }
+}
+
+fn firmar(t: u64, cuerpo: &[u8]) -> String {
+    format!("t={t},v1={}", Firma::nueva(SECRETO).firmar(t, cuerpo))
+}
+
+struct Prueba {
+    s: Servidor,
+    avisos: Arc<AtomicU32>,
+    cobros: Arc<AtomicU32>,
+}
+
+fn prueba_con(firma: Firma, almacen: Option<Arc<dyn Operaciones>>) -> Prueba {
+    let avisos = Arc::new(AtomicU32::new(0));
+    let cobros = Arc::new(AtomicU32::new(0));
+    let (a, b) = (Arc::clone(&avisos), Arc::clone(&cobros));
+    let s = servidor()
+        .aviso("/aviso", firma, move |c| {
+            let e = c.cuerpo_json()?;
+            if e.get("tipo").and_then(|t| t.texto()) == Some("falla") {
+                return Err(Fallo::nuevo(500, "falla"));
+            }
+            if e.get("tipo").and_then(|t| t.texto()) == Some("panico") {
+                panic!("pánico pedido");
+            }
+            a.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"id": e.get("id").and_then(|i| i.texto()).unwrap_or("")}))
+        })
+        .post("/cobro", move |c| {
+            let p = c.cuerpo_json()?;
+            let n = b.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some(ms) = p.get("espera").and_then(|e| e.entero()) {
+                thread::sleep(Duration::from_millis(ms as u64));
+            }
+            if p.get("falla").and_then(|f| f.bool()) == Some(true) {
+                return Err(Fallo::nuevo(500, "falla"));
+            }
+            if let Some(n) = p.get("grande").and_then(|g| g.entero()) {
+                return Ok(Respuesta::texto("x".repeat(n as usize)));
+            }
+            Ok(Respuesta::json(json!({"cobro": n})).cabecera("Set-Cookie", "otra=1").cabecera("X-Cobro", "si"))
+        })
+        .get("/cobro", |_| "lista")
+        .csrf(&["/cobro"]);
+    let s = match almacen {
+        Some(a) => s.idempotente_en(a),
+        None => s.idempotente(),
+    };
+    Prueba { s, avisos, cobros }
+}
+
+fn prueba() -> Prueba {
+    prueba_con(Firma::nueva(SECRETO), None)
+}
+
+impl Prueba {
+    fn avisar(&self, cuerpo: &[u8], firma: &str) -> Respuesta {
+        let p = peticion("POST", "/aviso", &[("Content-Type", "application/json"), ("Firma", firma)], cuerpo);
+        self.s.responder(&p, "x")
+    }
+
+    fn cobrar(&self, clave: Option<&str>, cuerpo: &str, identidad: &str) -> Respuesta {
+        let mut h = vec![("Content-Type", "application/json"), ("Authorization", identidad)];
+        if let Some(k) = clave {
+            h.push(("Idempotency-Key", k));
+        }
+        self.s.responder(&peticion("POST", "/cobro", &h, cuerpo.as_bytes()), "x")
+    }
+
+    fn avisos(&self) -> u32 {
+        self.avisos.load(Ordering::SeqCst)
+    }
+
+    fn cobros(&self) -> u32 {
+        self.cobros.load(Ordering::SeqCst)
+    }
+}
+
+fn cabecera<'r>(r: &'r Respuesta, nombre: &str) -> Option<&'r str> {
+    r.extra.iter().find(|(n, _)| n.eq_ignore_ascii_case(nombre)).map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn sha256_da_los_vectores_de_fips_180_4() {
+    assert_eq!(hex(&sha256(&[b""])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    assert_eq!(hex(&sha256(&[b"abc"])), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(
+        hex(&sha256(&[b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"])),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+    let millon = vec![b'a'; 1_000_000];
+    assert_eq!(hex(&sha256(&[&millon])), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    assert_eq!(sha256(&[b"ab", b"c"]), sha256(&[b"abc"]));
+}
+
+#[test]
+fn hmac_sha256_da_los_vectores_del_rfc_4231() {
+    let casos: [(Vec<u8>, &[u8], &str); 5] = [
+        (vec![0x0b; 20], b"Hi There", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
+        (b"Jefe".to_vec(), b"what do ya want for nothing?", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"),
+        (vec![0xaa; 20], &[0xdd; 50], "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"),
+        (vec![0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First",
+         "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"),
+        (vec![0xaa; 131],
+         b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.",
+         "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2"),
+    ];
+    for (clave, datos, esperado) in casos {
+        assert_eq!(hex(&hmac_sha256(&clave, &[datos])), esperado);
+    }
+}
+
+#[test]
+fn pag_001_un_aviso_firmado_y_vigente_ejecuta_la_accion_una_vez() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_1","tipo":"pago.aprobado"}"#;
+    let r = p.avisar(cuerpo, &firmar(ahora(), cuerpo));
+    assert_eq!((r.estado, p.avisos()), (200, 1), "PAG-001");
+    assert_eq!(String::from_utf8_lossy(&r.cuerpo), r#"{"id":"evt_1"}"#, "PAG-001");
+    let mala = p.avisar(cuerpo, &format!("t={},v1={}", ahora(), "0".repeat(64)));
+    assert_eq!((mala.estado, p.avisos()), (401, 1), "PAG-001: la acción no ve avisos falsos");
+}
+
+#[test]
+fn pag_002_la_firma_es_sobre_el_cuerpo_crudo() {
+    let p = prueba();
+    let cuerpo = "{\n  \"tipo\" : \"pago.aprobado\",\t\"nota\":\"cami\\u00f3n\",   \"id\":\"evt_2\"  }\n".as_bytes();
+    assert_eq!(p.avisar(cuerpo, &firmar(ahora(), cuerpo)).estado, 200, "PAG-002");
+}
+
+#[test]
+fn pag_003_un_cuerpo_en_trozos_verifica_igual() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_3","tipo":"pago.aprobado"}"#;
+    let (a, b) = cuerpo.split_at(10);
+    let crudo = format!(
+        "POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: {}\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+        firmar(ahora(), cuerpo), a.len(), String::from_utf8_lossy(a), b.len(), String::from_utf8_lossy(b)
+    );
+    let leida = peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 1 << 20).unwrap();
+    assert_eq!(p.s.responder(&leida, "x").estado, 200, "PAG-003");
+}
+
+#[test]
+fn pag_004_sin_firma_o_ilegible_es_400() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_4","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    let buena = Firma::nueva(SECRETO).firmar(t, cuerpo);
+    let sin = p.s.responder(&peticion("POST", "/aviso", &[], cuerpo), "x");
+    assert_eq!(sin.estado, 400, "PAG-004: sin cabecera");
+    for valor in ["basura".to_string(), format!("v1={buena}"), format!("t={t}"), format!("t={t},v0={buena}"),
+                  format!("t={t}a,v1={buena}"), format!("t=+{t},v1={buena}"), format!("t={t},v1={buena}, t={t},v1={buena}")] {
+        assert_eq!(p.avisar(cuerpo, &valor).estado, 400, "PAG-004: {valor}");
+    }
+    assert_eq!(p.avisos(), 0, "PAG-004");
+}
+
+#[test]
+fn pag_005_firma_que_no_coincide_es_401_con_www_authenticate() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_5","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    let r = p.avisar(cuerpo, &format!("t={t},v1={}", "ab".repeat(32)));
+    assert_eq!((r.estado, cabecera(&r, "WWW-Authenticate")), (401, Some("Firma")), "PAG-005");
+    let alterado = br#"{"id":"evt_5","tipo":"pago.aprobadO"}"#;
+    assert_eq!(p.avisar(alterado, &firmar(t, cuerpo)).estado, 401, "PAG-005: un octeto");
+    assert_eq!(p.avisos(), 0, "PAG-005");
+}
+
+#[test]
+fn pag_006_basta_un_v1_y_v0_no_cuenta() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_6","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    let buena = Firma::nueva(SECRETO).firmar(t, cuerpo);
+    assert_eq!(p.avisar(cuerpo, &format!("t={t},v0={buena}")).estado, 400, "PAG-006: v0 solo no vale");
+    assert_eq!(p.avisar(cuerpo, &format!("t={t},v1={},v0={buena},v1={buena}", "0".repeat(64))).estado, 200, "PAG-006");
+}
+
+#[test]
+fn pag_007_la_comparacion_es_sobre_los_octetos_y_de_tiempo_constante() {
+    assert!(iguales(b"abc", b"abc") && !iguales(b"abc", b"abd") && !iguales(b"abc", b"ab"), "PAG-007");
+    assert_eq!(de_hex("aBcD"), Some(vec![0xab, 0xcd]), "PAG-007");
+    assert_eq!(de_hex("abc"), None, "PAG-007");
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_7","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    let mayusculas = Firma::nueva(SECRETO).firmar(t, cuerpo).to_uppercase();
+    assert_eq!(p.avisar(cuerpo, &format!("t={t},v1={mayusculas}")).estado, 200, "PAG-007: el hexadecimal se decodifica");
+}
+
+#[test]
+fn pag_008_la_tolerancia_vale_hacia_atras_y_hacia_delante_y_se_configura() {
+    let p = prueba();
+    for (desvio, esperado) in [(-600i64, 401), (600, 401), (-240, 200), (240, 200)] {
+        let cuerpo = format!(r#"{{"id":"evt_8{desvio}","tipo":"pago.aprobado"}}"#);
+        let t = (ahora() as i64 + desvio) as u64;
+        assert_eq!(p.avisar(cuerpo.as_bytes(), &firmar(t, cuerpo.as_bytes())).estado, esperado, "PAG-008: {desvio} s");
+    }
+    let corta = prueba_con(Firma::nueva(SECRETO).tolerancia(Duration::from_secs(10)), None);
+    let cuerpo = br#"{"id":"evt_8c","tipo":"pago.aprobado"}"#;
+    assert_eq!(corta.avisar(cuerpo, &firmar(ahora() - 60, cuerpo)).estado, 401, "PAG-008: configurable");
+}
+
+#[test]
+fn pag_009_el_mismo_aviso_repetido_no_ejecuta_la_accion_otra_vez() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_9","tipo":"pago.aprobado"}"#;
+    let firma = firmar(ahora(), cuerpo);
+    assert_eq!(p.avisar(cuerpo, &firma).estado, 200, "PAG-009");
+    assert!((200..300).contains(&p.avisar(cuerpo, &firma).estado), "PAG-009");
+    assert_eq!(p.avisos(), 1, "PAG-009");
+}
+
+#[test]
+fn pag_010_la_memoria_de_avisos_olvida_lo_que_supera_la_tolerancia() {
+    let p = prueba_con(Firma::nueva(SECRETO).tolerancia(Duration::from_secs(1)), None);
+    let cuerpo = br#"{"id":"evt_10","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    assert_eq!(p.avisar(cuerpo, &firmar(t, cuerpo)).estado, 200, "PAG-010");
+    thread::sleep(Duration::from_millis(2100));
+    assert_eq!(p.avisar(cuerpo, &firmar(t, cuerpo)).estado, 401, "PAG-010: ya es viejo, no hace falta recordarlo");
+    let otro = br#"{"id":"evt_10b","tipo":"pago.aprobado"}"#;
+    assert_eq!(p.avisar(otro, &firmar(ahora(), otro)).estado, 200, "PAG-010");
+    assert_eq!(p.avisos(), 2, "PAG-010");
+}
+
+#[test]
+fn pag_011_un_cuerpo_de_mas_de_1_mib_es_413_sin_leerlo() {
+    let p = prueba();
+    let grande = vec![b'a'; (1 << 20) + 1];
+    assert_eq!(p.avisar(&grande, &firmar(ahora(), &grande)).estado, 413, "PAG-011");
+    let crudo = format!("POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: t=1,v1=00\r\nContent-Length: {}\r\n\r\n", (1 << 20) + 1);
+    let leida = peticion::leer_con_tope(&mut BufReader::new(Cursor::new(crudo.into_bytes())), |q| {
+        if q.camino() == "/aviso" { 1 << 20 } else { 10 << 20 }
+    });
+    assert_eq!(leida.unwrap_err().estado(), 413, "PAG-011: sin esperar el cuerpo");
+}
+
+#[test]
+fn pag_012_firmado_pero_no_json_es_400() {
+    let p = prueba();
+    let cuerpo = b"tipo=pago.aprobado&id=1";
+    assert_eq!(p.avisar(cuerpo, &firmar(ahora(), cuerpo)).estado, 400, "PAG-012");
+    assert_eq!(p.avisos(), 0, "PAG-012");
+}
+
+#[test]
+fn pag_013_si_la_accion_falla_es_500_y_el_reintento_la_ejecuta() {
+    let p = prueba();
+    for tipo in ["falla", "panico"] {
+        let cuerpo = format!(r#"{{"id":"evt_13","tipo":"{tipo}"}}"#);
+        let firma = firmar(ahora(), cuerpo.as_bytes());
+        assert_eq!(p.avisar(cuerpo.as_bytes(), &firma).estado, 500, "PAG-013: {tipo}");
+        assert_eq!(p.avisar(cuerpo.as_bytes(), &firma).estado, 500, "PAG-013: {tipo}, el reintento vuelve a ejecutarla");
+    }
+}
+
+#[test]
+fn pag_014_un_aviso_no_pide_csrf_ni_abre_sesion() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_14","tipo":"pago.aprobado"}"#;
+    let r = p.avisar(cuerpo, &firmar(ahora(), cuerpo));
+    assert_eq!(r.estado, 200, "PAG-014: CSRF está activo y el aviso no lo pide");
+    assert!(cabecera(&r, "Set-Cookie").is_none(), "PAG-014");
+}
+
+#[test]
+fn pag_015_un_secreto_corto_falla_al_arrancar() {
+    for secreto in ["", "quince-octetos!"] {
+        let e = servidor().aviso("/aviso", secreto, |_| "ok").puerto(47990).escuchar().unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput, "PAG-015");
+        assert!(!e.to_string().contains("quince"), "PAG-015 y PAG-029: el mensaje no lleva el secreto");
+    }
+}
+
+#[test]
+fn pag_016_los_401_no_dan_pistas() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_16","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    let esperada = Firma::nueva(SECRETO).firmar(t, cuerpo);
+    let por_firma = p.avisar(cuerpo, &format!("t={t},v1={}", "0".repeat(64)));
+    let por_tiempo = p.avisar(cuerpo, &firmar(t - 600, cuerpo));
+    assert_eq!((por_firma.estado, por_tiempo.estado), (401, 401), "PAG-016");
+    assert_eq!(por_firma.cuerpo, por_tiempo.cuerpo, "PAG-016");
+    for r in [&por_firma, &por_tiempo] {
+        let todo = format!("{} {:?}", String::from_utf8_lossy(&r.cuerpo), r.extra);
+        assert!(!todo.contains(&esperada) && !todo.contains(SECRETO), "PAG-016");
+    }
+}
+
+#[test]
+fn pag_017_en_get_la_clave_se_ignora() {
+    let p = prueba();
+    let r = p.s.responder(&peticion("GET", "/cobro", &[("Idempotency-Key", "no vale")], b""), "x");
+    assert_eq!(r.estado, 200, "PAG-017");
+}
+
+#[test]
+fn pag_018_sin_clave_la_accion_corre_cada_vez() {
+    let p = prueba();
+    assert_eq!(p.cobrar(None, "{}", "a").estado, 200, "PAG-018");
+    assert_eq!(p.cobrar(None, "{}", "a").estado, 200, "PAG-018");
+    assert_eq!(p.cobros(), 2, "PAG-018");
+}
+
+#[test]
+fn pag_019_la_clave_tiene_forma_y_las_comillas_no_cuentan() {
+    let p = prueba();
+    let larga = "a".repeat(256);
+    for mala in ["", larga.as_str(), "a b", "añ", "a/b", "uno, dos"] {
+        assert_eq!(p.cobrar(Some(mala), "{}", "a").estado, 400, "PAG-019: {mala:?}");
+    }
+    assert_eq!(p.cobros(), 0, "PAG-019");
+    assert_eq!(p.cobrar(Some(&"b".repeat(255)), "{}", "a").estado, 200, "PAG-019");
+    assert_eq!(p.cobrar(Some("\"k-19:a_b.c\""), "{}", "a").estado, 200, "PAG-019");
+    let r = p.cobrar(Some("k-19:a_b.c"), "{}", "a");
+    assert_eq!(cabecera(&r, "Idempotent-Replayed"), Some("true"), "PAG-019: entre comillas es la misma clave");
+}
+
+#[test]
+fn pag_020_la_repeticion_recibe_la_primera_respuesta() {
+    let p = prueba();
+    let a = p.cobrar(Some("k-20"), r#"{"monto":20}"#, "a");
+    let b = p.cobrar(Some("k-20"), r#"{"monto":20}"#, "a");
+    assert_eq!((a.estado, b.estado, p.cobros()), (200, 200, 1), "PAG-020");
+    assert_eq!((&a.cuerpo, &a.tipo), (&b.cuerpo, &b.tipo), "PAG-020");
+    assert!(cabecera(&a, "Idempotent-Replayed").is_none(), "PAG-020");
+    assert_eq!(cabecera(&b, "Idempotent-Replayed"), Some("true"), "PAG-020");
+    assert_eq!(cabecera(&b, "X-Cobro"), Some("si"), "PAG-020");
+    assert!(cabecera(&b, "Set-Cookie").is_none(), "PAG-020: no se repite una cookie");
+}
+
+#[test]
+fn pag_021_otra_huella_es_422_sin_tocar_lo_guardado() {
+    let p = prueba();
+    let a = p.cobrar(Some("k-21"), r#"{"monto":30}"#, "a");
+    assert_eq!(p.cobrar(Some("k-21"), r#"{"monto":31}"#, "a").estado, 422, "PAG-021");
+    let c = p.cobrar(Some("k-21"), r#"{"monto":30}"#, "a");
+    assert_eq!((c.estado, &c.cuerpo, p.cobros()), (200, &a.cuerpo, 1), "PAG-021");
+    let otro_camino = p.s.responder(
+        &peticion("POST", "/cobro?x=1", &[("Authorization", "a"), ("Idempotency-Key", "k-21")], br#"{"monto":30}"#),
+        "x",
+    );
+    assert_eq!(otro_camino.estado, 422, "PAG-021: la consulta es parte de la huella");
+}
+
+#[test]
+fn pag_022_la_misma_clave_en_curso_es_409() {
+    let p = Arc::new(prueba());
+    let q = Arc::clone(&p);
+    let primera = thread::spawn(move || q.cobrar(Some("k-22"), r#"{"espera":600}"#, "a").estado);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(p.cobrar(Some("k-22"), r#"{"espera":600}"#, "a").estado, 409, "PAG-022");
+    assert_eq!(primera.join().unwrap(), 200, "PAG-022");
+    let despues = p.cobrar(Some("k-22"), r#"{"espera":600}"#, "a");
+    assert_eq!(cabecera(&despues, "Idempotent-Replayed"), Some("true"), "PAG-022");
+    assert_eq!(p.cobros(), 1, "PAG-022");
+}
+
+#[test]
+fn pag_023_la_clave_vale_dentro_de_la_identidad() {
+    let p = prueba();
+    let a = p.cobrar(Some("k-23"), "{}", "Bearer a");
+    let b = p.cobrar(Some("k-23"), "{}", "Bearer b");
+    assert_ne!(a.cuerpo, b.cuerpo, "PAG-023");
+    assert!(cabecera(&b, "Idempotent-Replayed").is_none(), "PAG-023");
+    let con_sesion = p.s.responder(
+        &peticion("POST", "/cobro", &[("Authorization", "Bearer a"), ("Cookie", "cero_sid=otra"), ("Idempotency-Key", "k-23")], b"{}"),
+        "x",
+    );
+    assert!(cabecera(&con_sesion, "Idempotent-Replayed").is_none(), "PAG-023: la cookie de sesión también cuenta");
+    assert_eq!(p.cobros(), 3, "PAG-023");
+}
+
+#[test]
+fn pag_024_un_5xx_libera_la_clave_y_un_rechazo_no_la_gasta() {
+    let p = prueba();
+    assert_eq!(p.cobrar(Some("k-24"), r#"{"falla":true}"#, "a").estado, 500, "PAG-024");
+    assert_eq!(p.cobrar(Some("k-24"), r#"{"falla":true}"#, "a").estado, 500, "PAG-024");
+    assert_eq!(p.cobros(), 2, "PAG-024");
+    assert_eq!(p.cobrar(Some("k-24b"), "{roto", "a").estado, 400, "PAG-024");
+    assert_eq!(p.cobrar(Some("k-24b"), "{}", "a").estado, 200, "PAG-024: el 400 no gastó la clave");
+}
+
+#[test]
+fn pag_025_lo_guardado_dura_lo_que_dice_la_retencion() {
+    let m = Memoria::nueva(10, 1 << 20, Duration::from_millis(100));
+    let g = Guardada { estado: 200, tipo: "text/plain".into(), cuerpo: b"uno".to_vec(), extra: Vec::new() };
+    assert_eq!(m.reservar("k", "h"), Reserva::Nueva, "PAG-025");
+    m.terminar("k", Desenlace::Guardada(g.clone()));
+    assert_eq!(m.reservar("k", "h"), Reserva::Hecha(g), "PAG-025");
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(m.reservar("k", "h"), Reserva::Nueva, "PAG-025: vencida, la clave es nueva");
+}
+
+struct Compartido {
+    dentro: Memoria,
+    llamadas: Mutex<Vec<&'static str>>,
+}
+
+impl Operaciones for Compartido {
+    fn reservar(&self, llave: &str, huella: &str) -> Reserva {
+        self.llamadas.lock().unwrap().push("reservar");
+        self.dentro.reservar(llave, huella)
+    }
+
+    fn terminar(&self, llave: &str, desenlace: Desenlace) {
+        self.llamadas.lock().unwrap().push("terminar");
+        self.dentro.terminar(llave, desenlace)
+    }
+}
+
+#[test]
+fn pag_026_el_almacen_se_puede_cambiar() {
+    let almacen = Arc::new(Compartido { dentro: Memoria::default(), llamadas: Mutex::new(Vec::new()) });
+    let p = prueba_con(Firma::nueva(SECRETO), Some(almacen.clone()));
+    p.cobrar(Some("k-26"), "{}", "a");
+    let r = p.cobrar(Some("k-26"), "{}", "a");
+    assert_eq!(cabecera(&r, "Idempotent-Replayed"), Some("true"), "PAG-026");
+    assert_eq!(*almacen.llamadas.lock().unwrap(), ["reservar", "terminar", "reservar"], "PAG-026");
+}
+
+#[test]
+fn pag_027_lleno_es_503_con_retry_after_y_no_olvida_claves_vivas() {
+    let p = prueba_con(Firma::nueva(SECRETO), Some(Arc::new(Memoria::nueva(1, 1 << 20, Duration::from_secs(60)))));
+    assert_eq!(p.cobrar(Some("k-27"), "{}", "a").estado, 200, "PAG-027");
+    let lleno = p.cobrar(Some("k-27b"), "{}", "a");
+    assert_eq!((lleno.estado, cabecera(&lleno, "Retry-After").is_some()), (503, true), "PAG-027");
+    let vieja = p.cobrar(Some("k-27"), "{}", "a");
+    assert_eq!(cabecera(&vieja, "Idempotent-Replayed"), Some("true"), "PAG-027: la clave viva sigue");
+    let m = Memoria::nueva(10, 4, Duration::from_secs(60));
+    m.reservar("a", "h");
+    m.terminar("a", Desenlace::Guardada(Guardada { estado: 200, tipo: "t".into(), cuerpo: b"cinco".to_vec(), extra: Vec::new() }));
+    assert_eq!(m.reservar("b", "h"), Reserva::Lleno, "PAG-027: tope de octetos");
+}
+
+#[test]
+fn pag_028_ni_firmas_ni_credenciales_ni_cuerpos_van_al_log() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_28","tipo":"falla","tarjeta":"tok_secreto"}"#;
+    let firma = firmar(ahora(), cuerpo);
+    p.avisar(cuerpo, &firma);
+    p.cobrar(Some("k-28"), r#"{"falla":true,"dato":"privado"}"#, "Bearer credencial");
+    let log = p.s.log().lineas().join("\n");
+    for nada in [firma.as_str(), "tok_secreto", "privado", "credencial", "k-28"] {
+        assert!(!log.contains(nada), "PAG-028: {nada} en el log");
+    }
+}
+
+#[test]
+fn pag_029_el_secreto_no_aparece_en_ninguna_respuesta_ni_en_el_log() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_29","tipo":"falla"}"#;
+    let mut vistos = String::new();
+    for firma in [firmar(ahora(), cuerpo), "basura".into(), format!("t={},v1=00", ahora())] {
+        let r = p.avisar(cuerpo, &firma);
+        vistos.push_str(&format!("{} {:?}", String::from_utf8_lossy(&r.cuerpo), r.extra));
+    }
+    vistos.push_str(&p.s.log().lineas().join("\n"));
+    assert!(!vistos.contains(SECRETO), "PAG-029");
+}
+
+#[test]
+fn pag_030_una_respuesta_que_no_cabe_se_entrega_y_la_clave_queda_usada() {
+    let p = prueba();
+    let grande = format!(r#"{{"grande":{}}}"#, (1 << 20) + 1);
+    let a = p.cobrar(Some("k-30"), &grande, "a");
+    assert_eq!((a.estado, a.cuerpo.len()), (200, (1 << 20) + 1), "PAG-030: se entrega igual");
+    let b = p.cobrar(Some("k-30"), &grande, "a");
+    assert_eq!((b.estado, p.cobros()), (409, 1), "PAG-030: no se ejecuta otra vez");
+    assert!(b.cuerpo.len() < 200, "PAG-030: cuerpo breve");
+    let log = p.s.log().lineas().join("\n");
+    assert!(log.contains("no se guarda") && !log.contains("k-30"), "PAG-030: aviso en el log, sin la clave");
+}

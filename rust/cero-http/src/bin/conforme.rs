@@ -1,8 +1,13 @@
 use std::env;
 use std::io::{self, Error, ErrorKind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
-use cero_http::{servidor, Contexto, Plazos, Respuesta};
+use cero_http::{json, servidor, Contexto, Fallo, Plazos, Respuesta};
+
+const SECRETO: &str = "cero-conformidad-pagos-no-es-un-secreto";
 
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
@@ -16,12 +21,37 @@ fn main() -> io::Result<()> {
         }
     };
     let eco = |c: &Contexto| Respuesta { cuerpo: c.peticion.cuerpo.clone(), ..Respuesta::texto("") };
+    let avisos = Arc::new(AtomicU64::new(0));
+    let cobros = Arc::new(AtomicU64::new(0));
+    let (a, b, ca, cb) = (Arc::clone(&avisos), Arc::clone(&cobros), Arc::clone(&avisos), Arc::clone(&cobros));
     let conforme = servidor()
         .get("/", |_| "cero, conforme\n")
         .get("/eco", eco)
         .post("/eco", eco)
         .get("/grande", |_| "x".repeat(1 << 20))
         .get("/descarga", |_| "x".repeat(32 << 20))
+        .aviso("/pagos/aviso", SECRETO, move |c| {
+            let evento = c.cuerpo_json()?;
+            if evento.get("tipo").and_then(|t| t.texto()) == Some("falla") {
+                return Err(Fallo::nuevo(500, "el aviso pidió fallar"));
+            }
+            a.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"id": evento.get("id").and_then(|i| i.texto()).unwrap_or("")}))
+        })
+        .post("/pagos/cobro", move |c| {
+            let pedido = c.cuerpo_json()?;
+            let n = b.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some(ms) = pedido.get("espera").and_then(|e| e.entero()) {
+                thread::sleep(Duration::from_millis(ms.clamp(0, 5000) as u64));
+            }
+            if pedido.get("falla").and_then(|f| f.bool()) == Some(true) {
+                return Err(Fallo::nuevo(500, "el cobro pidió fallar"));
+            }
+            Ok(json!({"cobro": n, "monto": pedido.get("monto").and_then(|m| m.numero())}))
+        })
+        .get("/pagos/cuenta", move |_| json!({"avisos": ca.load(Ordering::SeqCst), "cobros": cb.load(Ordering::SeqCst)}))
+        .csrf(&["/eco", "/pagos/cobro"])
+        .idempotente()
         .plazos(plazos);
     match puerto {
         None => conforme.escuchar(),

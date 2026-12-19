@@ -56,12 +56,17 @@ impl Peticion {
 }
 
 pub fn leer<R: BufRead>(lector: &mut R, max_cuerpo: usize) -> Result<Peticion, Rechazo> {
+    leer_con_tope(lector, |_| max_cuerpo)
+}
+
+pub fn leer_con_tope<R: BufRead>(lector: &mut R, tope: impl Fn(&Peticion) -> usize) -> Result<Peticion, Rechazo> {
     let inicial = linea(lector)?;
     let (metodo, destino, version) = partir_linea_inicial(&inicial)?;
     let cabeceras = leer_cabeceras(lector)?;
     comprobar_host(&version, &cabeceras)?;
-    let cuerpo = leer_cuerpo(lector, &cabeceras, max_cuerpo)?;
-    Ok(Peticion { metodo, destino, version, cabeceras, cuerpo })
+    let mut p = Peticion { metodo, destino, version, cabeceras, cuerpo: Vec::new() };
+    p.cuerpo = leer_cuerpo(lector, &p.cabeceras, tope(&p))?;
+    Ok(p)
 }
 
 fn linea<R: BufRead>(lector: &mut R) -> Result<String, Rechazo> {

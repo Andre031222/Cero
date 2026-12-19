@@ -1,5 +1,6 @@
 use crate::contexto::{Contexto, Respuesta};
 use crate::fallo::{EnRespuesta, Fallo};
+use crate::pagos::{self, Aviso, Firma, Memoria, Operaciones};
 use crate::observabilidad::{self, Log, Metricas, Nivel, Salud, SIN_RUTA};
 use crate::http2;
 use crate::json;
@@ -48,6 +49,8 @@ pub struct Servidor {
     direccion: String,
     puerto: Option<u16>,
     mal_escritas: Vec<String>,
+    avisos: Vec<String>,
+    idempotencia: Option<Arc<dyn Operaciones>>,
 }
 
 pub fn servidor() -> Servidor {
@@ -77,6 +80,8 @@ pub fn servidor() -> Servidor {
         direccion: "127.0.0.1".into(),
         puerto: None,
         mal_escritas: Vec::new(),
+        avisos: Vec::new(),
+        idempotencia: None,
     }
 }
 
@@ -101,17 +106,48 @@ impl Servidor {
         self.atajo("PATCH", patron, f)
     }
 
-    fn atajo<R: EnRespuesta>(
+    pub fn aviso<R: EnRespuesta>(
         mut self,
+        camino: &str,
+        firma: impl Into<Firma>,
+        f: impl Fn(&Contexto) -> R + Send + Sync + 'static,
+    ) -> Servidor {
+        let firma = firma.into();
+        if !firma.valida() {
+            self.mal_escritas.push(format!(
+                "el aviso {camino} necesita un secreto de {} octetos o más y una cabecera con nombre",
+                pagos::SECRETO_MINIMO
+            ));
+            return self;
+        }
+        self.avisos.push(format!("POST {camino}"));
+        self.registrar("POST", camino, Aviso::nuevo(firma).envolver(f))
+    }
+
+    pub fn idempotente(self) -> Servidor {
+        self.idempotente_en(Arc::new(Memoria::default()))
+    }
+
+    pub fn idempotente_en(mut self, almacen: Arc<dyn Operaciones>) -> Servidor {
+        self.idempotencia = Some(almacen);
+        self
+    }
+
+    fn atajo<R: EnRespuesta>(
+        self,
         metodo: &str,
         patron: &str,
         f: impl Fn(&Contexto) -> R + Send + Sync + 'static,
     ) -> Servidor {
+        self.registrar(metodo, patron, Box::new(move |c| f(c).en_respuesta()))
+    }
+
+    fn registrar(mut self, metodo: &str, patron: &str, accion: Accion) -> Servidor {
         match Patron::nuevo(patron) {
             Ok(p) => {
                 let nombre = format!("{metodo} {patron}");
                 self.router.agregar(metodo, p, &nombre);
-                self.acciones.insert(nombre, Box::new(move |c| f(c).en_respuesta()));
+                self.acciones.insert(nombre, accion);
                 self
             }
             Err(motivo) => {
@@ -292,7 +328,7 @@ impl Servidor {
         let yo = &*yo;
         while lector.fill_buf().is_ok_and(|hay| !hay.is_empty()) {
             en_marcha.get_or_insert_with(EnMarcha::nueva);
-            match peticion::leer(&mut lector, limites.cuerpo) {
+            match peticion::leer_con_tope(&mut lector, |p| yo.tope(p)) {
                 Ok(p) => {
                     let r = yo.responder(&p, &cliente);
                     let parando = parada::pedida();
@@ -314,6 +350,17 @@ impl Servidor {
                     return;
                 }
             }
+        }
+    }
+
+    fn es_aviso(&self, nombre: &str) -> bool {
+        self.avisos.iter().any(|a| a == nombre)
+    }
+
+    fn tope(&self, p: &Peticion) -> usize {
+        match self.router.resolver(&p.metodo, p.camino()) {
+            Resolucion::Encontrada(nombre, _) if self.es_aviso(&nombre) => pagos::TOPE_AVISO.min(self.limites.cuerpo),
+            _ => self.limites.cuerpo,
         }
     }
 
@@ -419,7 +466,7 @@ impl Servidor {
             }
         };
 
-        if let Some(r) = self.corta_el_csrf(ctx) {
+        if let Some(r) = self.corta_el_csrf(ctx).filter(|_| !self.es_aviso(nombre)) {
             return r;
         }
         self.actuar(ctx, nombre, destino.patron)
@@ -448,9 +495,13 @@ impl Servidor {
             let fallo = Fallo::nuevo(500, &format!("la ruta {nombre} no tiene acción registrada"));
             return self.del_fallo(ctx, ruta, &fallo);
         };
-        match f(ctx) {
+        let correr = || match f(ctx) {
             Ok(r) => r,
             Err(fallo) => self.del_fallo(ctx, ruta, &fallo),
+        };
+        match &self.idempotencia {
+            Some(almacen) if !self.es_aviso(nombre) => pagos::idempotente(&**almacen, ctx.peticion, &self.log, correr),
+            _ => correr(),
         }
     }
 
@@ -551,10 +602,13 @@ fn razon(estado: u16) -> &'static str {
         204 => "No Content",
         302 => "Found",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         413 => "Content Too Large",
+        422 => "Unprocessable Content",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
