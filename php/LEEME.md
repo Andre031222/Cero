@@ -1206,23 +1206,36 @@ Para otro proveedor con el mismo formato: `aviso('/stripe', $secreto, $accion, c
 tolerancia.
 
 **`idempotente($claves = new MemoriaDeClaves())`** vale para todo `POST` y `PATCH` que traiga
-`Idempotency-Key`. La clave se guarda por identidad (`Authorization` y la cookie de sesión, aunque
-llegue en otro campo `Cookie`) con la huella de la petición (SHA-256 del método, el camino, la
+`Idempotency-Key`. La clave se guarda por identidad (`Authorization` y el valor de la cookie de sesión,
+aunque llegue en otro campo `Cookie`; las demás cookies no cuentan) con la huella de la petición (SHA-256 del método, el camino, la
 consulta y el SHA-256 del cuerpo, separados). La misma clave y huella recibe la primera respuesta con
 `Idempotent-Replayed: true`, sin `Set-Cookie`; otra huella, 422; en curso, 409. Toda respuesta de la
 acción menor que 500 gasta la clave durante 24 h, también un `Rechazo` que lanza la acción (un 402
-después de cobrar no cobra dos veces). Un 5xx o una excepción liberan la clave; lo que se rechaza
+después de cobrar no cobra dos veces) y lo que responde un `manejar()` a su excepción. Un 5xx, o una
+excepción que nadie maneja, libera la clave; lo que se rechaza
 antes de la acción (CSRF, limitador, tope, la propia clave mal formada) no la toca. Si la acción
-terminó y lo que falla es formar la respuesta (un `NAN` en el JSON), o la respuesta pasa de 1 MiB, la
+terminó y lo que falla es formar la respuesta (un `NAN` en el JSON, un estado 999), o la respuesta pasa de 1 MiB, la
 clave queda usada y la repetición recibe 409; lo segundo anota un `AVISO` en el registro sin la clave.
 
 | Almacén | Para qué |
 |---|---|
-| `MemoriaDeClaves(maximo: 100000, tope: 64 << 20)` | un proceso; lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
-| `TablaDeClaves($archivo, tabla: 'idempotencia')` | SQLite compartido entre procesos; «en curso» es un `INSERT OR IGNORE` dentro de `BEGIN IMMEDIATE` |
+| `MemoriaDeClaves(maximo: 100000, tope: 256 << 20)` | un proceso; cada clave en vuelo aparta 1 MiB y las cabeceras guardadas cuentan; lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
+| `TablaDeClaves($archivo, tabla: 'idempotencia')` | SQLite compartido entre procesos de una máquina; «en curso» se mira y se inserta dentro de un `BEGIN IMMEDIATE` |
 
-«En curso» vence al minuto, el plazo de una petición, para que una caída o un `SIGTERM` no dejen la clave tomada 24 h (una acción más larga puede repetirse desde otro proceso); la respuesta
-guardada dura 24 h desde que la acción terminó. En un proceso la acción bloquea el bucle, así que dos
+«En curso» no vence mientras viva el proceso que corre la acción, por lenta que sea. Una acción de PHP
+bloquea el bucle y no podría renovar un plazo, así que `TablaDeClaves` no usa plazo: cada almacén
+tiene bloqueado con `flock` un archivo `<archivo>-vivo-<id>` junto a la base, y el sistema lo suelta
+cuando el proceso muere, también con `SIGKILL`. Otro proceso que encuentra la marca prueba ese
+bloqueo: si sigue puesto responde 409, y si no, la toma. Por eso la base tiene que estar en un disco
+local, y esos archivos no se borran con el servidor en marcha; una caída deja el suyo, vacío.
+
+Un almacén propio implementa `Claves`: `tomar()` devuelve la reserva (un texto) si la clave es nueva,
+o `[huella, respuesta]` si ya estaba, con `null` de respuesta mientras sigue en curso. `guardar()` y
+`soltar()` reciben esa reserva y no hacen nada si la marca ya es de otra petición. Si el almacén
+falla antes de la acción, 503 con `Retry-After`; si falla después, la respuesta sale igual y el fallo
+queda en el registro.
+
+La respuesta guardada dura 24 h desde que la acción terminó. En un proceso la acción bloquea el bucle, así que dos
 peticiones con la misma clave se atienden una tras otra y la segunda recibe la repetición; el 409 de
 «en curso» se ve entre procesos que comparten una `TablaDeClaves`. `conforme.php` tiene CSRF
 encendido, con `/eco`, `/control` y `/pagos/cobro` exentas, y las rutas `/pagos/aviso`,

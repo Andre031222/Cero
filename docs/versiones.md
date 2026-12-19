@@ -224,6 +224,15 @@ recibe la repetición. Una primera versión corría cada acción en una `Fiber` 
 proceso, y costaba entre un 12 y un 15 % de caudal en cada petición; se quitó. `conforme.php`
 enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas.
 
+Revisión posterior: «en curso» ya no vence a los 60 s, que dejaba cobrar dos veces desde otro proceso
+con una acción lenta, y vale mientras viva el proceso que la puso. La interfaz `Claves` cambia:
+`tomar()` devuelve la reserva, y `guardar()` y `soltar()` la reciben y solo tocan la propia. Un 4xx
+de `manejar()` y un estado que no se puede enviar gastan la clave; antes la soltaban y el reintento
+volvía a cobrar. Un `PATCH` en el camino de un `aviso()` pasa por `idempotente()` y por CSRF. Un
+almacén caído es 503 antes de la acción y no tapa la respuesta después. `MemoriaDeClaves` admite
+256 MiB y cada clave en vuelo aparta 1 MiB. La tabla de `TablaDeClaves` tiene una columna más: una
+creada antes hay que borrarla.
+
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
 
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)

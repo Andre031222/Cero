@@ -369,17 +369,16 @@ function prueba_pag_024_un_5xx_libera_la_clave_y_lo_que_da_la_accion_la_gasta():
     $claves = new MemoriaDeClaves();
     $antes = con_cobros($cobros, $claves)->csrf(new Csrf());
     cobrar_a($antes, 'h', '{"monto":1}');
-    igual(null, $claves->tomar(hash('sha256', "Bearer a\n\nh"), 'x', microtime(true)), 'PAG-024: el 403 no tomó la clave');
+    cierto(is_string($claves->tomar(hash('sha256', "Bearer a\n\nh"), 'x', microtime(true))), 'PAG-024: el 403 no tomó la clave');
 }
 
 function prueba_pag_025_lo_guardado_dura_24_h(): void
 {
     $claves = new MemoriaDeClaves();
     $t = 1000.0;
-    igual(null, $claves->tomar('k', 'h', $t), 'PAG-025');
-    $claves->guardar('k', [200, [], 'uno'], $t + VIGENCIA);
+    $claves->guardar('k', $claves->tomar('k', 'h', $t), [200, [], 'uno'], $t + VIGENCIA);
     igual(['h', [200, [], 'uno']], $claves->tomar('k', 'h', $t + VIGENCIA - 1), 'PAG-025: dentro de las 24 h');
-    igual(null, $claves->tomar('k', 'h', $t + VIGENCIA + 2), 'PAG-025: después es nueva');
+    cierto(is_string($claves->tomar('k', 'h', $t + VIGENCIA + 2)), 'PAG-025: después es nueva');
 }
 
 function prueba_pag_026_el_almacen_en_tabla_vale_entre_instancias(): void
@@ -389,12 +388,13 @@ function prueba_pag_026_el_almacen_en_tabla_vale_entre_instancias(): void
     $a = new TablaDeClaves($archivo);
     $b = new TablaDeClaves($archivo);
     $t = microtime(true);
-    igual(null, $a->tomar('k', 'h', $t), 'PAG-026: insertar si no existe');
+    $reserva = $a->tomar('k', 'h', $t);
+    cierto(is_string($reserva), 'PAG-026: insertar si no existe');
     igual(['h', null], $b->tomar('k', 'h', $t), 'PAG-026: la otra instancia la ve en curso');
-    $a->guardar('k', [201, [['Content-Type', 'text/plain']], 'hecho'], $t + VIGENCIA);
+    $a->guardar('k', $reserva, [201, [['Content-Type', 'text/plain']], 'hecho'], $t + VIGENCIA);
     igual(['h', [201, [['Content-Type', 'text/plain']], 'hecho']], $b->tomar('k', 'h', $t), 'PAG-026: y la respuesta');
-    $a->soltar('k');
-    igual(null, $b->tomar('k', 'h', $t), 'PAG-026: soltada');
+    $a->soltar('j', $a->tomar('j', 'h', $t));
+    cierto(is_string($b->tomar('j', 'h', $t)), 'PAG-026: soltada');
     $cobros = 0;
     $servidor = con_cobros($cobros, new TablaDeClaves($archivo));
     cobrar_a($servidor, 'z', '{"monto":1}');
@@ -467,21 +467,79 @@ function prueba_pag_030_una_respuesta_de_mas_de_1_mib_no_se_guarda_y_la_clave_qu
     cierto(str_contains($log, 'no se guarda') && !str_contains($log, 'clave-grande'), "PAG-030: aviso en el log sin la clave: $log");
 }
 
-function prueba_pag_026_en_curso_vence_pronto_y_lo_vencido_no_se_repite(): void
+function tabla_de_prueba(): string
 {
     $archivo = tempnam(sys_get_temp_dir(), 'cero-claves-');
     register_shutdown_function(fn() => array_map(fn($f) => @unlink($f), [$archivo, "$archivo-wal", "$archivo-shm"]));
-    $tabla = new TablaDeClaves($archivo);
+    return $archivo;
+}
+
+function prueba_pag_026_en_curso_no_vence_mientras_la_accion_corre(): void
+{
     $t = 1000.0;
-    igual(null, $tabla->tomar('caida', 'h', $t), 'PAG-026');
-    igual(['h', null], $tabla->tomar('caida', 'h', $t + 30), 'PAG-026: en curso');
-    igual(null, $tabla->tomar('caida', 'h', $t + 3600), 'PAG-026: una caída no bloquea la clave 24 h');
-    $tabla->guardar('caida', [200, [], 'hecho'], $t + 3600 + VIGENCIA);
-    igual(['h', [200, [], 'hecho']], $tabla->tomar('caida', 'h', $t + 7200), 'PAG-025: guardada dura 24 h');
-    igual(null, $tabla->tomar('caida', 'h', $t + 3600 + VIGENCIA + 1), 'PAG-025: vencida no se repite aunque nadie la haya barrido');
     $memoria = new MemoriaDeClaves();
-    igual(null, $memoria->tomar('caida', 'h', $t), 'PAG-026');
-    igual(null, $memoria->tomar('caida', 'h', $t + 3600), 'PAG-026: también en memoria');
+    $memoria->tomar('lenta', 'h', $t);
+    igual(['h', null], $memoria->tomar('lenta', 'h', $t + 2 * VIGENCIA), 'PAG-026: en memoria vive hasta que la acción termina');
+    $archivo = tabla_de_prueba();
+    $a = new TablaDeClaves($archivo);
+    $b = new TablaDeClaves($archivo);
+    $a->tomar('lenta', 'h', $t);
+    igual(['h', null], $b->tomar('lenta', 'h', $t + 2 * VIGENCIA), 'PAG-026: en la tabla tampoco, mientras su proceso vive');
+}
+
+function prueba_pag_026_la_caida_de_un_proceso_suelta_su_marca(): void
+{
+    $archivo = tabla_de_prueba();
+    $cero = realpath(__DIR__ . '/../cero.php');
+    $codigo = "require '$cero'; \$tabla = new Cero\\TablaDeClaves('$archivo'); \$tabla->tomar('caida', 'h', 1000.0); posix_kill(getmypid(), 9);";
+    exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($codigo));
+    $huerfanos = glob("$archivo-vivo-*");
+    igual(1, count($huerfanos), 'PAG-026: el proceso caído dejó su archivo');
+    $tabla = new TablaDeClaves($archivo);
+    $reserva = $tabla->tomar('caida', 'h', 1000.0);
+    cierto(is_string($reserva), 'PAG-026: una caída no bloquea la clave 24 h');
+    $tabla->guardar('caida', $reserva, [200, [], 'hecho'], 1000.0 + VIGENCIA);
+    igual(['h', [200, [], 'hecho']], $tabla->tomar('caida', 'h', 7200.0), 'PAG-025: guardada dura 24 h');
+    cierto(is_string($tabla->tomar('caida', 'h', 1001.0 + VIGENCIA)), 'PAG-025: vencida no se repite aunque nadie la haya barrido');
+    array_map('unlink', $huerfanos);
+}
+
+function prueba_pag_026_un_tardio_no_toca_la_reserva_de_otro(): void
+{
+    $archivo = tabla_de_prueba();
+    $a = new TablaDeClaves($archivo);
+    $b = new TablaDeClaves($archivo);
+    $vieja = $a->tomar('k', 'h', 1000.0);
+    (new PDO("sqlite:$archivo"))->exec('DELETE FROM idempotencia');
+    $nueva = $b->tomar('k', 'h', 1000.0);
+    $a->guardar('k', $vieja, [200, [], 'de otro'], 1000.0 + VIGENCIA);
+    igual(['h', null], $b->tomar('k', 'h', 1000.0), 'PAG-026: guardar no pisa la reserva nueva');
+    $a->soltar('k', $vieja);
+    igual(['h', null], $b->tomar('k', 'h', 1000.0), 'PAG-026: soltar no la borra');
+    $b->guardar('k', $nueva, [201, [], 'suya'], 1000.0 + VIGENCIA);
+    igual(['h', [201, [], 'suya']], $a->tomar('k', 'h', 1000.0), 'PAG-026: la dueña sí guarda');
+    $memoria = new MemoriaDeClaves();
+    $vieja = $memoria->tomar('k', 'h', 1000.0);
+    $memoria->soltar('k', $vieja);
+    $nueva = $memoria->tomar('k', 'h', 1000.0);
+    $memoria->guardar('k', $vieja, [200, [], 'de otro'], 1000.0 + VIGENCIA);
+    $memoria->soltar('k', $vieja);
+    igual(['h', null], $memoria->tomar('k', 'h', 1000.0), 'PAG-026: en memoria tampoco');
+    $memoria->guardar('k', $nueva, [201, [], 'suya'], 1000.0 + VIGENCIA);
+    igual(['h', [201, [], 'suya']], $memoria->tomar('k', 'h', 1000.0), 'PAG-026');
+}
+
+function prueba_pag_027_en_vuelo_reserva_1_mib_y_las_cabeceras_cuentan(): void
+{
+    igual(256 << 20, (new ReflectionParameter([MemoriaDeClaves::class, '__construct'], 'tope'))->getDefaultValue(), 'PAG-027: 256 MiB');
+    igual(100000, (new ReflectionParameter([MemoriaDeClaves::class, '__construct'], 'maximo'))->getDefaultValue(), 'PAG-027: 100 000 claves');
+    $memoria = new MemoriaDeClaves(tope: 3 << 20);
+    $memoria->tomar('a', 'h', 1.0);
+    $memoria->tomar('b', 'h', 1.0);
+    lanza(Rechazo::class, fn() => $memoria->tomar('c', 'h', 1.0), 'PAG-027: cada clave en vuelo cuenta 1 MiB');
+    $memoria = new MemoriaDeClaves(tope: (2 << 20) + 1024);
+    $memoria->guardar('a', $memoria->tomar('a', 'h', 1.0), [200, [['X-Grande', str_repeat('x', 1 << 20)]], ''], 1.0 + VIGENCIA);
+    lanza(Rechazo::class, fn() => $memoria->tomar('b', 'h', 1.0), 'PAG-027: las cabeceras guardadas cuentan');
 }
 
 function prueba_pag_021_la_huella_no_confunde_camino_y_consulta(): void
@@ -536,4 +594,137 @@ function prueba_pag_033_set_cookie_no_se_guarda_ni_se_repite(): void
     igual('preferencia=1', cabecera(pedir($servidor, 'POST', '/galleta', [['Idempotency-Key', 'g']], ''), 'Set-Cookie'), 'PAG-033: la primera lo lleva');
     $r = pedir($servidor, 'POST', '/galleta', [['Idempotency-Key', 'g']], '');
     igual(['true', null], [cabecera($r, 'Idempotent-Replayed'), cabecera($r, 'Set-Cookie')], 'PAG-033: la repetición sale sin él');
+}
+
+function prueba_pag_023_solo_cuenta_el_valor_de_la_cookie_de_sesion(): void
+{
+    $cobros = 0;
+    $servidor = con_cobros($cobros);
+    $sesion = 'cero_sid=' . str_repeat('c', 64);
+    cobrar_a($servidor, 'k', '{"monto":1}', 'Bearer a', 'POST', [['Cookie', "tema=claro; $sesion"]]);
+    $r = cobrar_a($servidor, 'k', '{"monto":1}', 'Bearer a', 'POST', [['Cookie', "$sesion; idioma=es"], ['Cookie', 'otra=1']]);
+    igual('true', cabecera($r, 'Idempotent-Replayed'), 'PAG-023: otras cookies u otro orden no vuelven otra operación');
+    igual(1, $cobros, 'PAG-023');
+}
+
+function prueba_pag_032_un_patch_en_el_camino_de_un_aviso_pasa_por_idempotente_y_csrf(): void
+{
+    $hechos = [];
+    $cobros = 0;
+    $servidor = con_avisos($hechos)->idempotente()->patch('/aviso', function () use (&$cobros) {
+        return json(['cobro' => ++$cobros]);
+    });
+    pedir($servidor, 'PATCH', '/aviso', [['Idempotency-Key', 'p']], '{}');
+    igual('true', cabecera(pedir($servidor, 'PATCH', '/aviso', [['Idempotency-Key', 'p']], '{}'), 'Idempotent-Replayed'), 'PAG-032: el PATCH no es el aviso');
+    igual(1, $cobros, 'PAG-032: un cobro');
+    $csrf = con_avisos($hechos)->csrf(new Csrf())->patch('/aviso', fn() => 'cambiado');
+    igual(403, pedir($csrf, 'PATCH', '/aviso', [], '{}')->estado, 'PAG-032: el PATCH pide CSRF');
+    igual(200, avisar_a($csrf, evento_de_prueba())->estado, 'PAG-014: el aviso no');
+}
+
+function prueba_pag_009_un_duplicado_mientras_corre_es_409_y_solo_un_2xx_lo_marca(): void
+{
+    $cuerpo = evento_de_prueba();
+    $firma = firmar($cuerpo);
+    $dentro = [];
+    $veces = 0;
+    $servidor = null;
+    $servidor = servidor()->registro(fn() => null)->aviso('/aviso', SECRETO_PRUEBA, function () use (&$servidor, &$dentro, &$veces, $cuerpo, $firma) {
+        $vez = ++$veces;
+        if ($vez === 1) {
+            sleep(1);
+            $dentro[] = avisar_a($servidor, $cuerpo, $firma)->estado;
+            sleep(1);
+            $dentro[] = avisar_a($servidor, evento_de_prueba())->estado;
+            $dentro[] = avisar_a($servidor, $cuerpo, $firma)->estado;
+        }
+        return new Respuesta($vez === 1 ? 503 : 200);
+    });
+    igual(500, avisar_a($servidor, $cuerpo, $firma)->estado, 'PAG-009: un 5xx propio');
+    igual([409, 200, 409], $dentro, 'PAG-009: el duplicado en curso es 409 aunque pase el barrido');
+    igual(200, avisar_a($servidor, $cuerpo, $firma)->estado, 'PAG-009: el 5xx no lo marcó visto');
+    igual(3, $veces, 'PAG-009: el reintento corre');
+}
+
+function prueba_pag_031_un_estado_imposible_gasta_la_clave(): void
+{
+    $veces = 0;
+    $servidor = servidor()->registro(fn() => null)->idempotente()->post('/raro', function () use (&$veces) {
+        $veces++;
+        return new Respuesta(999);
+    });
+    pedir($servidor, 'POST', '/raro', [['Idempotency-Key', 'r']], '{}');
+    igual(409, pedir($servidor, 'POST', '/raro', [['Idempotency-Key', 'r']], '{}')->estado, 'PAG-031: el estado 999 no libera la clave');
+    igual(1, $veces, 'PAG-031: la acción no vuelve a correr');
+}
+
+function prueba_pag_027_un_almacen_que_falla_da_503_antes_y_la_respuesta_despues(): void
+{
+    $fallar = new class implements Cero\Claves {
+        public bool $antes = true;
+
+        public function tomar(string $clave, string $huella, float $ahora): string|array
+        {
+            if ($this->antes) {
+                throw new RuntimeException('almacén caído');
+            }
+            return 'r';
+        }
+
+        public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void
+        {
+            throw new RuntimeException('almacén caído');
+        }
+
+        public function soltar(string $clave, string $reserva): void
+        {
+            throw new RuntimeException('almacén caído');
+        }
+    };
+    $log = '';
+    $cobros = 0;
+    $servidor = con_cobros($cobros, $fallar)->registro(function (...$todo) use (&$log) {
+        $log .= json_encode($todo);
+    });
+    $r = cobrar_a($servidor, 'k', '{"monto":1}');
+    igual([503, 0], [$r->estado, $cobros], 'PAG-027: almacén caído antes de la acción');
+    cierto(cabecera($r, 'Retry-After') !== null, 'PAG-027: con Retry-After');
+    $fallar->antes = false;
+    $r = cobrar_a($servidor, 'k', '{"monto":7}');
+    igual([200, '{"cobro":1,"monto":7}'], [$r->estado, $r->cuerpo], 'PAG-027: cobrado, la respuesta sale igual');
+    igual(2, substr_count($log, 'RuntimeException'), 'PAG-027: y los dos fallos quedan en el log');
+    igual(500, cobrar_a($servidor, 'k', '{"monto":1,"falla":true}')->estado, 'PAG-024: el 5xx de la acción sigue siendo 5xx');
+}
+
+function prueba_pag_024_un_4xx_del_manejador_de_errores_gasta_la_clave(): void
+{
+    $veces = 0;
+    $servidor = servidor()->registro(fn() => null)->idempotente()
+        ->manejar(fn(DomainException $f) => new Respuesta(402))
+        ->post('/pago', function () use (&$veces) {
+            $veces++;
+            throw new DomainException('cobrado, pero sin envío');
+        });
+    foreach ([1, 2] as $_) {
+        igual(402, pedir($servidor, 'POST', '/pago', [['Idempotency-Key', 'm']], '{}')->estado, 'PAG-024');
+    }
+    igual(1, $veces, 'PAG-024: lo que forma el manejador también se guarda');
+}
+
+function prueba_pag_026_un_hijo_que_termina_no_suelta_las_marcas_del_padre(): void
+{
+    if (!function_exists('pcntl_fork')) {
+        return;
+    }
+    $archivo = tabla_de_prueba();
+    $a = new TablaDeClaves($archivo);
+    $b = new TablaDeClaves($archivo);
+    $a->tomar('k', 'h', 1000.0);
+    $hijo = pcntl_fork();
+    if ($hijo === 0) {
+        $a->__destruct();
+        posix_kill(getmypid(), 9);
+    }
+    pcntl_waitpid($hijo, $estado);
+    igual(['h', null], $b->tomar('k', 'h', 1000.0), 'PAG-026: el padre sigue vivo');
 }

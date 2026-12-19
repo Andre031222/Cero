@@ -373,7 +373,7 @@ final class Servidor
         $accion = $resultado?->accion ?? $this->porDefecto;
         $peticion->variables = $resultado?->variables ?? [];
         $peticion->patron = $resultado?->patron;
-        $firmado = isset($this->firmados[$peticion->patron ?? '']);
+        $firmado = $peticion->verbo === 'POST' && isset($this->firmados[$peticion->patron ?? '']);
         if (!$firmado && $this->guardia->csrf?->admite($peticion) === false) {
             return texto('token CSRF ausente o inválido', 403);
         }
@@ -387,7 +387,7 @@ final class Servidor
         }
     }
 
-    private function recuperar(Throwable $fallo, Peticion $peticion): Respuesta
+    public function recuperar(Throwable $fallo, Peticion $peticion): Respuesta
     {
         if ($fallo instanceof Rechazo) {
             return texto($fallo->motivo, $fallo->estado);
