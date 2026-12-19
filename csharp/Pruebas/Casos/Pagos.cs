@@ -52,13 +52,13 @@ public static class Pagos
     static string? Cabecera(Respuesta r, string nombre) =>
         r.Cabeceras.Where(c => c.Nombre.Equals(nombre, StringComparison.OrdinalIgnoreCase)).Select(c => c.Valor).FirstOrDefault();
 
-    public static void Pag001Pag002FirmaSobreElCuerpoCrudo()
+    public static void Pag_001_002_firma_sobre_el_cuerpo_crudo()
     {
         var cuerpo = "{ \"b\" :1,\t\"a\":\"\\u00f1\" }";
         Afirmar.Igual(200, Pedir("/aviso/x", cuerpo, ("Firma", Firma(cuerpo))).Estado, "PAG-001 PAG-002");
     }
 
-    public static void Pag004CabeceraAusenteIlegibleORepetida()
+    public static void Pag_004_cabecera_ausente_ilegible_o_repetida()
     {
         var cuerpo = "{\"id\":4}";
         Afirmar.Igual(400, Pedir("/aviso/x", cuerpo).Estado, "PAG-004 sin firma");
@@ -67,7 +67,7 @@ public static class Pagos
         Afirmar.Igual(400, Pedir("/aviso/x", cuerpo, ("Firma", Firma(cuerpo)), ("Firma", Firma(cuerpo))).Estado, "PAG-004 dos");
     }
 
-    public static void Pag005Pag016FirmaMalaSinPistas()
+    public static void Pag_005_016_firma_mala_sin_pistas()
     {
         var cuerpo = "{\"id\":5}";
         var mala = Pedir("/aviso/x", cuerpo, ("Firma", Firma(cuerpo, secreto: "otro-secreto-de-prueba-largo")));
@@ -80,7 +80,7 @@ public static class Pagos
         Afirmar.Verdad(!Texto(mala).Contains(Secreto), "PAG-016 PAG-029");
     }
 
-    public static void Pag006Pag007VariasFirmasYV0Ignorado()
+    public static void Pag_006_007_varias_firmas_y_v0_ignorado()
     {
         var cuerpo = "{\"id\":6}";
         var buena = Firma(cuerpo);
@@ -90,7 +90,7 @@ public static class Pagos
         Afirmar.Igual(401, Pedir("/aviso/x", cuerpo, ("Firma", $"{t},v1={buena[(t.Length + 4)..].ToUpperInvariant()}x")).Estado, "PAG-007");
     }
 
-    public static void Pag008Tolerancia()
+    public static void Pag_008_tolerancia()
     {
         var cuerpo = "{\"id\":8}";
         var ahora = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -98,7 +98,7 @@ public static class Pagos
         Afirmar.Igual(200, Pedir("/aviso/x", cuerpo, ("Firma", Firma(cuerpo, ahora - 240))).Estado, "PAG-008 dentro");
     }
 
-    public static async Task Pag009Pag010RepeticionYEnCurso()
+    public static async Task Pag_009_repeticion_y_en_curso()
     {
         var cuerpo = "{\"id\":9,\"lento\":1}";
         var firma = Firma(cuerpo);
@@ -111,7 +111,7 @@ public static class Pagos
         Afirmar.Igual(antes + 1, avisos, "PAG-009 una vez");
     }
 
-    public static async Task Pag003Pag011PorTrozosYTopeSobreElSocket()
+    public static async Task Pag_003_011_por_trozos_y_tope_sobre_el_socket()
     {
         using var red = Banco.Nuevo(s => s.Aviso("/red/{x}", Secreto, _ => "ok"));
         var cuerpo = "{\"id\":3}";
@@ -123,7 +123,7 @@ public static class Pagos
         Afirmar.Igual(1L << 20, servidor.LimiteDe(new Peticion("POST", "/aviso/otro")), "PAG-011");
     }
 
-    public static void Pag010LosVistosVencenConLaTolerancia()
+    public static void Pag_010_los_vistos_vencen_con_la_tolerancia()
     {
         var aviso = new Aviso(Secreto, _ => Task.FromResult<object?>("ok"), "Firma", TimeSpan.FromSeconds(300));
         var cuerpo = "{}";
@@ -133,7 +133,7 @@ public static class Pagos
         Afirmar.Igual(0, aviso.Vistos, "PAG-010 olvida lo que ya es viejo");
     }
 
-    public static void Pag012Pag013NoJsonYFallo()
+    public static void Pag_012_013_no_json_y_fallo()
     {
         Afirmar.Igual(400, Pedir("/aviso/x", "no json", ("Firma", Firma("no json"))).Estado, "PAG-012");
         var cuerpo = "{\"falla\":1}";
@@ -141,7 +141,7 @@ public static class Pagos
         Afirmar.Igual(500, Pedir("/aviso/x", cuerpo, ("Firma", Firma(cuerpo))).Estado, "PAG-013 reintento");
     }
 
-    public static void Pag014Pag032AvisoSinCookieNiIdempotencia()
+    public static void Pag_014_032_aviso_sin_cookie_ni_idempotencia()
     {
         var cuerpo = "{\"id\":14}";
         var r = Pedir("/aviso/x", cuerpo, ("Firma", "t=1,v1=00"), ("Idempotency-Key", "k14"));
@@ -152,13 +152,13 @@ public static class Pagos
         Afirmar.Igual(200, Pedir("/stripe", "{}", ("Stripe-Signature", Firma("{}"))).Estado, "cabecera configurable");
     }
 
-    public static void Pag015SecretoCortoFallaAlRegistrar()
+    public static void Pag_015_secreto_corto_falla_al_registrar()
     {
         Afirmar.Lanza<ArgumentException>(() => new Servidor().Aviso("/a", "corto", _ => null));
         Afirmar.Lanza<ArgumentException>(() => new Servidor().Aviso("/a", Secreto, _ => null, "mala cabecera"));
     }
 
-    public static void Pag017Pag018SinClaveOGet()
+    public static void Pag_017_018_sin_clave_o_get()
     {
         var antes = cobros;
         Pedir("/cobro", "x");
@@ -168,7 +168,7 @@ public static class Pagos
         Afirmar.Igual(405, get.Estado, "PAG-017");
     }
 
-    public static void Pag019ClaveMala()
+    public static void Pag_019_clave_mala()
     {
         foreach (var mala in new[] { "", new string('a', 256), "a b", "ñ", "a/b" })
             Afirmar.Igual(400, Pedir("/cobro", "x", ("Idempotency-Key", mala)).Estado, $"PAG-019 {mala}");
@@ -178,7 +178,7 @@ public static class Pagos
         Afirmar.Igual("true", Cabecera(Pedir("/cobro", "x", ("Idempotency-Key", $"\"{clave}\"")), "Idempotent-Replayed"), "PAG-019 comillas");
     }
 
-    public static void Pag020Pag021RepeticionYOtraHuella()
+    public static void Pag_020_021_repeticion_y_otra_huella()
     {
         var clave = Guid.NewGuid().ToString();
         var primera = Pedir("/cobro", "x", ("Idempotency-Key", clave));
@@ -191,7 +191,7 @@ public static class Pagos
         Afirmar.Verdad(huella.Estado != 200 || Cabecera(huella, "Idempotent-Replayed") is null, "PAG-021 sin ambigüedad");
     }
 
-    public static async Task Pag022Pag026EnCursoUnaVez()
+    public static async Task Pag_022_026_en_curso_una_vez()
     {
         var clave = Guid.NewGuid().ToString();
         var antes = cobros;
@@ -206,7 +206,7 @@ public static class Pagos
         Afirmar.Verdad(!almacen.Reservar("k", "h", DateTimeOffset.UtcNow.AddSeconds(1), out var previa) && previa!.EnCurso, "PAG-026 atómica");
     }
 
-    public static void Pag023Identidad()
+    public static void Pag_023_identidad()
     {
         var clave = Guid.NewGuid().ToString();
         var antes = cobros;
@@ -216,7 +216,7 @@ public static class Pagos
         Afirmar.Igual(antes + 3, cobros, "PAG-023");
     }
 
-    public static void Pag024CincoCientosLiberaYCuatrocientosSeGuarda()
+    public static void Pag_024_quinientos_libera_y_cuatrocientos_se_guarda()
     {
         var clave = Guid.NewGuid().ToString();
         Afirmar.Igual(500, Pedir("/cobro", "falla", ("Idempotency-Key", clave)).Estado, "PAG-024");
@@ -226,7 +226,7 @@ public static class Pagos
         Afirmar.Igual("true", Cabecera(Pedir("/cobro", "rechazo", ("Idempotency-Key", otra)), "Idempotent-Replayed"), "PAG-024 4xx guardado");
     }
 
-    public static void Pag025Pag027AlmacenLleno()
+    public static void Pag_025_027_almacen_lleno()
     {
         var lleno = new Servidor().Post("/c", _ => "ok").Idempotente(new AlmacenIdempotenteEnMemoria(1));
         Afirmar.Igual(200, lleno.Responder(new Peticion("POST", "/c", [("Idempotency-Key", "a")])).GetAwaiter().GetResult().Estado, "PAG-027");
@@ -236,7 +236,7 @@ public static class Pagos
         Afirmar.Igual("true", Cabecera(lleno.Responder(new Peticion("POST", "/c", [("Idempotency-Key", "a")])).GetAwaiter().GetResult(), "Idempotent-Replayed"), "PAG-025 sigue valiendo");
     }
 
-    public static void Pag030Pag031Pag033NoGuardadoYSinCookie()
+    public static void Pag_030_031_033_no_guardado_y_sin_cookie()
     {
         var grande = Guid.NewGuid().ToString();
         Afirmar.Igual(200, Pedir("/cobro", "grande", ("Idempotency-Key", grande)).Estado, "PAG-030");
@@ -249,7 +249,7 @@ public static class Pagos
         Afirmar.Igual(null, Cabecera(Pedir("/cobro", "galleta", ("Idempotency-Key", galleta)), "Set-Cookie"), "PAG-033");
     }
 
-    public static void Pag028Pag029NadaSensibleEnElLog()
+    public static void Pag_028_029_nada_sensible_en_el_log()
     {
         var cuerpo = "{\"falla\":\"tarjeta\"}";
         var r = Pedir("/aviso/x", cuerpo, ("Firma", Firma(cuerpo)));

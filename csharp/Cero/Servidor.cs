@@ -67,7 +67,7 @@ public sealed class Servidor : IDisposable
 
     public Servidor Idempotente(IAlmacenIdempotente? almacen = null)
     {
-        idempotencia = new Idempotencia(almacen ?? new AlmacenIdempotenteEnMemoria(), espera + plazoCuerpo);
+        idempotencia = new Idempotencia(almacen ?? new AlmacenIdempotenteEnMemoria());
         return this;
     }
 
@@ -120,7 +120,7 @@ public sealed class Servidor : IDisposable
         peticion.Variables = resuelto.Variables;
         peticion.Ruta = resuelto.Patron;
         if (idempotencia is not null && !avisos.Contains(resuelto.Patron) && Idempotencia.Aplica(peticion))
-            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
+            return await idempotencia.Atender(peticion, espera + plazoCuerpo, () => Ejecutar(peticion, resuelto.Accion));
         return (await Ejecutar(peticion, resuelto.Accion)).Respuesta;
     }
 

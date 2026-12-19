@@ -214,6 +214,18 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`regenerateId()` descarta el token CSRF**, también en servlet: quien lo vio antes de entrar no lo
   puede usar después. Tras el inicio de sesión hay que pedirlo otra vez con `Csrf.token(context)`.
 
+### C#: `Aviso()` e `Idempotente()` (`PAG-001` a `PAG-033`)
+
+`Servidor` suma `.Aviso(camino, secreto, accion)`, con la cabecera y la tolerancia opcionales, e
+`.Idempotente()`, con un `IAlmacenIdempotente` opcional; el de memoria es
+`AlmacenIdempotenteEnMemoria`. Solo con la biblioteca de clases: `HMACSHA256`, `SHA256` y
+`CryptographicOperations.FixedTimeEquals`. La acción de una ruta y la de un aviso pasan por el mismo
+`Ejecutar`, que separa lo que da la acción de lo que Cero no pudo formar: un 4xx de la acción gasta
+la clave, un 5xx la libera y un NaN la deja usada (`PAG-031`). La reserva es atómica, aparta 1 MiB y
+vence con `.Espera()` más `.PlazoCuerpo()`. Nada de lo que había cambia de firma. `pagos.py` da 31 de
+33 contra `Conforme`: los dos que faltan usan `/pagos/protegido`, y C# aún no tiene sesiones ni CSRF.
+Las pruebas citan de `PAG-001` a `PAG-033`.
+
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `servidor()->aviso($camino, $secreto, $accion)` y `->idempotente()`, en `php/cero/Pagos.php`, con

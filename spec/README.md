@@ -51,7 +51,7 @@ parte es detalle de la implementación en Java.
 | Seguridad transversal | 8 | [seguridad.md](seguridad.md) · **28 requisitos** |
 | Datos | 9 | fuera del núcleo: contrato aparte |
 | Observabilidad | 4 | [observabilidad.md](observabilidad.md) · **23 requisitos** |
-| Pagos: avisos e idempotencia | 0 | [pagos.md](pagos.md) · **33 requisitos; Java, Python, Rust y PHP los pasan todos** |
+| Pagos: avisos e idempotencia | 0 | [pagos.md](pagos.md) · **33 requisitos; Java, Python, Rust y PHP los pasan todos; C#, 31 de 33 vectores, sin sesiones ni CSRF todavía** |
 
 ## Lo que este borrador **no** dice todavía
 

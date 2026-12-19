@@ -78,7 +78,7 @@ public sealed class AlmacenIdempotenteEnMemoria(int maximoEntradas = 10_000, lon
     }
 }
 
-sealed class Idempotencia(IAlmacenIdempotente almacen, TimeSpan enCurso)
+sealed class Idempotencia(IAlmacenIdempotente almacen)
 {
     public const long TopeGuardado = 1 << 20;
     static readonly TimeSpan Retencion = TimeSpan.FromHours(24);
@@ -86,7 +86,7 @@ sealed class Idempotencia(IAlmacenIdempotente almacen, TimeSpan enCurso)
     public static bool Aplica(Peticion peticion) =>
         peticion.Verbo is "POST" or "PATCH" && peticion.Todas("idempotency-key").Any();
 
-    public async Task<Respuesta> Atender(Peticion peticion, Func<Task<(Respuesta Respuesta, bool DeLaAccion)>> ejecutar)
+    public async Task<Respuesta> Atender(Peticion peticion, TimeSpan enCurso, Func<Task<(Respuesta Respuesta, bool DeLaAccion)>> ejecutar)
     {
         var valores = peticion.Todas("idempotency-key").ToList();
         var clave = valores.Count == 1 ? valores[0].Trim(' ', '\t') : "";
