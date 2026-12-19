@@ -13,7 +13,7 @@ use Throwable;
 const TOLERANCIA = 300;
 const TOPE_AVISO = 1 << 20;
 const VIGENCIA = 86400;
-const EN_CURSO = 300;
+const EN_CURSO = 60;
 const TOPE_GUARDADA = 1 << 20;
 const NO_FIRMADO = 'firma no válida';
 

@@ -1221,7 +1221,7 @@ clave queda usada y la repetición recibe 409; lo segundo anota un `AVISO` en el
 | `MemoriaDeClaves(maximo: 100000, tope: 64 << 20)` | un proceso; lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
 | `TablaDeClaves($archivo, tabla: 'idempotencia')` | SQLite compartido entre procesos; «en curso» es un `INSERT OR IGNORE` dentro de `BEGIN IMMEDIATE` |
 
-«En curso» vence a los 5 minutos, para que una caída no deje la clave tomada 24 h; la respuesta
+«En curso» vence al minuto, el plazo de una petición, para que una caída o un `SIGTERM` no dejen la clave tomada 24 h (una acción más larga puede repetirse desde otro proceso); la respuesta
 guardada dura 24 h desde que la acción terminó. En un proceso la acción bloquea el bucle, así que dos
 peticiones con la misma clave se atienden una tras otra y la segunda recibe la repetición; el 409 de
 «en curso» se ve entre procesos que comparten una `TablaDeClaves`. `conforme.php` tiene CSRF

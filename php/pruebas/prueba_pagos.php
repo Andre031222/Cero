@@ -474,7 +474,7 @@ function prueba_pag_026_en_curso_vence_pronto_y_lo_vencido_no_se_repite(): void
     $tabla = new TablaDeClaves($archivo);
     $t = 1000.0;
     igual(null, $tabla->tomar('caida', 'h', $t), 'PAG-026');
-    igual(['h', null], $tabla->tomar('caida', 'h', $t + 60), 'PAG-026: en curso');
+    igual(['h', null], $tabla->tomar('caida', 'h', $t + 30), 'PAG-026: en curso');
     igual(null, $tabla->tomar('caida', 'h', $t + 3600), 'PAG-026: una caída no bloquea la clave 24 h');
     $tabla->guardar('caida', [200, [], 'hecho'], $t + 3600 + VIGENCIA);
     igual(['h', [200, [], 'hecho']], $tabla->tomar('caida', 'h', $t + 7200), 'PAG-025: guardada dura 24 h');
