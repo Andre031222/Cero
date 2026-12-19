@@ -24,6 +24,7 @@ dedicado a h2c y no aplica aquí.
 | 11 | Ruteo, fallos, dependencias y validación | 172 de los 173 requisitos · 36 pruebas |
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
 | 13 | Plazos, topes y HTTP/2 Bomb | **188 de 188** · 21 de 21 en `ataques.py` · 13 pruebas |
+| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-030` · 28 de 28 en `pagos.py` · 32 pruebas |
 
 **Los 189 requisitos que le aplican**, de los 195 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
@@ -95,6 +96,50 @@ directamente, porque el patrón garantiza que está; pedir una variable que el p
 
 En reposo el ejemplo ocupa 2,0 MB de memoria residente. El ejemplo, su prueba de punta a punta y
 cómo se midió están en [`ejemplos/rust`](../ejemplos/rust).
+
+## Pagos: `aviso()` e `idempotente()`
+
+El bloque de [`spec/pagos.md`](../spec/pagos.md), con la forma aprobada en
+[`docs/pagos.md`](../docs/pagos.md): una llamada para cada cosa.
+
+```rust
+servidor()
+    .aviso("/pagos/aviso", &secreto, |c| marcar_pagado(c.cuerpo_json()?))
+    .post("/cobros", cobrar)
+    .idempotente()
+    .escuchar()
+```
+
+- **El aviso** (`pagos.rs`) es un `POST` que comprueba, en este orden, el tope de 1 MiB (413),
+  la cabecera `Firma: t=…,v1=…` (400), la tolerancia de 300 s y el HMAC-SHA256 de `<t>.<cuerpo
+  crudo>` (401 con `WWW-Authenticate: Firma`, el mismo cuerpo siempre), la repetición (204 sin
+  acción) y el JSON (400). La acción que falla o entra en pánico da 500 y el aviso no queda visto.
+  No pide CSRF ni abre sesión. Para otro proveedor, el segundo argumento acepta una `Firma`:
+  `Firma::nueva(&secreto).cabecera("Stripe-Signature").tolerancia(Duration::from_secs(600))`. Un
+  secreto de menos de 16 octetos hace fallar `escuchar()`, y el mensaje no lo muestra.
+- **El tope se aplica antes de leer el cuerpo.** `peticion::leer_con_tope` pregunta el tope con la
+  línea y las cabeceras ya leídas, así que un `Content-Length` de más en la ruta de avisos es 413 sin
+  esperar un octeto. En HTTP/2 lo comprueba el propio aviso.
+- **SHA-256 y HMAC** (`cripto.rs`) están escritos con la biblioteca estándar, en 97 líneas,
+  y las pruebas los comparan con los vectores de FIPS 180-4 y con los casos 1, 2, 3, 6 y 7 de
+  RFC 4231. La comparación de firmas es sobre los octetos decodificados y no corta en el primero
+  distinto.
+- **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`. La llave es el SHA-256 de
+  `Authorization`, la cookie de sesión y la clave; la huella, el del método, el destino con su
+  consulta y el SHA-256 del cuerpo. El almacén es el rasgo `Operaciones` (`reservar` es la única
+  operación atómica de insertar si no existe) y `Memoria` el de por omisión: 100 000 entradas,
+  64 MiB y 24 h; lleno da 503 con `Retry-After` y no olvida claves vivas. Otro almacén se pone con
+  `idempotente_en(almacen)`. Un 5xx, un pánico y los rechazos 400, 401, 403, 413 y 429 liberan la
+  clave; una respuesta de más de 1 MiB se entrega, no se guarda, deja la clave usada (409 al
+  repetirla) y anota un aviso en el log sin clave ni cuerpo.
+
+`cargo test --test pagos` corre 32 pruebas que citan los 30 requisitos, y `conforme` sirve
+`/pagos/aviso`, `/pagos/cobro` y `/pagos/cuenta` con CSRF activo para el juez:
+
+```bash
+cargo build --release --bin conforme && ./target/release/conforme 47010 &
+python3 ../spec/banco/pagos.py 127.0.0.1 47010
+```
 
 ## Parar sin cortar a nadie
 

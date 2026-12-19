@@ -222,6 +222,15 @@ un segmento vacío es 400 antes del middleware, en HTTP/1.1 y en HTTP/2. Rust y 
 `GET http://x//admin`. Ahora los dos responden 400, como C++. El banco suma cuatro vectores, y Java, Python, Go, C# y
 TypeScript fallan dos: `GET //eco` y `GET http://x//eco` reciben 200, o 404 en C#.
 
+### Rust: `aviso()` e `idempotente()` (`PAG-001` a `PAG-030`)
+
+`Servidor` suma `aviso(camino, secreto, accion)`, `idempotente()` e `idempotente_en(almacen)`; el
+crate, los módulos `pagos` (`Firma`, `Operaciones`, `Memoria`) y `cripto` (SHA-256 y HMAC-SHA256 con
+la biblioteca estándar), y `peticion::leer_con_tope`, que decide el tope del cuerpo después de leer
+las cabeceras. `peticion::leer` no cambia. Nada se rompe: una aplicación que no llama a `aviso` ni
+a `idempotente` se comporta igual. `conforme` activa CSRF con `/eco` y `/pagos/cobro` exentas, y
+`razon()` nombra 401, 409 y 422.
+
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
 Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un
