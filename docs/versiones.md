@@ -231,6 +231,18 @@ las cabeceras. `peticion::leer` no cambia. Nada se rompe: una aplicación que no
 a `idempotente` se comporta igual. `conforme` activa CSRF con `/eco` y `/pagos/cobro` exentas, y
 `razon()` nombra 401, 409 y 422.
 
+Dos cambios de comportamiento y uno incompatible, de la revisión de seguridad:
+
+- **`Peticion` tiene un campo más, `repetidas`**, con los nombres de los campos que llegaron más de
+  una vez. Quien arma una `Peticion` a mano tiene que darlo (`repetidas: Vec::new()`). Con él, dos
+  cabeceras de firma son 400 aunque se junten en una.
+- **Varios campos `Cookie` se juntan con `"; "`**, en HTTP/1.1 y en HTTP/2, no con `", "`. Con coma
+  la cookie de sesión dejaba de encontrarse: se perdía la sesión, y con `idempotente()` dos usuarios
+  compartían identidad.
+- **Devolver un `Json` con un número que JSON no representa** (`NaN`, infinito) es 500, no `null`.
+  `Json::escribir` sigue escribiendo `null`. `http2::conexion::servir_con_tope` se suma a `servir`,
+  que no cambia.
+
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
 Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un

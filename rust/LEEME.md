@@ -24,7 +24,7 @@ dedicado a h2c y no aplica aquí.
 | 11 | Ruteo, fallos, dependencias y validación | 172 de los 173 requisitos · 36 pruebas |
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
 | 13 | Plazos, topes y HTTP/2 Bomb | **188 de 188** · 21 de 21 en `ataques.py` · 13 pruebas |
-| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-030` · 28 de 28 en `pagos.py` · 32 pruebas |
+| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-033` · 33 de 33 en `pagos.py` · 40 pruebas |
 
 **Los 189 requisitos que le aplican**, de los 195 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
@@ -113,28 +113,37 @@ servidor()
 - **El aviso** (`pagos.rs`) es un `POST` que comprueba, en este orden, el tope de 1 MiB (413),
   la cabecera `Firma: t=…,v1=…` (400), la tolerancia de 300 s y el HMAC-SHA256 de `<t>.<cuerpo
   crudo>` (401 con `WWW-Authenticate: Firma`, el mismo cuerpo siempre), la repetición (204 sin
-  acción) y el JSON (400). La acción que falla o entra en pánico da 500 y el aviso no queda visto.
+  acción, o 409 si la primera sigue en curso) y el JSON (400). Dos campos con la cabecera de firma
+  son 400 aunque el analizador los junte: `Peticion::repetidas` dice qué campos llegaron más de una
+  vez. La acción que falla o entra en pánico da 500 y el aviso no queda visto.
   No pide CSRF ni abre sesión. Para otro proveedor, el segundo argumento acepta una `Firma`:
   `Firma::nueva(&secreto).cabecera("Stripe-Signature").tolerancia(Duration::from_secs(600))`. Un
-  secreto de menos de 16 octetos hace fallar `escuchar()`, y el mensaje no lo muestra.
+  secreto de menos de 16 octetos, o un nombre de cabecera que no es un token, hace fallar
+  `escuchar()`, y el mensaje no muestra el secreto.
 - **El tope se aplica antes de leer el cuerpo.** `peticion::leer_con_tope` pregunta el tope con la
   línea y las cabeceras ya leídas, así que un `Content-Length` de más en la ruta de avisos es 413 sin
-  esperar un octeto. En HTTP/2 lo comprueba el propio aviso.
+  esperar un octeto. En HTTP/2 `http2::conexion::servir_con_tope` aplica el mismo tope al `content-length` y a los
+  DATA.
 - **SHA-256 y HMAC** (`cripto.rs`) están escritos con la biblioteca estándar, en 97 líneas,
   y las pruebas los comparan con los vectores de FIPS 180-4 y con los casos 1, 2, 3, 6 y 7 de
   RFC 4231. La comparación de firmas es sobre los octetos decodificados y no corta en el primero
   distinto.
 - **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`. La llave es el SHA-256 de
-  `Authorization`, la cookie de sesión y la clave; la huella, el del método, el destino con su
+  `Authorization`, la cookie de sesión y la clave; varios campos `Cookie` se juntan con `"; "`, en
+  HTTP/1.1 y en HTTP/2, para que la sesión no se pierda; la huella, el del método, el destino con su
   consulta y el SHA-256 del cuerpo. El almacén es el rasgo `Operaciones` (`reservar` es la única
   operación atómica de insertar si no existe) y `Memoria` el de por omisión: 100 000 entradas,
-  64 MiB y 24 h; lleno da 503 con `Retry-After` y no olvida claves vivas. Otro almacén se pone con
-  `idempotente_en(almacen)`. Un 5xx, un pánico y los rechazos 400, 401, 403, 413 y 429 liberan la
-  clave; una respuesta de más de 1 MiB se entrega, no se guarda, deja la clave usada (409 al
+  64 MiB y 24 h; lleno da 503 con `Retry-After`, no olvida claves vivas y purga lo vencido como
+  mucho una vez por segundo. Otro almacén se pone con
+  `idempotente_en(almacen)`. Toda respuesta de la acción por debajo de 500 se guarda, también un
+  4xx; solo un 5xx o un pánico de la acción liberan la clave, y lo que se rechaza antes de la acción
+  (CSRF, limitador, un intermedio) no llega a reservarla. Si la acción terminó pero Cero no puede
+  formar la respuesta —un número que JSON no representa—, es 500 y la clave queda usada (409 al
+  repetirla). Una respuesta de más de 1 MiB se entrega, no se guarda, deja la clave usada (409 al
   repetirla) y anota un aviso en el log sin clave ni cuerpo.
 
-`cargo test --test pagos` corre 32 pruebas que citan los 30 requisitos, y `conforme` sirve
-`/pagos/aviso`, `/pagos/cobro` y `/pagos/cuenta` con CSRF activo para el juez:
+`cargo test --test pagos` corre 40 pruebas que citan los 33 requisitos, y `conforme` sirve
+`/pagos/aviso`, `/pagos/cobro`, `/pagos/protegido` y `/pagos/cuenta` con CSRF activo para el juez:
 
 ```bash
 cargo build --release --bin conforme && ./target/release/conforme 47010 &
