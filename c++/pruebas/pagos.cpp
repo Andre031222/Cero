@@ -1,0 +1,382 @@
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <ctime>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "cero/cripto.hpp"
+#include "cero/pagos.hpp"
+#include "cero/servidor.hpp"
+#include "prueba.hpp"
+
+using namespace std;
+using namespace cero;
+
+namespace {
+
+constexpr string_view kSecreto = "secreto-de-prueba-de-pagos";
+
+long long ahora() { return static_cast<long long>(time(nullptr)); }
+
+string firma(long long t, string_view cuerpo, string_view secreto = kSecreto) {
+    return "t=" + to_string(t) + ",v1=" + hex(hmac_sha256(secreto, to_string(t) + "." + string{cuerpo}));
+}
+
+Peticion pedir(string metodo, string destino, vector<pair<string, string>> cabeceras, string cuerpo = {}) {
+    Peticion p{std::move(metodo), std::move(destino), "HTTP/1.1", {}, std::move(cuerpo), {}};
+    p.anadir("host", "x");
+    for (auto& [n, v] : cabeceras) p.anadir(minuscula(n), std::move(v));
+    return p;
+}
+
+Peticion aviso(string cuerpo, optional<string> valor = nullopt) {
+    return pedir("POST", "/aviso", {{"firma", valor.value_or(firma(ahora(), cuerpo))}}, std::move(cuerpo));
+}
+
+Peticion cobro(optional<string> clave, string cuerpo = R"({"monto":10})", string quien = "Bearer a") {
+    vector<pair<string, string>> c{{"authorization", std::move(quien)}};
+    if (clave) c.emplace_back("idempotency-key", *clave);
+    return pedir("POST", "/cobro", std::move(c), std::move(cuerpo));
+}
+
+bool tiene(const Respuesta& r, string_view nombre) {
+    for (const auto& [n, v] : r.extra)
+        if (minuscula(n) == minuscula(nombre)) return true;
+    return false;
+}
+
+struct Banco {
+    shared_ptr<atomic<int>> veces = make_shared<atomic<int>>(0);
+    Servidor s;
+
+    explicit Banco(shared_ptr<Claves> claves = make_shared<ClavesEnMemoria>())
+        : s(armar(veces, std::move(claves))) {}
+
+    static Servidor armar(shared_ptr<atomic<int>> veces, shared_ptr<Claves> claves) {
+        const auto correr = [veces](const Contexto& c) -> Json {
+            const auto cuerpo = c.cuerpo_json();
+            ++*veces;
+            if (const auto* e = cuerpo.get("espera")) this_thread::sleep_for(chrono::milliseconds{e->entero().value_or(0)});
+            if (const auto* f = cuerpo.get("falla"); f && f->booleano().value_or(false)) throw runtime_error("falló");
+            if (const auto* f = cuerpo.get("rechaza"); f && f->booleano().value_or(false)) throw Fallo{403, "no"};
+            if (const auto* f = cuerpo.get("nan"); f && f->booleano().value_or(false)) return Objeto{{"x", NAN}};
+            if (const auto* f = cuerpo.get("grande"); f && f->booleano().value_or(false)) return string(kMaxGuardada + 1, 'x');
+            return Objeto{{"veces", veces->load()}};
+        };
+        return Servidor{}
+            .aviso("/aviso", string{kSecreto}, correr)
+            .aviso("/avisos/{proveedor}", string{kSecreto}, correr, Firmado{"Stripe-Signature", 300s, 64})
+            .post("/cobro", correr)
+            .patch("/cobro", correr)
+            .get("/cuenta", [](const Contexto&) { return "cuenta"; })
+            .post("/sesion", [veces](const Contexto& c) {
+                ++*veces;
+                c.abrir_sesion();
+                return "hecho";
+            })
+            .csrf({"/cobro", "/sesion"})
+            .idempotente(std::move(claves));
+    }
+
+    Respuesta operator()(const Peticion& p) const { return s.responder(p); }
+};
+
+PRUEBA(pag_001_y_pag_005_sin_firma_valida_la_accion_no_corre) {
+    Banco b;
+    COMPRUEBA(b(aviso(R"({"id":1})")).estado == 200, "PAG-001: firmado y vigente pasa");
+    const auto mala = b(aviso(R"({"id":2})", "t=" + to_string(ahora()) + ",v1=" + string(64, '0')));
+    COMPRUEBA(mala.estado == 401, "PAG-005: firma que no coincide");
+    COMPRUEBA(tiene(mala, "WWW-Authenticate"), "PAG-005: con WWW-Authenticate");
+    auto alterado = aviso(R"({"id":3})");
+    alterado.cuerpo = R"({"id":4})";
+    COMPRUEBA(b(alterado).estado == 401, "PAG-005: un octeto cambiado");
+    COMPRUEBA(*b.veces == 1, "PAG-001: la acción solo vio el auténtico");
+}
+
+PRUEBA(pag_002_se_firma_el_cuerpo_crudo) {
+    Banco b;
+    COMPRUEBA(b(aviso("{ \"b\" :1,\t\"a\":\"\\u00e9\" }")).estado == 200, "PAG-002");
+}
+
+PRUEBA(pag_003_un_aviso_en_trozos_verifica_igual) {
+    const string cuerpo = R"({"id":"trozos"})";
+    const auto texto = "POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: " + firma(ahora(), cuerpo) +
+                       "\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n" + cuerpo.substr(0, 5) + "\r\n" +
+                       formato("{:x}", cuerpo.size() - 5) + "\r\n" + cuerpo.substr(5) + "\r\n0\r\n\r\n";
+    DesdeTexto lector{texto};
+    const auto p = leer(lector);
+    Banco b;
+    COMPRUEBA(p && b(*p).estado == 200, "PAG-003");
+}
+
+PRUEBA(pag_004_sin_cabecera_o_con_dos_es_400) {
+    Banco b;
+    const string cuerpo = R"({"id":5})";
+    COMPRUEBA(b(pedir("POST", "/aviso", {}, cuerpo)).estado == 400, "PAG-004: sin cabecera");
+    COMPRUEBA(b(aviso(cuerpo, "basura")).estado == 400, "PAG-004: ilegible");
+    COMPRUEBA(b(aviso(cuerpo, "t=12x,v1=00")).estado == 400, "PAG-004: t con letras");
+    const auto f = firma(ahora(), cuerpo);
+    COMPRUEBA(b(pedir("POST", "/aviso", {{"firma", f}, {"firma", "v1=00"}}, cuerpo)).estado == 400,
+              "PAG-004: dos cabeceras, aunque se junten");
+    COMPRUEBA(*b.veces == 0, "PAG-004: la acción no corrió");
+}
+
+PRUEBA(pag_006_basta_un_v1) {
+    Banco b;
+    const string cuerpo = R"({"id":6})";
+    const auto t = ahora();
+    const auto buena = firma(t, cuerpo).substr(firma(t, cuerpo).find("v1="));
+    COMPRUEBA(b(aviso(cuerpo, "t=" + to_string(t) + ",v1=" + string(64, '0') + ",v0=00," + buena)).estado == 200,
+              "PAG-006");
+}
+
+PRUEBA(pag_007_la_comparacion_es_de_octetos_y_de_tiempo_constante) {
+    COMPRUEBA(!iguales_en_tiempo_constante(string(32, 'a'), string(31, 'a')), "PAG-007: largo distinto");
+    COMPRUEBA(de_hex("AbCd") == string{"\xab\xcd"}, "PAG-007: se decodifica el hexadecimal");
+    COMPRUEBA(!de_hex("zz") && !de_hex("abc"), "PAG-007: hexadecimal roto no compara");
+}
+
+PRUEBA(pag_008_fuera_de_tolerancia_es_401) {
+    Banco b;
+    const string cuerpo = R"({"id":8})";
+    COMPRUEBA(b(aviso(cuerpo, firma(ahora() - 600, cuerpo))).estado == 401, "PAG-008: vieja");
+    COMPRUEBA(b(aviso(cuerpo, firma(ahora() + 600, cuerpo))).estado == 401, "PAG-008: futura");
+    COMPRUEBA(b(aviso(cuerpo, firma(ahora() - 240, cuerpo))).estado == 200, "PAG-008: dentro");
+}
+
+PRUEBA(pag_009_la_repeticion_no_vuelve_a_correr) {
+    Banco b;
+    const string cuerpo = R"({"id":9})";
+    const auto f = firma(ahora(), cuerpo);
+    COMPRUEBA(b(aviso(cuerpo, f)).estado == 200, "PAG-009: primero");
+    const auto otra = b(aviso(cuerpo, f));
+    COMPRUEBA(otra.estado >= 200 && otra.estado < 300, "PAG-009: repetido, 2xx");
+    COMPRUEBA(*b.veces == 1, "PAG-009: una vez");
+}
+
+PRUEBA(pag_009_el_duplicado_en_curso_recibe_409) {
+    Banco b;
+    const string cuerpo = R"({"id":"lento","espera":600})";
+    const auto f = firma(ahora(), cuerpo);
+    unsigned primero = 0;
+    thread h{[&] { primero = b(aviso(cuerpo, f)).estado; }};
+    this_thread::sleep_for(200ms);
+    const auto duplicado = b(aviso(cuerpo, f)).estado;
+    h.join();
+    COMPRUEBA(primero == 200 && duplicado == 409, "PAG-009: 409 mientras corre");
+    const string falla = R"({"id":"cae","falla":true})";
+    const auto g = firma(ahora(), falla);
+    COMPRUEBA(b(aviso(falla, g)).estado == 500, "PAG-009: el que falla");
+    COMPRUEBA(b(aviso(falla, g)).estado == 500, "PAG-009: no cuenta como visto");
+}
+
+PRUEBA(pag_010_la_memoria_de_avisos_olvida_lo_vencido) {
+    Vistos v;
+    COMPRUEBA(v.reservar("h", 0s) == Vistos::Estado::nuevo, "PAG-010");
+    v.cerrar("h", true);
+    COMPRUEBA(v.reservar("h", 0s) == Vistos::Estado::nuevo, "PAG-010: vencido, se olvida");
+}
+
+PRUEBA(pag_011_el_tope_vale_por_patron_y_antes_de_leer) {
+    Banco b;
+    const string grande(100, ' ');
+    const auto t = ahora();
+    const auto p = pedir("POST", "/avisos/stripe", {{"stripe-signature", firma(t, "{}" + grande)}}, "{}" + grande);
+    COMPRUEBA(b(p).estado == 413, "PAG-011: por patrón");
+    const string cuerpo(2 << 20, 'a');
+    COMPRUEBA(b(aviso(cuerpo)).estado == 413, "PAG-011: más de 1 MiB");
+    DesdeTexto lector{"POST /aviso HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n"};
+    const auto leido = leer(lector, [](const Peticion&) { return size_t{1} << 20; });
+    COMPRUEBA(!leido && leido.error() == Rechazo::CuerpoGrande, "PAG-011: sin esperar el cuerpo");
+}
+
+PRUEBA(pag_012_firmado_pero_no_json) {
+    Banco b;
+    COMPRUEBA(b(aviso("tipo=pago")).estado == 400, "PAG-012");
+    COMPRUEBA(*b.veces == 0, "PAG-012: sin acción");
+}
+
+PRUEBA(pag_013_la_accion_que_falla_da_500_y_se_reintenta) {
+    Banco b;
+    const string cuerpo = R"({"falla":true})";
+    const auto f = firma(ahora(), cuerpo);
+    COMPRUEBA(b(aviso(cuerpo, f)).estado == 500 && b(aviso(cuerpo, f)).estado == 500, "PAG-013");
+    COMPRUEBA(*b.veces == 2, "PAG-013: el reintento corre");
+}
+
+PRUEBA(pag_014_sin_csrf_ni_set_cookie) {
+    Banco b;
+    const auto r = b(aviso(R"({"id":14})"));
+    COMPRUEBA(r.estado == 200 && !tiene(r, "Set-Cookie"), "PAG-014");
+}
+
+PRUEBA(pag_015_un_secreto_corto_falla_al_arrancar) {
+    const auto s = Servidor{}.aviso("/a", "corto", [](const Contexto&) { return "x"; });
+    COMPRUEBA(s.escuchar(54999) == 1, "PAG-015: no arranca");
+    const auto mal = Servidor{}.aviso("/a", string{kSecreto}, [](const Contexto&) { return "x"; },
+                                      Firmado{"Mal Nombre", 300s, 1 << 20});
+    COMPRUEBA(mal.escuchar(54999) == 1, "PAG-015: la cabecera tiene que ser un token");
+}
+
+PRUEBA(pag_016_y_pag_029_los_401_no_dan_pistas) {
+    Banco b;
+    const string cuerpo = R"({"id":16})";
+    const auto t = ahora();
+    const auto esperada = firma(t, cuerpo).substr(firma(t, cuerpo).find("v1=") + 3);
+    const auto uno = b(aviso(cuerpo, "t=" + to_string(t) + ",v1=" + string(64, '0')));
+    const auto dos = b(aviso(cuerpo, firma(t - 900, cuerpo)));
+    COMPRUEBA(uno.estado == 401 && dos.estado == 401 && uno.cuerpo == dos.cuerpo, "PAG-016: dicen lo mismo");
+    COMPRUEBA(!uno.cuerpo.contains(esperada) && !uno.cuerpo.contains(kSecreto), "PAG-016 y PAG-029");
+    const auto falla = b(aviso(R"({"falla":true})"));
+    COMPRUEBA(!falla.cuerpo.contains(kSecreto), "PAG-029: tampoco cuando la acción falla");
+}
+
+PRUEBA(pag_017_y_pag_018_metodos_seguros_y_sin_clave) {
+    Banco b;
+    COMPRUEBA(b(pedir("GET", "/cuenta", {{"idempotency-key", "no vale"}})).estado == 200, "PAG-017");
+    COMPRUEBA(b(cobro(nullopt)).estado == 200 && b(cobro(nullopt)).estado == 200, "PAG-018");
+    COMPRUEBA(*b.veces == 2, "PAG-018: corre cada vez");
+}
+
+PRUEBA(pag_019_claves_mal_formadas_son_400) {
+    Banco b;
+    for (const auto& k : {string{}, string(256, 'a'), string{"con espacio"}, string{"ñ"}, string{"a/b"}})
+        COMPRUEBA(b(cobro(k)).estado == 400, "PAG-019: " + k.substr(0, 20));
+    auto dos = cobro("una");
+    dos.anadir("idempotency-key", "una");
+    COMPRUEBA(b(dos).estado == 400, "PAG-019: repetida");
+    COMPRUEBA(*b.veces == 0, "PAG-019: sin acción");
+    COMPRUEBA(b(cobro(string(255, 'a'))).estado == 200, "PAG-019: 255 vale");
+    const auto con = b(cobro("\"comillas\""));
+    const auto sin = b(cobro("comillas"));
+    COMPRUEBA(con.cuerpo == sin.cuerpo && tiene(sin, "Idempotent-Replayed"), "PAG-019: comillas, misma clave");
+}
+
+PRUEBA(pag_020_la_misma_clave_repite_la_respuesta) {
+    Banco b;
+    const auto a = b(cobro("k20"));
+    const auto c = b(cobro("k20"));
+    COMPRUEBA(!tiene(a, "Idempotent-Replayed") && tiene(c, "Idempotent-Replayed"), "PAG-020: solo la segunda");
+    COMPRUEBA(a.estado == c.estado && a.cuerpo == c.cuerpo && a.tipo == c.tipo, "PAG-020: la misma");
+    COMPRUEBA(*b.veces == 1, "PAG-020: una vez");
+}
+
+PRUEBA(pag_021_otra_huella_es_422) {
+    Banco b;
+    const auto a = b(cobro("k21"));
+    COMPRUEBA(b(cobro("k21", R"({"monto":11})")).estado == 422, "PAG-021");
+    COMPRUEBA(b(cobro("k21")).cuerpo == a.cuerpo, "PAG-021: lo guardado sigue");
+    auto q = cobro("k21b");
+    q.destino = "/cobro?a=1";
+    auto r = cobro("k21b");
+    r.destino = "/cobro%3Fa=1";
+    COMPRUEBA(huella_de(q) != huella_de(r), "PAG-021: sin ambigüedad entre camino y consulta");
+}
+
+PRUEBA(pag_022_en_paralelo_una_sola_vez) {
+    Banco b;
+    const string cuerpo = R"({"espera":600})";
+    unsigned primero = 0;
+    thread h{[&] { primero = b(cobro("k22", cuerpo)).estado; }};
+    this_thread::sleep_for(200ms);
+    const auto otra = b(cobro("k22", cuerpo)).estado;
+    h.join();
+    COMPRUEBA(primero == 200 && otra == 409 && *b.veces == 1, "PAG-022");
+}
+
+PRUEBA(pag_023_la_identidad_separa_claves) {
+    Banco b;
+    COMPRUEBA(b(cobro("k23", R"({"monto":1})", "Bearer a")).cuerpo != b(cobro("k23", R"({"monto":1})", "Bearer b")).cuerpo,
+              "PAG-023: otro Authorization");
+    auto una = cobro("k23c");
+    una.anadir("cookie", "preferencia=1");
+    una.anadir("cookie", "cero_sid=uno");
+    auto otra = cobro("k23c");
+    otra.anadir("cookie", "preferencia=1");
+    otra.anadir("cookie", "cero_sid=dos");
+    COMPRUEBA(una.cabecera("cookie") == "preferencia=1; cero_sid=uno", "PAG-023: las cookies se unen con «; »");
+    COMPRUEBA(identidad_de(una, "k") != identidad_de(otra, "k"), "PAG-023: cookies partidas");
+}
+
+PRUEBA(pag_024_solo_el_5xx_de_la_accion_libera) {
+    Banco b;
+    COMPRUEBA(b(cobro("k24", R"({"falla":true})")).estado == 500, "PAG-024: 500");
+    COMPRUEBA(b(cobro("k24", R"({"falla":true})")).estado == 500 && *b.veces == 2, "PAG-024: liberada");
+    COMPRUEBA(b(cobro("k24b", R"({"rechaza":true})")).estado == 403, "PAG-024: 403 de la acción");
+    const auto r = b(cobro("k24b", R"({"rechaza":true})"));
+    COMPRUEBA(r.estado == 403 && tiene(r, "Idempotent-Replayed") && *b.veces == 3, "PAG-024: el 4xx se guarda");
+    COMPRUEBA(b(cobro("k24c", "{roto")).estado == 400 && tiene(b(cobro("k24c", "{roto")), "Idempotent-Replayed"),
+              "PAG-024: el 400 del JSON es de la acción");
+}
+
+PRUEBA(pag_025_y_pag_026_lo_vencido_se_olvida) {
+    ClavesEnMemoria c{10, 64 << 20, 0s};
+    COMPRUEBA(holds_alternative<monostate>(c.reservar("k", "h", 0ms)), "PAG-026: reservar");
+    COMPRUEBA(holds_alternative<monostate>(c.reservar("k", "h", 60s)), "PAG-026: la marca en curso caduca sola");
+    COMPRUEBA(holds_alternative<Anterior>(c.reservar("k", "h", 60s)), "PAG-026: insertar si no existe");
+    c.cerrar("k", Respuesta::texto("ok"));
+    COMPRUEBA(holds_alternative<monostate>(c.reservar("k", "h", 60s)), "PAG-025: pasada la retención, clave nueva");
+}
+
+PRUEBA(pag_027_lleno_es_503_antes_de_la_accion) {
+    Banco b{make_shared<ClavesEnMemoria>(1)};
+    COMPRUEBA(b(cobro("k27a")).estado == 200, "PAG-027: cabe una");
+    const auto r = b(cobro("k27b"));
+    COMPRUEBA(r.estado == 503 && tiene(r, "Retry-After") && *b.veces == 1, "PAG-027: 503 sin acción");
+    COMPRUEBA(tiene(b(cobro("k27a")), "Idempotent-Replayed"), "PAG-027: no olvida la que vale");
+    Banco poco{make_shared<ClavesEnMemoria>(100, size_t{1} << 20)};
+    COMPRUEBA(poco(cobro("k27c")).estado == 503, "PAG-027: también por octetos");
+}
+
+PRUEBA(pag_028_ni_cabeceras_ni_cuerpos_en_el_log) {
+    Banco b;
+    b(aviso(R"({"id":"privado-28"})"));
+    b(cobro("k28", R"({"falla":true,"tarjeta":"privado-28"})", "Bearer privado-28"));
+    for (const auto& l : b.s.log().lineas()) {
+        COMPRUEBA(!l.contains("privado-28") && !l.contains("v1="), "PAG-028: " + l);
+    }
+}
+
+PRUEBA(pag_030_una_respuesta_que_no_cabe_no_se_guarda) {
+    Banco b;
+    COMPRUEBA(b(cobro("k30", R"({"grande":true})")).cuerpo.size() > kMaxGuardada, "PAG-030: se entrega");
+    COMPRUEBA(b(cobro("k30", R"({"grande":true})")).estado == 409 && *b.veces == 1, "PAG-030: y queda usada");
+    bool anotado = false;
+    for (const auto& l : b.s.log().lineas()) anotado = anotado || l.contains("1 MiB");
+    COMPRUEBA(anotado, "PAG-030: aviso en el log");
+}
+
+PRUEBA(pag_031_si_falla_cero_la_clave_queda_usada) {
+    Banco b;
+    COMPRUEBA(b(cobro("k31", R"({"nan":true})")).estado == 500, "PAG-031: 500");
+    COMPRUEBA(b(cobro("k31", R"({"nan":true})")).estado == 409 && *b.veces == 1, "PAG-031: 409 sin acción");
+}
+
+PRUEBA(pag_032_los_avisos_no_pasan_por_idempotente) {
+    Banco b;
+    const string cuerpo = R"({"id":32})";
+    auto mala = aviso(cuerpo, "t=" + to_string(ahora()) + ",v1=" + string(64, '0'));
+    mala.anadir("idempotency-key", "k32");
+    auto buena = aviso(cuerpo);
+    buena.anadir("idempotency-key", "k32");
+    COMPRUEBA(b(mala).estado == 401, "PAG-032: 401");
+    const auto r = b(buena);
+    COMPRUEBA(r.estado == 200 && !tiene(r, "Idempotent-Replayed"), "PAG-032: el 401 no se guardó");
+}
+
+PRUEBA(pag_033_set_cookie_no_se_repite) {
+    Banco b;
+    const auto a = b(pedir("POST", "/sesion", {{"idempotency-key", "k33"}}));
+    const auto c = b(pedir("POST", "/sesion", {{"idempotency-key", "k33"}}));
+    COMPRUEBA(tiene(a, "Set-Cookie") && !tiene(c, "Set-Cookie") && tiene(c, "Idempotent-Replayed"), "PAG-033");
+}
+
+}
+
+PRUEBAS_MAIN
