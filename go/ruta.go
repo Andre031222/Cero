@@ -118,6 +118,7 @@ type ruta struct {
 	metodo string
 	molde  *molde
 	accion Accion
+	aviso  bool
 }
 
 type enrutador struct {
@@ -126,6 +127,7 @@ type enrutador struct {
 
 type resolucion struct {
 	accion     Accion
+	aviso      bool
 	molde      *molde
 	variables  map[string]string
 	permitidos []string
@@ -141,7 +143,7 @@ func (r *enrutador) agregar(metodo, patron string, accion Accion) error {
 			return fmt.Errorf("ruta repetida: %s %s", metodo, patron)
 		}
 	}
-	r.rutas = append(r.rutas, ruta{metodo, p, accion})
+	r.rutas = append(r.rutas, ruta{metodo: metodo, molde: p, accion: accion})
 	return nil
 }
 
@@ -162,7 +164,7 @@ func (r *enrutador) resolver(metodo, camino string) resolucion {
 			}
 		}
 		if elegida != nil {
-			return resolucion{accion: elegida.accion, molde: elegida.molde, variables: variables}
+			return resolucion{accion: elegida.accion, aviso: elegida.aviso, molde: elegida.molde, variables: variables}
 		}
 	}
 	if verbos["GET"] {

@@ -7,8 +7,12 @@ import (
 	"testing"
 )
 
+func fijo(octetos int) func(*Peticion) int {
+	return func(*Peticion) int { return octetos }
+}
+
 func leer(texto string) (*Peticion, error) {
-	l := &lectura{r: bufio.NewReaderSize(strings.NewReader(texto), 2*maxLinea), maxCuerpo: 64}
+	l := &lectura{r: bufio.NewReaderSize(strings.NewReader(texto), 2*maxLinea), tope: fijo(64)}
 	return l.peticion()
 }
 

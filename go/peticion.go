@@ -26,6 +26,7 @@ type Peticion struct {
 	Cuerpo    []byte
 	Cliente   string
 	cabeceras map[string]string
+	repetidas map[string]bool
 	variables map[string]string
 }
 
@@ -96,9 +97,9 @@ func mal(motivo string) error {
 }
 
 type lectura struct {
-	r         *bufio.Reader
-	maxCuerpo int
-	antes     func(*Peticion) error
+	r     *bufio.Reader
+	tope  func(*Peticion) int
+	antes func(*Peticion) error
 }
 
 func (l *lectura) peticion() (*Peticion, error) {
@@ -113,7 +114,7 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.cabeceras, err = l.cabeceras(); err != nil {
+	if p.cabeceras, p.repetidas, err = l.cabeceras(); err != nil {
 		return nil, err
 	}
 	host, hay := p.cabeceras["host"]
@@ -123,7 +124,7 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if strings.ContainsAny(host, " \t/\\?#@,") {
 		return nil, mal("Host inválido")
 	}
-	if p.Cuerpo, err = l.cuerpo(p); err != nil {
+	if p.Cuerpo, err = l.cuerpo(p, l.tope(p)); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -183,33 +184,39 @@ func partirInicial(linea string) (*Peticion, error) {
 	return &Peticion{Metodo: metodo, Destino: destino, Version: version}, nil
 }
 
-func (l *lectura) cabeceras() (map[string]string, error) {
+func (l *lectura) cabeceras() (map[string]string, map[string]bool, error) {
 	cabeceras := map[string]string{}
+	repetidas := map[string]bool{}
 	for vistas := 0; ; vistas++ {
 		linea, err := l.linea()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if linea == "" {
-			return cabeceras, nil
+			return cabeceras, repetidas, nil
 		}
 		if vistas >= maxCabeceras {
-			return nil, &rechazo{431, "demasiadas cabeceras"}
+			return nil, nil, &rechazo{431, "demasiadas cabeceras"}
 		}
 		clave, valor, err := campo(linea)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		previo, repetida := cabeceras[clave]
+		if repetida {
+			repetidas[clave] = true
+		}
 		switch {
 		case !repetida:
 			cabeceras[clave] = valor
 		case clave == "host":
-			return nil, mal("Host repetido")
+			return nil, nil, mal("Host repetido")
 		case clave == "content-length":
 			if previo != valor {
-				return nil, mal("Content-Length repetido con otro valor")
+				return nil, nil, mal("Content-Length repetido con otro valor")
 			}
+		case clave == "cookie":
+			cabeceras[clave] = previo + "; " + valor
 		default:
 			cabeceras[clave] = previo + ", " + valor
 		}
@@ -239,7 +246,7 @@ func valorLimpio[T string | []byte](valor T) bool {
 	return true
 }
 
-func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
+func (l *lectura) cuerpo(p *Peticion, tope int) ([]byte, error) {
 	te, conTE := p.cabeceras["transfer-encoding"]
 	cl, conCL := p.cabeceras["content-length"]
 	if conTE && conCL {
@@ -261,7 +268,7 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 		if err := l.seguir(p); err != nil {
 			return nil, err
 		}
-		return l.porTrozos()
+		return l.porTrozos(tope)
 	}
 	if !conCL {
 		return nil, nil
@@ -270,7 +277,7 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if largo > uint64(l.maxCuerpo) {
+	if largo > uint64(tope) {
 		return nil, &rechazo{413, "el cuerpo pasa del tope"}
 	}
 	if largo == 0 {
@@ -311,7 +318,7 @@ func (l *lectura) seguir(p *Peticion) error {
 	return l.antes(p)
 }
 
-func (l *lectura) porTrozos() ([]byte, error) {
+func (l *lectura) porTrozos(tope int) ([]byte, error) {
 	var cuerpo bytes.Buffer
 	for {
 		linea, err := l.cruda()
@@ -328,7 +335,7 @@ func (l *lectura) porTrozos() ([]byte, error) {
 		if !ok {
 			return nil, mal("tamaño de trozo inválido")
 		}
-		if n > uint64(l.maxCuerpo-cuerpo.Len()) {
+		if n > uint64(tope-cuerpo.Len()) {
 			return nil, &rechazo{413, "el cuerpo pasa del tope"}
 		}
 		if n == 0 {

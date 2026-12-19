@@ -225,6 +225,19 @@ firma; `serializar` comprueba la respuesta con la nueva `comprobar`. `python3 sp
 da 31 pasan y 2 no aplican contra `conforme.ts`, tres veces seguidas sobre el mismo proceso: los dos
 necesitan CSRF y sesiones, que TypeScript no tiene.
 
+### Go: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
+
+`Servidor()` suma `Aviso(camino, secreto, accion, opciones...)`, `Idempotente()` e
+`IdempotenteEn(almacen)`, con `CabeceraFirma`, `Tolerancia`, la interfaz `Almacen` y
+`AlmacenEnMemoria()`. Solo usa la biblioteca estándar. Varias líneas `Cookie` se unen ahora con `"; "`
+en vez de `", "`. Nada de lo que había cambia de firma. `pagos.py` da 31 de 33 y 2 que no aplican:
+necesitan CSRF y sesiones, que Go no tiene.
+
+Tras una revisión independiente: la marca en curso no vence mientras la acción corre, y en un almacén
+compartido se renueva; guardar y liberar exigen la ficha de la reserva; la identidad es solo
+`Authorization`; ser aviso es de la ruta resuelta y no del camino; y una respuesta con un estado o una
+cabecera que no se puede mandar gasta la clave.
+
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `servidor()->aviso($camino, $secreto, $accion)` y `->idempotente()`, en `php/cero/Pagos.php`, con

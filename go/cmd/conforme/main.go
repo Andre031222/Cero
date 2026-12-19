@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	cero "github.com/Andre031222/Cero/go"
@@ -17,6 +20,48 @@ func eco(p *cero.Peticion) any {
 func repetido(octetos int) cero.Accion {
 	cuerpo := bytes.Repeat([]byte("x"), octetos)
 	return func(*cero.Peticion) any { return cuerpo }
+}
+
+var avisos, cobros atomic.Int64
+
+type evento struct {
+	ID     string  `json:"id"`
+	Tipo   string  `json:"tipo"`
+	Espera float64 `json:"espera"`
+}
+
+func recibir(p *cero.Peticion) any {
+	e := cero.JSON[evento](p)
+	time.Sleep(time.Duration(e.Espera) * time.Millisecond)
+	if e.Tipo == "falla" {
+		return fmt.Errorf("el aviso %s falla a propósito", e.ID)
+	}
+	avisos.Add(1)
+	return map[string]string{"id": e.ID}
+}
+
+type pedido struct {
+	Monto           float64 `json:"monto"`
+	Espera          float64 `json:"espera"`
+	Falla           bool    `json:"falla"`
+	Irrepresentable bool    `json:"irrepresentable"`
+}
+
+func cobrar(p *cero.Peticion) any {
+	d := cero.JSON[pedido](p)
+	n := cobros.Add(1)
+	time.Sleep(time.Duration(d.Espera) * time.Millisecond)
+	if d.Falla {
+		return errors.New("el cobro falla a propósito")
+	}
+	if d.Irrepresentable {
+		return map[string]float64{"cobro": math.NaN()}
+	}
+	return map[string]any{"cobro": n, "monto": d.Monto}
+}
+
+func cuenta(*cero.Peticion) any {
+	return map[string]int64{"avisos": avisos.Load(), "cobros": cobros.Load()}
 }
 
 func main() {
@@ -39,6 +84,10 @@ func main() {
 		Post("/eco", eco).
 		Get("/grande", repetido(1<<20)).
 		Get("/descarga", repetido(32<<20)).
+		Aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", recibir).
+		Post("/pagos/cobro", cobrar).
+		Get("/pagos/cuenta", cuenta).
+		Idempotente().
 		ConPlazos(plazos).
 		Escuchar()
 }

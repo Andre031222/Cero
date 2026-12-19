@@ -4,8 +4,9 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: hito 1.** HTTP/1.1, ruteo y plazos. **27 de 27 vectores del banco**, 13 de 13 ataques de
-HTTP/1.1 y 85 pruebas propias, que citan 49 requisitos.
+**Estado: hito 1, más pagos.** HTTP/1.1, ruteo, plazos, avisos firmados e idempotencia. **27 de 27
+vectores del banco**, 13 de 13 ataques de HTTP/1.1, 31 de 33 en `pagos.py` (los otros dos no
+aplican: sin CSRF ni sesiones) y 114 pruebas propias, que citan 82 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -89,6 +90,51 @@ func main() {
 
 Las rutas se registran antes de `Escuchar`. Después, las rutas solo se leen.
 
+## Pagos
+
+```go
+cero.Servidor().
+	Aviso("/pagos/aviso", os.Getenv("SECRETO_PAGOS"), func(p *cero.Peticion) any { ... }).
+	Idempotente().
+	Post("/cobros", crearCobro).
+	Escuchar()
+```
+
+- `Aviso(camino, secreto, accion)` registra un `POST` que solo ejecuta la acción con una firma
+  `Firma: t=<segundos>,v1=<hex>` correcta y reciente ([`spec/pagos.md`](../spec/pagos.md),
+  `PAG-001` a `PAG-016`). `cero.CabeceraFirma("Stripe-Signature")` y `cero.Tolerancia(d)` cambian el
+  nombre de la cabecera y los 300 s. Un secreto de menos de 16 octetos no arranca. El tope de 1 MiB
+  vale para el patrón de la ruta y se comprueba con el `Content-Length` o mientras llegan los trozos,
+  antes de leer el cuerpo entero.
+- `Idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` repetido reciba la primera
+  respuesta (`PAG-017` a `PAG-033`). La memoria tiene tope de 100 000 claves y 256 MiB, contando las
+  cabeceras guardadas y 1 MiB por clave en curso; llena, da 503 con `Retry-After` antes de la acción.
+  Una clave en curso no vence: vive hasta que la acción termina.
+- Las rutas de `Aviso` no pasan por `Idempotente()`. Cuenta la ruta que resuelve la petición, no el
+  camino: `Post("/pagos/cobro")` junto a `Aviso("/pagos/{proveedor}")` sigue siendo idempotente.
+- La identidad es `Authorization`, sin distinguir mayúsculas en el esquema. Las cookies no cuentan
+  mientras Go no tenga sesiones: una aplicación que identifica a su cliente con una cookie propia
+  necesita claves que no se repitan entre clientes, como un UUID.
+- Un 5xx de la acción libera la clave; cualquier respuesta menor que 500 se guarda sin `Set-Cookie`,
+  también un 4xx. Si la acción terminó y su respuesta no se puede formar (un `NaN`, un estado 600,
+  una cabecera con un salto de línea), sale 500 y repetir la clave da 409.
+
+Con más de una instancia, `IdempotenteEn(almacen)` recibe un almacén compartido que cumpla
+`cero.Almacen`:
+
+| Método | Qué tiene que hacer |
+|---|---|
+| `Reservar(clave, entrada)` | insertar si no existe, en una sola operación atómica; si existe, devolver la que hay |
+| `Renovar(clave, ficha, vence)` | mover el vencimiento, solo si la entrada sigue `EnCurso` con esa ficha |
+| `Guardar(clave, entrada)` | reemplazar la reserva, solo si sigue `EnCurso` con la ficha de la entrada |
+| `Liberar(clave, ficha)` | borrar la reserva, solo si sigue `EnCurso` con esa ficha |
+
+La reserva llega con un arriendo de 30 s y Cero la renueva cada 15 s mientras la acción corre, así
+que la caída de una instancia bloquea la clave 30 s como mucho. Si `Reservar` falla, la respuesta es
+503 y la acción no corre; si falla `Guardar` o `Liberar`, la respuesta se entrega y el fallo va al
+log. En ese caso la clave queda libre al vencer el arriendo. Los avisos vistos viven siempre en la
+memoria de cada proceso.
+
 ## Decisiones
 
 **Una goroutine por conexión.** Es lo natural en Go y cuesta pocos KiB por conexión, así que no
@@ -159,6 +205,7 @@ go test -count=1 -race ./...
 go build -o /tmp/conforme ./cmd/conforme
 /tmp/conforme 23777 &
 python3 ../spec/banco/correr.py 127.0.0.1 23777
+python3 ../spec/banco/pagos.py 127.0.0.1 23777
 python3 ../spec/banco/ataques.py --solo-http1 /tmp/conforme
 ```
 
@@ -168,7 +215,7 @@ a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 0 o negativo sale con 1 sin escuchar.
 
 Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 27 de 27 vectores, 13 de 13 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 85 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+(los ocho de HTTP/2 salen «n/a») y 114 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto
@@ -203,14 +250,17 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 `_test.go`:
 
 ```bash
-grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
+grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 49: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026` y `RUT-038`.
+Hoy son 82: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` y
+`PAG-001`–`PAG-033`.
 
 ## Lo que falta
 
-- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`).
+- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`). Sin CSRF ni sesiones,
+  `cmd/conforme` no tiene `/pagos/protegido`, y en `pagos.py` no aplican el 403 de CSRF que no
+  gasta la clave (`PAG-024`) ni las cookies partidas con dos sesiones (`PAG-023`).
 - El resto del despacho: conversión de variables, middleware, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
 - HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.

@@ -46,6 +46,8 @@ type Aplicacion struct {
 	apagado    time.Duration
 	direccion  string
 	malas      []string
+	conAvisos  bool
+	almacen    Almacen
 	registro   *log.Logger
 }
 
@@ -288,8 +290,8 @@ func (s *Aplicacion) atender(conexion net.Conn, abiertas *enCurso) {
 	cliente, _, _ := net.SplitHostPort(conexion.RemoteAddr().String())
 	l := &lector{conexion: conexion}
 	lectura := &lectura{
-		r:         bufio.NewReaderSize(l, 2*maxLinea),
-		maxCuerpo: s.maxCuerpo,
+		r:    bufio.NewReaderSize(l, 2*maxLinea),
+		tope: s.topeDe,
 		antes: func(p *Peticion) error {
 			l.esperar(s.plazos.SinAvance, s.plazos.Cuerpo)
 			if p.Version == "HTTP/1.1" && strings.EqualFold(p.cabeceras["expect"], "100-continue") {
@@ -380,21 +382,33 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 		return Estado(404, "no encontrado")
 	}
 	p.variables = resolucion.variables
-	return s.actuar(resolucion, p)
+	if s.almacen != nil && (p.Metodo == "POST" || p.Metodo == "PATCH") && !resolucion.aviso {
+		return s.idempotente(resolucion, p)
+	}
+	r, _ := s.actuar(resolucion, p)
+	return r
 }
 
-func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta) {
+func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta, fallo bool) {
 	patron := resolucion.molde.String()
 	defer func() {
 		if v := recover(); v != nil {
-			r = s.fallar(p, patron, v)
+			r, fallo = s.fallar(p, patron, v), true
 		}
+		if _, vale := r.cabeza(false); !vale {
+			s.registro.Printf("%s %s dio una respuesta inválida: estado %d o cabeceras que no se pueden mandar", p.Metodo, patron, r.Estado)
+			r, fallo = interno(patron), false
+		}
+		fallo = fallo && r.Estado >= 500
 	}()
 	v := resolucion.accion(p)
-	if err, ok := v.(error); ok {
-		return s.fallar(p, patron, err)
+	switch v.(type) {
+	case error:
+		return s.fallar(p, patron, v), true
+	case Respuesta, *Respuesta:
+		return comoRespuesta(v), true
 	}
-	return comoRespuesta(v)
+	return comoRespuesta(v), false
 }
 
 func (s *Aplicacion) fallar(p *Peticion, patron string, v any) Respuesta {
