@@ -10,6 +10,7 @@ import time
 
 from cero.http2 import AVANCE, PREAMBULO, Conexion, ascenso
 from cero.observabilidad import Registro
+from cero.pagos import Aviso, Claves, Idempotencia
 from cero.peticion import (LIMITE_CUERPO, LIMITE_JSON, METODOS, Preambulo, Rechazo, encuadre,
                            leer_cabecera, leer_cuerpo)
 from cero.respuesta import Respuesta, como_respuesta, comprobar, serializar, texto
@@ -81,6 +82,8 @@ class Servidor:
         self.cadena = self._despachar
         self.manejadores = {}
         self.defecto = None
+        self.avisos = {}
+        self.idempotencia = None
 
     def ruta(self, verbo, patron, accion=None):
         if accion is None:
@@ -105,6 +108,18 @@ class Servidor:
 
     def patch(self, patron, accion=None):
         return self.ruta("PATCH", patron, accion)
+
+    def aviso(self, camino, secreto, accion, **ajustes):
+        self.avisos[camino] = Aviso(secreto, accion, **ajustes)
+        return self.ruta("POST", camino, self.avisos[camino])
+
+    def idempotente(self, almacen=None):
+        self.idempotencia = Idempotencia(Claves() if almacen is None else almacen, self.registro)
+        return self
+
+    def tope(self, peticion):
+        aviso = self.avisos.get(peticion.camino) if peticion.verbo == "POST" else None
+        return self.limite_cuerpo if aviso is None else min(self.limite_cuerpo, aviso.tope)
 
     def usar(self, capa):
         self.capas.append(capa)
@@ -190,10 +205,12 @@ class Servidor:
         else:
             peticion.patron, peticion.variables = resultado.patron, resultado.variables
             accion = resultado.accion
-        if self.csrf is not None and not self.csrf.admite(peticion):
+        if self.csrf is not None and not isinstance(accion, Aviso) and not self.csrf.admite(peticion):
             return texto(403, "token CSRF ausente o inválido")
         try:
-            return como_respuesta(accion(peticion))
+            if self.idempotencia is None:
+                return como_respuesta(accion(peticion))
+            return self.idempotencia.atender(peticion, lambda: como_respuesta(accion(peticion)))
         except Exception as fallo:
             return self._recuperar(peticion, fallo)
 
@@ -336,7 +353,8 @@ class Servidor:
                 return False
             inicio = time.monotonic()
             peticion.cliente = cliente
-            forma = encuadre(peticion, self.limite_cuerpo)
+            tope = self.tope(peticion)
+            forma = encuadre(peticion, tope)
             reloj.limite = time.monotonic() + self.plazo_cuerpo
             expect = peticion.cabecera("expect")
             if expect is not None:
@@ -345,7 +363,7 @@ class Servidor:
                 if peticion.version == "HTTP/1.1" and forma != 0:
                     conexion.settimeout(self.espera)
                     conexion.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
-            leer_cuerpo(entrada, peticion, forma, self.limite_cuerpo)
+            leer_cuerpo(entrada, peticion, forma, tope)
         except Rechazo as rechazo:
             if isinstance(rechazo, Preambulo) and primera and entrada.read(8) == PREAMBULO[16:]:
                 self._h2(conexion, reloj, entrada, cliente)

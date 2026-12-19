@@ -1,12 +1,14 @@
 import os
 import sys
+import threading
 import time
 from urllib.parse import parse_qs
 
-from cero import Acceso, Metricas, Registro, Respuesta, Salud, servidor
+from cero import Acceso, Csrf, Metricas, Registro, Respuesta, Salud, servidor
 from cero.observabilidad import interpolar
 
 IGNORADAS = ["/salud", "/metricas", "/control"]
+SECRETO_PAGOS = "cero-conformidad-pagos-no-es-un-secreto"
 
 
 def eco(peticion):
@@ -40,6 +42,35 @@ def fallar(peticion):
     raise RuntimeError("SECRETO-7f3")
 
 
+class Caja:
+
+    def __init__(self):
+        self.avisos = 0
+        self.cobros = 0
+        self.cerrojo = threading.Lock()
+
+    def avisar(self, peticion):
+        evento = peticion.json()
+        if evento.get("tipo") == "falla":
+            raise RuntimeError("el aviso de prueba falla a propósito")
+        with self.cerrojo:
+            self.avisos += 1
+        return {"id": evento.get("id")}
+
+    def cobrar(self, peticion):
+        datos = peticion.json()
+        with self.cerrojo:
+            self.cobros += 1
+            numero = self.cobros
+        time.sleep(min(int(datos.get("espera", 0)), 10_000) / 1000)
+        if datos.get("falla"):
+            raise RuntimeError("el cobro de prueba falla a propósito")
+        return {"cobro": numero, "monto": datos.get("monto")}
+
+    def cuenta(self, peticion):
+        return {"avisos": self.avisos, "cobros": self.cobros}
+
+
 def main():
     entorno = os.environ
     registro = Registro(entorno.get("CERO_CONF_LOG") or None, entorno.get("CERO_CONF_NIVEL") or "INFO")
@@ -63,11 +94,17 @@ def main():
     try:
         app = servidor(registro=registro, metricas=metricas,
                        acceso=Acceso(entorno.get("CERO_CONF_ACCESO") or None, ignoradas=IGNORADAS),
+                       csrf=Csrf(exentas=["/eco", "/control", "/pagos/cobro"]),
                        **plazos(sys.argv[2:3]))
     except ValueError as fallo:
         print(f"cero no arranca: plazo inválido: {fallo}", file=sys.stderr, flush=True)
         raise SystemExit(2)
-    app.get("/", lambda peticion: "cero, conforme\n") \
+    caja = Caja()
+    app.idempotente() \
+        .aviso("/pagos/aviso", SECRETO_PAGOS, caja.avisar) \
+        .post("/pagos/cobro", caja.cobrar) \
+        .get("/pagos/cuenta", caja.cuenta) \
+        .get("/", lambda peticion: "cero, conforme\n") \
         .get("/eco", eco) \
         .post("/eco", eco) \
         .get("/texto", lambda peticion: "texto") \

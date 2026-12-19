@@ -536,7 +536,7 @@ class Conexion:
         flujo.peticion = peticion_de(campos, self.cliente)
         if bloque.fin:
             self._completo(id, flujo)
-        elif declarado is not None and declarado > self.servidor.limite_cuerpo:
+        elif declarado is not None and declarado > self.servidor.tope(flujo.peticion):
             self._rehusar(id, 413)
         else:
             flujo.limite = self.ahora + self.servidor.plazo_cuerpo
@@ -567,7 +567,7 @@ class Conexion:
         total = len(flujo.cuerpo) + len(datos)
         if flujo.declarado is not None and total > flujo.declarado:
             self._cortar(id, PROTOCOLO)
-        elif total > self.servidor.limite_cuerpo:
+        elif total > self.servidor.tope(flujo.peticion):
             self._rehusar(id, 413)
         elif self.guardado + len(datos) > self.servidor.en_vuelo:
             self._rehusar(id, 503)
