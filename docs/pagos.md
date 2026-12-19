@@ -87,6 +87,11 @@ Sin `Authorization` y sin sesión, todos los clientes son la misma identidad: co
 Lo guardado dura 24 h. Por omisión vive en memoria, así que con más de una instancia hay que
 darle el mismo almacén compartido que a las sesiones.
 
+**Manda la misma clave al proveedor.** Si el almacén compartido falla justo después de cobrar, el
+cliente recibe su respuesta pero la clave no queda guardada, y un reintento posterior volvería a
+ejecutar la acción. Con la misma clave en la llamada al proveedor (Stripe y otros la aceptan en
+`Idempotency-Key`), el segundo intento no cobra. Con el almacén en memoria no pasa.
+
 ## Lo que Cero no hace
 
 - **No toca datos de tarjeta.** Los números de tarjeta van del navegador al proveedor, con su
