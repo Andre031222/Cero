@@ -327,7 +327,7 @@ def clave_mala():
     estado, _, _ = pedir("POST", COBRO, [("Content-Type", "application/json"), ("Idempotency-Key", clave()),
                                          ("Idempotency-Key", clave())], b'{"monto":10}')
     vistos.append(f"dos cabeceras {estado}")
-    largo, _, _ = cobrar("b" * 255, {"monto": 10, "nota": uuid.uuid4().hex})
+    largo, _, _ = cobrar(uuid.uuid4().hex.ljust(255, "b"), {"monto": 10, "nota": uuid.uuid4().hex})
     despues = cobros()
     ok = all(v.endswith(" 400") for v in vistos) and largo == 200 and despues == antes + 1
     return ok, ", ".join(vistos) + f", 255 caracteres {largo}; cobros {antes} → {despues}"
