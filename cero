@@ -75,7 +75,7 @@ texto_es() {
     ver-omitido)      printf '%s' 'omitido a pedido' ;;
     ver-sin-h2)       printf '%s' 'no aplica: todavía no habla HTTP/2' ;;
     ver-pagos)        printf '%s' 'pagos' ;;
-    ver-pagos-na)     printf '%s' 'juez escrito; Python y Rust lo pasan, verificar aún no lo corre' ;;
+    ver-pagos-na)     printf '%s' 'juez escrito; Python, Rust y PHP lo pasan, verificar aún no lo corre' ;;
     ver-h2-na)        printf '%s' 'h2 n/a' ;;
     ver-no-ci)        printf '%s' 'lo demás está bien, pero esta corrida NO equivale a CI: motores reales omitidos a pedido' ;;
     ver-sin-vectores) printf '%s' 'sin resumen del banco' ;;
@@ -149,7 +149,7 @@ texto_en() {
     ver-omitido)      printf '%s' 'skipped on request' ;;
     ver-sin-h2)       printf '%s' 'not applicable: no HTTP/2 yet' ;;
     ver-pagos)        printf '%s' 'payments' ;;
-    ver-pagos-na)     printf '%s' 'judge written; Python and Rust pass it, verificar does not run it yet' ;;
+    ver-pagos-na)     printf '%s' 'judge written; Python, Rust and PHP pass it, verificar does not run it yet' ;;
     ver-h2-na)        printf '%s' 'h2 n/a' ;;
     ver-no-ci)        printf '%s' 'the rest is fine, but this run is NOT equivalent to CI: real engines skipped on request' ;;
     ver-sin-vectores) printf '%s' 'no bench summary' ;;
