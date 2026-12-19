@@ -115,7 +115,7 @@ y `/pagos/cobro` eximida de él (`/pagos/protegido`, no):
 |---|---|---|
 | `/pagos/aviso` | POST | aviso con el secreto `cero-conformidad-pagos-no-es-un-secreto` y la tolerancia y el tope por defecto. La acción lee el JSON y espera `espera` ms si viene; después, si `tipo` es `falla`, falla; si no, suma uno a `avisos` y devuelve `{"id": <id del evento>}` |
 | `/pagos/cobro` | POST | con `idempotente()` activo en el servidor. Lee `{"monto", "espera", "falla", "irrepresentable"}` (un JSON roto es su 400), suma uno a `cobros`, espera `espera` ms si viene, falla si `falla` es verdadero; si `irrepresentable` es verdadero devuelve algo que Cero no puede serializar (un NaN, un ciclo); si no, `{"cobro": <cobros>, "monto": <monto>}` |
-| `/pagos/protegido` | POST | sujeta a CSRF y a `idempotente()`; sin token, su 403 abre sesión con `Set-Cookie`. La acción no se alcanza en el juez. Una implementación sin CSRF ni sesiones no la monta: con su 404, el vector de CSRF de `PAG-024` no aplica y `PAG-023` usa cookies de sesión inventadas |
+| `/pagos/protegido` | POST | sujeta a CSRF y a `idempotente()`; sin token, su 403 abre sesión con `Set-Cookie`. La acción no se alcanza en el juez. Una implementación sin CSRF ni sesiones no la monta: con su 404, el vector de CSRF de `PAG-024` y el de cookies partidas de `PAG-023` no aplican |
 | `/pagos/cuenta` | GET | `{"avisos": <n>, "cobros": <n>}` |
 
 El secreto es público a propósito: solo firma avisos de prueba. Las claves y los eventos llevan un

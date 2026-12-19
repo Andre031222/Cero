@@ -490,7 +490,7 @@ def aviso_sin_idempotencia():
 def sesion() -> str | None:
     estado, cabeceras, _ = pedir("POST", PROTEGIDO, [("Content-Type", "application/json")], b"{}")
     if estado == 404:
-        return f"sesion={uuid.uuid4().hex}"
+        raise LookupError
     for linea in cabeceras.get("set-cookie", []):
         par = linea.split(";")[0].strip()
         if "=" in par:
@@ -499,7 +499,10 @@ def sesion() -> str | None:
 
 
 def cookies_partidas():
-    una, otra = sesion(), sesion()
+    try:
+        una, otra = sesion(), sesion()
+    except LookupError:
+        return None, f"{PROTEGIDO} da 404: la implementación no tiene sesiones"
     if not una or not otra or una == otra:
         return False, f"POST {PROTEGIDO} sin token no abrió dos sesiones distintas: {una!r}, {otra!r}"
     k = clave()
