@@ -1,0 +1,94 @@
+# Pagos con Cero
+
+**Estado: propuesta.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
+`PAG-029`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
+lenguaje lo implementa todavía. Lo que sigue es la forma que se propone; puede cambiar antes de
+publicarse.
+
+Cero no cobra: eso lo hace el proveedor (Stripe, Mercado Pago, Culqi, Niubiz, PayPal…). Cero hace
+las dos cosas que todo sistema de pagos repite y casi todos hacen mal: **verificar los avisos** que
+manda el proveedor y **no repetir un cobro** cuando el cliente reintenta.
+
+## Lo que escribe la aplicación
+
+```python
+from cero import servidor
+import os
+
+servidor() \
+    .webhook("/pagos/aviso", os.environ["SECRETO_PAGOS"], lambda p: marcar_pagado(p.json()["id"])) \
+    .idempotente() \
+    .post("/cobros", lambda p: crear_cobro(p.json())) \
+    .escuchar()
+```
+
+Nada más. `webhook` registra un `POST` que solo ejecuta la acción si la firma es correcta y
+reciente; `idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` repetido reciba la
+primera respuesta en vez de cobrar dos veces.
+
+| Lenguaje | Aviso | Idempotencia |
+|---|---|---|
+| Java | `.webhook("/pagos/aviso", System.getenv("SECRETO_PAGOS"), c -> ...)` | `.idempotente()` |
+| Rust | `.webhook("/pagos/aviso", &secreto, \|c\| ...)` | `.idempotente()` |
+| C++ | `.webhook("/pagos/aviso", secreto, [](const Contexto& c) { ... })` | `.idempotente()` |
+| Python | `.webhook("/pagos/aviso", secreto, lambda p: ...)` | `.idempotente()` |
+| PHP | `->webhook('/pagos/aviso', $secreto, fn(Peticion $p) => ...)` | `->idempotente()` |
+| Go | `.Webhook("/pagos/aviso", secreto, func(p *cero.Peticion) any { ... })` | `.Idempotente()` |
+| C# | `.Webhook("/pagos/aviso", secreto, c => ...)` | `.Idempotente()` |
+| TypeScript | `.webhook("/pagos/aviso", secreto, (p) => ...)` | `.idempotente()` |
+
+La acción de un aviso es una acción como cualquier otra: recibe la petición, lee `json()` y
+devuelve lo que quiera. Si lanza una excepción, Cero responde 500 y el proveedor lo reintenta.
+
+## Los avisos
+
+- **La firma.** HMAC-SHA256 del secreto sobre `<t>.<cuerpo>`, en la cabecera
+  `Firma: t=<segundos>,v1=<hex>`. Se calcula sobre el cuerpo tal como llegó, antes de leer el JSON.
+- **El reloj.** Un aviso con más de 5 minutos de diferencia con el reloj del servidor, hacia atrás
+  o hacia delante, se rechaza. Si el servidor no tiene la hora sincronizada (NTP), los avisos
+  empiezan a fallar con 401.
+- **Las respuestas.** 400 si no es un aviso firmado, 401 si la firma no coincide o es vieja, 413 si
+  el cuerpo pasa de 1 MiB, 500 si la acción falla y 2xx si todo fue bien. El proveedor reintenta
+  todo lo que no es 2xx: un secreto mal puesto no pierde avisos mientras se corrija dentro del plazo de reintentos del proveedor.
+- **Las repeticiones.** El mismo aviso, idéntico, se responde 200 sin volver a ejecutar la acción.
+  Pero un proveedor que reintenta suele firmar de nuevo, con otra marca de tiempo: para eso la
+  acción tiene que ser segura de repetir. Lo normal es guardar el identificador del evento y no
+  procesarlo dos veces.
+- **Sin CSRF ni sesión.** La ruta de avisos no pide token ni abre sesión. No hay que eximirla a mano.
+
+## La idempotencia
+
+El cliente manda una clave única por operación, normalmente un UUID:
+
+```bash
+curl -X POST 127.0.0.1:8080/cobros \
+  -H 'Idempotency-Key: 6f1c2a1e-7d2b-4c8e-9a51-3b0f7e2d9c44' \
+  -H 'Content-Type: application/json' \
+  -d '{"monto": 1500, "moneda": "PEN"}'
+```
+
+| Si llega… | Cero responde |
+|---|---|
+| sin clave | como siempre: la acción corre cada vez |
+| la misma clave y el mismo cuerpo, ya terminada | la primera respuesta, con `Idempotent-Replayed: true` |
+| la misma clave y otro cuerpo | 422 |
+| la misma clave mientras la primera sigue en curso | 409 |
+| la misma clave desde otra identidad (`Authorization` o sesión) | es otra operación |
+| la misma clave después de un 500 | la acción corre otra vez |
+| una clave vacía, de más de 255 caracteres o con algo que no sea `A-Z a-z 0-9 - _ . :` | 400 |
+
+Lo guardado dura 24 h. Por omisión vive en memoria, así que con más de una instancia hay que
+darle el mismo almacén compartido que a las sesiones.
+
+## Lo que Cero no hace
+
+- **No toca datos de tarjeta.** Los números de tarjeta van del navegador al proveedor, con su
+  formulario o sus campos embebidos, y la aplicación solo ve un token. Así el servidor queda en el
+  alcance más pequeño de PCI DSS. Si la aplicación recibe números de tarjeta en su propio `POST`,
+  sale de ese alcance, y Cero no lo arregla.
+- **No escribe secretos en el log.** Ni el secreto de avisos, ni la firma, ni `Authorization`, ni
+  las cookies, ni los cuerpos de los avisos y los cobros.
+- **No llama al proveedor.** No hay SDK. Crear el cobro es una petición HTTPS que hace la
+  aplicación con la biblioteca estándar de su lenguaje.
+- **Guarda lo que la aplicación responde.** Si la respuesta de un cobro lleva datos personales,
+  quedan 24 h en el almacén de idempotencia. Mejor responder solo el identificador y el estado.

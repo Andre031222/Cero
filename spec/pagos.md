@@ -144,3 +144,23 @@ aplicación.
   idéntica.
 - **La API en cada lenguaje.** La forma propuesta está en [`docs/pagos.md`](../docs/pagos.md) y no
   es contrato.
+
+## Decisiones abiertas
+
+Lo que este borrador propone y el autor tiene que confirmar antes de que se implemente:
+
+1. **El nombre en la API:** `webhook(...)` o uno en castellano, como `aviso(...)`.
+2. **La cabecera de firma:** `Firma` fija, o un nombre por proveedor (`Stripe-Signature` tiene la
+   misma forma), y si Cero trae el manifiesto de algún proveedor que no firma `<t>.<cuerpo>`.
+3. **La tolerancia:** 300 s por omisión, y si se puede cambiar.
+4. **El tope de un aviso:** 1 MiB por omisión.
+5. **401 o 403** para la firma mala; 401 obliga a mandar `WWW-Authenticate`.
+6. **La clave:** opcional por omisión (`PAG-018`) u obligatoria con 400 cuando falta; y si se
+   aceptan las comillas del borrador IETF.
+7. **La identidad de `PAG-023`:** `Authorization` y la cookie de sesión, o solo una de las dos.
+8. **Qué se guarda:** todo lo menor que 500 (`PAG-024`), o solo 2xx.
+9. **La retención:** 24 h.
+10. **El almacén:** memoria por omisión y el mismo almacén compartido que las sesiones; sus topes
+    de entradas y octetos, y si lleno es 503 (`PAG-027`) o se olvida la más vieja.
+11. **El tope de una respuesta guardada:** qué pasa con una respuesta que no cabe.
+12. **El nombre de la cabecera de repetición:** `Idempotent-Replayed`, como Stripe.
