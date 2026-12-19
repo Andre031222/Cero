@@ -99,7 +99,7 @@ igual de ciego.
 | `python/` | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
 | `php/` | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
 | `go/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 49 citados en pruebas |
-| `csharp/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 54 citados en pruebas |
+| `csharp/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 87 citados en pruebas |
 | `typescript/` | 27 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
 
 El fallo que les queda a las cinco que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto

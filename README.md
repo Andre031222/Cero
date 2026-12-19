@@ -116,7 +116,7 @@ Tres principios:
 | [Python](python/) | sin TLS ni ALPN | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
 | [PHP](php/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
 | [Go](go/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 49 citados en pruebas |
-| [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 54 citados en pruebas |
+| [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 87 citados en pruebas |
 | [TypeScript](typescript/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
 
 - **Banco:** 27 vectores de conformidad con HTTP/1.1 (RFC 9112), cuatro de ellos de `RUT-038`.

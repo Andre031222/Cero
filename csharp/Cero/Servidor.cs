@@ -15,6 +15,7 @@ public sealed class Servidor : IDisposable
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
     readonly Router router = new();
+    Idempotencia? idempotencia;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -32,9 +33,9 @@ public sealed class Servidor : IDisposable
 
     internal int Puerto { get; private set; }
 
-    Servidor Ruta(string verbo, string patron, Func<Peticion, Task<object?>?> accion)
+    Servidor Ruta(string verbo, string patron, Func<Peticion, Task<object?>?> accion, bool aviso = false)
     {
-        router.Agregar(verbo, patron, accion);
+        router.Agregar(verbo, patron, accion, aviso);
         return this;
     }
 
@@ -51,6 +52,21 @@ public sealed class Servidor : IDisposable
     public Servidor Put(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("PUT", patron, accion);
     public Servidor Delete(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("DELETE", patron, accion);
     public Servidor Patch(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("PATCH", patron, accion);
+
+    public Servidor Aviso(string camino, string secreto, Func<Peticion, Task<object?>?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null)
+    {
+        var aviso = new Aviso(secreto, accion, cabecera, tolerancia ?? TimeSpan.FromSeconds(300));
+        return Ruta("POST", camino, aviso.Atender, true);
+    }
+
+    public Servidor Aviso(string camino, string secreto, Func<Peticion, object?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null) =>
+        Aviso(camino, secreto, p => Task.FromResult(accion(p)), cabecera, tolerancia);
+
+    public Servidor Idempotente(IAlmacenIdempotente? almacen = null)
+    {
+        idempotencia = new Idempotencia(almacen ?? new AlmacenIdempotenteEnMemoria());
+        return this;
+    }
 
     public Servidor Direccion(string ip)
     {
@@ -86,13 +102,19 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
-    public async Task<Respuesta> Responder(Peticion peticion)
+    public Task<Respuesta> Responder(Peticion peticion) => Responder(peticion, Resolver(peticion));
+
+    internal Resultado Resolver(Peticion peticion) => router.Resolver(peticion.Verbo, peticion.Camino);
+
+    internal long LimiteDe(Resultado resultado) =>
+        resultado is Resuelto { Aviso: true } ? Math.Min(limiteCuerpo, Cero.Aviso.Tope) : limiteCuerpo;
+
+    async Task<Respuesta> Responder(Peticion peticion, Resultado resultado)
     {
         if (peticion.Destino == "*")
             return Respuesta.Vacia(200).Con("Allow", string.Join(", ", Http1.Metodos));
         if (!peticion.Camino.StartsWith('/') || peticion.Camino.Contains("//"))
             return Respuesta.Texto("camino mal formado", 400);
-        var resultado = router.Resolver(peticion.Verbo, peticion.Camino);
         if (resultado is NoEncontrado)
             return Respuesta.Texto("no encontrado", 404);
         if (resultado is NoPermitido noPermitido)
@@ -100,22 +122,40 @@ public sealed class Servidor : IDisposable
         var resuelto = (Resuelto)resultado;
         peticion.Variables = resuelto.Variables;
         peticion.Ruta = resuelto.Patron;
+        if (idempotencia is not null && !resuelto.Aviso && Idempotencia.Aplica(peticion))
+            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
+        return (await Ejecutar(peticion, resuelto.Accion)).Respuesta;
+    }
+
+    internal static async Task<(Respuesta Respuesta, bool Formada)> Ejecutar(Peticion peticion, Func<Peticion, Task<object?>?> accion)
+    {
+        object? valor;
         try
         {
-            var tarea = resuelto.Accion(peticion);
-            var valor = tarea is null ? null : await tarea;
+            var tarea = accion(peticion);
+            valor = tarea is null ? null : await tarea;
             if (valor is Task)
                 throw new InvalidOperationException("la acción devolvió una Task sin esperarla: escríbela con async y await");
-            return Respuesta.De(valor);
         }
         catch (Rechazo rechazo)
         {
-            return Respuesta.Texto(rechazo.Message, rechazo.Estado);
+            valor = Respuesta.Texto(rechazo.Message, rechazo.Estado);
         }
         catch (Exception fallo)
         {
-            Console.Error.WriteLine($"cero: {peticion.Verbo} {resuelto.Patron} falló: {fallo}");
-            return Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500);
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta} falló: {fallo}");
+            return (Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500), true);
+        }
+        try
+        {
+            var respuesta = Respuesta.De(valor);
+            respuesta.Cabeza(null);
+            return (respuesta, true);
+        }
+        catch (Exception fallo)
+        {
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta imposible de formar: {fallo.Message}");
+            return (Respuesta.Texto("error interno", 500), false);
         }
     }
 
@@ -313,12 +353,15 @@ public sealed class Servidor : IDisposable
     {
         conexion.Plazo(plazoCabecera);
         Peticion? peticion;
+        Resultado resultado;
         try
         {
             peticion = await Http1.Cabecera(conexion);
             if (peticion is null)
                 return false;
-            var forma = Http1.Encuadre(peticion, limiteCuerpo);
+            resultado = Resolver(peticion);
+            var limite = LimiteDe(resultado);
+            var forma = Http1.Encuadre(peticion, limite);
             conexion.Plazo(plazoCuerpo);
             var expect = peticion.Cabecera("expect");
             if (expect is not null)
@@ -328,7 +371,7 @@ public sealed class Servidor : IDisposable
                 if (peticion.Version == "HTTP/1.1" && forma != 0)
                     await conexion.Enviar(Continuar);
             }
-            peticion.Cuerpo = await Http1.Cuerpo(conexion, forma, limiteCuerpo);
+            peticion.Cuerpo = await Http1.Cuerpo(conexion, forma, limite);
         }
         catch (Rechazo rechazo)
         {
@@ -341,7 +384,7 @@ public sealed class Servidor : IDisposable
             return false;
         }
 
-        var respuesta = await Responder(peticion);
+        var respuesta = await Responder(peticion, resultado);
         var seguir = Persistente(peticion) && (!apagado.IsCancellationRequested || conexion.Pendiente);
         var modo = !seguir ? "close" : peticion.Version == "HTTP/1.0" ? "keep-alive" : null;
         var sinCuerpo = peticion.Verbo == "HEAD";
