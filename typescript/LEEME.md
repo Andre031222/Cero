@@ -258,11 +258,11 @@ que toma el puerto de `PUERTO`.
 Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 
 ```bash
-grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
+grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 53: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
-`RUT-026` y `RUT-038`. Aparte, `pruebas/pagos.test.ts` cita de `PAG-001` a `PAG-033`.
+Da 86: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+`RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,
