@@ -176,11 +176,16 @@ PRUEBA(pag_009_el_duplicado_en_curso_recibe_409) {
     COMPRUEBA(b(aviso(falla, g)).estado == 500, "PAG-009: no cuenta como visto");
 }
 
-PRUEBA(pag_010_la_memoria_de_avisos_olvida_lo_vencido) {
+PRUEBA(pag_010_la_memoria_de_avisos_olvida_lo_vencido_pero_no_lo_en_curso) {
     Vistos v;
-    COMPRUEBA(v.reservar("h", 0s) == Vistos::Estado::nuevo, "PAG-010");
-    v.cerrar("h", true);
-    COMPRUEBA(v.reservar("h", 0s) == Vistos::Estado::nuevo, "PAG-010: vencido, se olvida");
+    COMPRUEBA(v.reservar("h") == Vistos::Estado::nuevo, "PAG-010");
+    COMPRUEBA(v.reservar("h") == Vistos::Estado::en_curso, "PAG-009: en curso no vence");
+    v.cerrar("h", 0s);
+    COMPRUEBA(v.reservar("h") == Vistos::Estado::nuevo, "PAG-010: visto y vencido, se olvida");
+    v.cerrar("h", 60s);
+    COMPRUEBA(v.reservar("h") == Vistos::Estado::visto, "PAG-009: visto y vigente");
+    v.cerrar("h", nullopt);
+    COMPRUEBA(v.reservar("h") == Vistos::Estado::visto, "PAG-009: cerrar no toca lo que ya no está en curso");
 }
 
 PRUEBA(pag_011_el_tope_vale_por_patron_y_antes_de_leer) {
@@ -315,13 +320,97 @@ PRUEBA(pag_024_solo_el_5xx_de_la_accion_libera) {
               "PAG-024: el 400 del JSON es de la acción");
 }
 
-PRUEBA(pag_025_y_pag_026_lo_vencido_se_olvida) {
+string ficha(const Reserva& r) { return get<Nueva>(r).ficha; }
+
+PRUEBA(pag_025_pasada_la_retencion_la_clave_es_nueva) {
     ClavesEnMemoria c{10, 64 << 20, 0s};
-    COMPRUEBA(holds_alternative<monostate>(c.reservar("k", "h", 0ms)), "PAG-026: reservar");
-    COMPRUEBA(holds_alternative<monostate>(c.reservar("k", "h", 60s)), "PAG-026: la marca en curso caduca sola");
-    COMPRUEBA(holds_alternative<Anterior>(c.reservar("k", "h", 60s)), "PAG-026: insertar si no existe");
-    c.cerrar("k", Respuesta::texto("ok"));
-    COMPRUEBA(holds_alternative<monostate>(c.reservar("k", "h", 60s)), "PAG-025: pasada la retención, clave nueva");
+    const auto f = ficha(c.reservar("k", "h"));
+    c.cerrar("k", f, Respuesta::texto("ok"));
+    COMPRUEBA(holds_alternative<Nueva>(c.reservar("k", "h")), "PAG-025");
+}
+
+PRUEBA(pag_026_reservar_es_insertar_si_no_existe_y_solo_se_toca_la_propia) {
+    ClavesEnMemoria c;
+    const auto primera = ficha(c.reservar("k", "h"));
+    COMPRUEBA(get<Anterior>(c.reservar("k", "h")).en_curso, "PAG-026: insertar si no existe");
+    c.soltar("k", primera);
+    const auto segunda = ficha(c.reservar("k", "h"));
+    c.cerrar("k", primera, Respuesta::texto("tarde"));
+    c.soltar("k", primera);
+    COMPRUEBA(get<Anterior>(c.reservar("k", "h")).en_curso, "PAG-026: la que termina tarde no pisa ni borra la nueva");
+    c.cerrar("k", segunda, Respuesta::texto("propia"));
+    const auto guardada = get<Anterior>(c.reservar("k", "h")).respuesta;
+    COMPRUEBA(guardada && guardada->cuerpo == "propia", "PAG-026: la propia sí");
+}
+
+PRUEBA(pag_026_la_marca_en_curso_no_caduca_con_la_accion_corriendo) {
+    auto veces = make_shared<atomic<int>>(0);
+    const auto s = Servidor{}
+                       .post("/cobro", [veces](const Contexto&) {
+                           ++*veces;
+                           this_thread::sleep_for(600ms);
+                           return "hecho";
+                       })
+                       .plazos(Plazos{50ms, 50ms, 50ms, 50ms})
+                       .idempotente();
+    thread h{[&] { s.responder(cobro("k26")); }};
+    this_thread::sleep_for(300ms);
+    const auto otra = s.responder(cobro("k26")).estado;
+    h.join();
+    COMPRUEBA(otra == 409 && *veces == 1, formato("PAG-026: más allá de todo plazo, {} y {} cobros", otra, veces->load()));
+}
+
+class Arrendadas final : public Claves {
+public:
+    Reserva reservar(const string& clave, const string& huella) override {
+        const lock_guard tomado{m_};
+        const auto ahora = chrono::steady_clock::now();
+        if (const auto i = e_.find(clave); i != e_.end() && (!i->second.en_curso || i->second.vence > ahora))
+            return Anterior{i->second.huella, i->second.en_curso, i->second.respuesta};
+        const auto f = to_string(++n_);
+        e_.insert_or_assign(clave, E{huella, f, true, ahora + arriendo_, nullopt});
+        return Nueva{f};
+    }
+    void cerrar(const string& clave, const string& f, optional<Respuesta> r) override {
+        const lock_guard tomado{m_};
+        if (const auto i = e_.find(clave); i != e_.end() && i->second.ficha == f) {
+            i->second.en_curso = false;
+            i->second.respuesta = std::move(r);
+        }
+    }
+    void soltar(const string& clave, const string& f) override {
+        const lock_guard tomado{m_};
+        if (const auto i = e_.find(clave); i != e_.end() && i->second.ficha == f) e_.erase(i);
+    }
+    optional<chrono::milliseconds> arriendo() const override { return arriendo_; }
+    void renovar(const string& clave, const string& f) override {
+        const lock_guard tomado{m_};
+        if (const auto i = e_.find(clave); i != e_.end() && i->second.ficha == f)
+            i->second.vence = chrono::steady_clock::now() + arriendo_;
+    }
+
+private:
+    struct E {
+        string huella;
+        string ficha;
+        bool en_curso;
+        chrono::steady_clock::time_point vence;
+        optional<Respuesta> respuesta;
+    };
+    mutex m_;
+    PorNombre<E> e_;
+    int n_ = 0;
+    chrono::milliseconds arriendo_{100};
+};
+
+PRUEBA(pag_026_un_almacen_compartido_renueva_el_arriendo_mientras_corre) {
+    Banco b{make_shared<Arrendadas>()};
+    const string cuerpo = R"({"espera":600})";
+    thread h{[&] { b(cobro("k26c", cuerpo)); }};
+    this_thread::sleep_for(350ms);
+    const auto otra = b(cobro("k26c", cuerpo)).estado;
+    h.join();
+    COMPRUEBA(otra == 409 && *b.veces == 1, formato("PAG-026: con arriendo de 100 ms, {} y {} cobros", otra, b.veces->load()));
 }
 
 PRUEBA(pag_027_lleno_es_503_antes_de_la_accion) {
@@ -332,6 +421,43 @@ PRUEBA(pag_027_lleno_es_503_antes_de_la_accion) {
     COMPRUEBA(tiene(b(cobro("k27a")), "Idempotent-Replayed"), "PAG-027: no olvida la que vale");
     Banco poco{make_shared<ClavesEnMemoria>(100, size_t{1} << 20)};
     COMPRUEBA(poco(cobro("k27c")).estado == 503, "PAG-027: también por octetos");
+}
+
+PRUEBA(pag_027_lo_en_vuelo_y_las_cabeceras_cuentan_en_los_octetos) {
+    ClavesEnMemoria vuelo{10, (size_t{1} << 20) + 100};
+    COMPRUEBA(holds_alternative<Nueva>(vuelo.reservar("a", "h")), "PAG-027: cabe una");
+    COMPRUEBA(holds_alternative<Lleno>(vuelo.reservar("b", "h")), "PAG-027: la en vuelo aparta 1 MiB");
+    ClavesEnMemoria cabeceras{10, size_t{2} << 20};
+    const auto f = ficha(cabeceras.reservar("a", "h"));
+    auto r = Respuesta::texto("corto");
+    r.extra.emplace_back("X-Grande", string(size_t{3} << 19, 'x'));
+    cabeceras.cerrar("a", f, r);
+    COMPRUEBA(holds_alternative<Lleno>(cabeceras.reservar("b", "h")), "PAG-027: las cabeceras pesan");
+}
+
+class Rotas final : public Claves {
+public:
+    explicit Rotas(bool al_reservar) : al_reservar_(al_reservar) {}
+    Reserva reservar(const string&, const string&) override {
+        if (al_reservar_) throw runtime_error("sin conexión");
+        return Nueva{"1"};
+    }
+    void cerrar(const string&, const string&, optional<Respuesta>) override { throw runtime_error("sin conexión"); }
+    void soltar(const string&, const string&) override { throw runtime_error("sin conexión"); }
+
+private:
+    bool al_reservar_;
+};
+
+PRUEBA(pag_027_un_almacen_que_falla_antes_da_503_y_despues_entrega) {
+    Banco antes{make_shared<Rotas>(true)};
+    const auto r = antes(cobro("k27r"));
+    COMPRUEBA(r.estado == 503 && tiene(r, "Retry-After") && *antes.veces == 0, "PAG-027: antes de la acción, 503");
+    Banco despues{make_shared<Rotas>(false)};
+    COMPRUEBA(despues(cobro("k27s")).estado == 200 && *despues.veces == 1, "PAG-027: después, la respuesta llega");
+    bool anotado = false;
+    for (const auto& l : despues.s.log().lineas()) anotado = anotado || l.contains("almacén de claves");
+    COMPRUEBA(anotado, "PAG-027: y el fallo se anota");
 }
 
 PRUEBA(pag_028_ni_cabeceras_ni_cuerpos_en_el_log) {
@@ -356,6 +482,59 @@ PRUEBA(pag_031_si_falla_cero_la_clave_queda_usada) {
     Banco b;
     COMPRUEBA(b(cobro("k31", R"({"nan":true})")).estado == 500, "PAG-031: 500");
     COMPRUEBA(b(cobro("k31", R"({"nan":true})")).estado == 409 && *b.veces == 1, "PAG-031: 409 sin acción");
+}
+
+PRUEBA(pag_031_un_estado_imposible_deja_la_clave_usada) {
+    auto veces = make_shared<atomic<int>>(0);
+    const auto s = Servidor{}
+                       .post("/cobro", [veces](const Contexto&) {
+                           ++*veces;
+                           return Respuesta::codigo(999);
+                       })
+                       .idempotente();
+    COMPRUEBA(s.responder(cobro("k31e")).estado == 500, "PAG-031: 500");
+    COMPRUEBA(s.responder(cobro("k31e")).estado == 409 && *veces == 1, "PAG-031: 409 sin acción");
+}
+
+PRUEBA(pag_024_el_enlace_de_argumentos_no_gasta_la_clave) {
+    auto veces = make_shared<atomic<int>>(0);
+    const auto s = Servidor{}
+                       .post("/cobro/{n}", [veces](const Contexto& c) {
+                           const auto n = c.variable_como<int>("n");
+                           ++*veces;
+                           return Json{n};
+                       })
+                       .idempotente();
+    auto mal = cobro("k24e");
+    mal.destino = "/cobro/x";
+    COMPRUEBA(s.responder(mal).estado == 400, "PAG-024: 400 del enlace");
+    const auto otra = s.responder(mal);
+    COMPRUEBA(otra.estado == 400 && !tiene(otra, "Idempotent-Replayed"), "PAG-024: no se guardó");
+}
+
+PRUEBA(pag_023_solo_cuenta_el_valor_de_la_cookie_de_sesion) {
+    auto una = cobro("k");
+    una.anadir("cookie", "tema=claro; cero_sid=s1");
+    auto otra = cobro("k");
+    otra.anadir("cookie", "cero_sid=s1");
+    otra.anadir("cookie", "idioma=es");
+    COMPRUEBA(identidad_de(una, "k") == identidad_de(otra, "k"), "PAG-023: otras cookies u otro orden no cambian");
+    COMPRUEBA(identidad_de(cobro("k"), "k") != identidad_de(otra, "k"), "PAG-023: sin sesión es otra identidad");
+}
+
+PRUEBA(pag_032_el_aviso_es_la_ruta_resuelta_no_el_camino) {
+    auto veces = make_shared<atomic<int>>(0);
+    const auto s = Servidor{}
+                       .aviso("/aviso", string{kSecreto}, [](const Contexto&) { return "aviso"; })
+                       .patch("/aviso", [veces](const Contexto&) {
+                           ++*veces;
+                           return "parche";
+                       })
+                       .idempotente();
+    auto p = pedir("PATCH", "/aviso", {{"idempotency-key", "k32p"}});
+    s.responder(p);
+    const auto r = s.responder(p);
+    COMPRUEBA(tiene(r, "Idempotent-Replayed") && *veces == 1, "PAG-032: un PATCH en el mismo camino pasa por idempotente()");
 }
 
 PRUEBA(pag_032_los_avisos_no_pasan_por_idempotente) {

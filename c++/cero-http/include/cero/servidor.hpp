@@ -43,6 +43,12 @@ concept DesdeJson = requires(const Json& j) {
     { T::de_json(j) } -> std::same_as<std::optional<T>>;
 };
 
+struct SinEnlace : Fallo {
+    using Fallo::Fallo;
+};
+
+enum class Desenlace { accion, sin_forma, antes };
+
 class Contexto {
 public:
     const Peticion& peticion;
@@ -61,7 +67,7 @@ public:
         T valor{};
         const auto [resto, error] = std::from_chars(texto.data(), fin, valor);
         if (texto.empty() || error != std::errc{} || resto != fin) {
-            throw Fallo{400, "la variable " + std::string{nombre} + " no tiene el tipo esperado"};
+            throw SinEnlace{400, "la variable " + std::string{nombre} + " no tiene el tipo esperado"};
         }
         return valor;
     }
@@ -206,7 +212,7 @@ private:
     Respuesta atender_ruta(const Contexto& ctx, std::string_view camino,
                            const Resolucion& resolucion) const;
     Respuesta actuar(const Contexto& ctx, std::string_view nombre, std::string_view ruta,
-                     bool* sin_forma = nullptr) const;
+                     Desenlace* desenlace = nullptr) const;
     Respuesta del_fallo(const Contexto& ctx, std::string_view ruta, const Fallo& fallo) const;
     std::string patron(const Peticion& p, std::string_view camino) const;
     Respuesta rematar(Respuesta r, const Peticion& p, std::string_view camino,

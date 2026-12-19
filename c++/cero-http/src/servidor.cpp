@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -20,9 +21,11 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <stop_token>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -83,6 +86,28 @@ optional<string> de_pares(string_view cadena, string_view nombre) {
     }
     return nullopt;
 }
+
+class Latido {
+public:
+    Latido(Claves& claves, const string& clave, const string& ficha) {
+        const auto arriendo = claves.arriendo();
+        if (!arriendo) return;
+        hilo_ = jthread{[&claves, clave, ficha, mitad = *arriendo / 2](stop_token alto) {
+            mutex m;
+            condition_variable_any despertar;
+            unique_lock tomado{m};
+            while (!despertar.wait_for(tomado, alto, mitad, [] { return false; }) && !alto.stop_requested()) {
+                try {
+                    claves.renovar(clave, ficha);
+                } catch (...) {
+                }
+            }
+        }};
+    }
+
+private:
+    jthread hilo_;
+};
 
 Fallo en_curso() {
     try {
@@ -386,17 +411,18 @@ Respuesta Servidor::avisar(const Contexto& ctx, const Aviso& aviso, string_view 
     if (!leer(p.cuerpo)) return Respuesta::codigo(400, "el cuerpo del aviso no es JSON");
 
     const auto huella = hex(firmado);
-    switch (aviso.vistos->reservar(huella, 2 * aviso.firmado.tolerancia)) {
+    switch (aviso.vistos->reservar(huella)) {
         case Vistos::Estado::visto: return Respuesta::codigo(200, "aviso ya recibido");
         case Vistos::Estado::en_curso: return Respuesta::codigo(409, "el mismo aviso está en curso");
         case Vistos::Estado::nuevo: break;
     }
     try {
         auto r = actuar(ctx, nombre, ruta);
-        aviso.vistos->cerrar(huella, r.estado >= 200 && r.estado < 300);
+        const bool bien = r.estado >= 200 && r.estado < 300;
+        aviso.vistos->cerrar(huella, bien ? optional{2 * aviso.firmado.tolerancia} : nullopt);
         return r;
     } catch (...) {
-        aviso.vistos->cerrar(huella, false);
+        aviso.vistos->cerrar(huella, nullopt);
         throw;
     }
 }
@@ -410,7 +436,13 @@ Respuesta Servidor::sin_repetir(const Contexto& ctx, string_view nombre, string_
 
     const auto identidad = identidad_de(p, *clave);
     const auto huella = huella_de(p);
-    const auto reserva = claves_->reservar(identidad, huella, plazos_.inactividad + plazos_.apagado);
+    Reserva reserva;
+    try {
+        reserva = claves_->reservar(identidad, huella);
+    } catch (...) {
+        log_->escribir(Nivel::Error, "{}: el almacén de claves falló al reservar: {}", {ruta, en_curso().mensaje});
+        return Respuesta::codigo(503, "el almacén de claves no responde").cabecera("Retry-After", "5");
+    }
     if (holds_alternative<Lleno>(reserva)) {
         return Respuesta::codigo(503, "el almacén de claves está lleno").cabecera("Retry-After", "5");
     }
@@ -423,23 +455,30 @@ Respuesta Servidor::sin_repetir(const Contexto& ctx, string_view nombre, string_
         return copia;
     }
 
+    const auto& ficha = std::get<Nueva>(reserva).ficha;
+    auto desenlace = Desenlace::accion;
+    Respuesta r;
     try {
-        bool sin_forma = false;
-        auto r = actuar(ctx, nombre, ruta, &sin_forma);
-        if (r.estado >= 500 && !sin_forma) {
-            claves_->soltar(identidad);
-            return r;
-        }
-        auto guardada = sin_forma ? nullopt : para_guardar(r);
-        if (!sin_forma && !guardada) {
-            log_->escribir(Nivel::Aviso, "{} dio una respuesta de más de 1 MiB: no se guarda y la clave queda usada", {ruta});
-        }
-        claves_->cerrar(identidad, std::move(guardada));
-        return r;
+        const Latido latido{*claves_, identidad, ficha};
+        r = actuar(ctx, nombre, ruta, &desenlace);
     } catch (...) {
-        claves_->soltar(identidad);
+        claves_->soltar(identidad, ficha);
         throw;
     }
+    try {
+        if (desenlace == Desenlace::antes || (r.estado >= 500 && desenlace == Desenlace::accion)) {
+            claves_->soltar(identidad, ficha);
+            return r;
+        }
+        auto guardada = desenlace == Desenlace::sin_forma ? nullopt : para_guardar(r);
+        if (desenlace == Desenlace::accion && !guardada) {
+            log_->escribir(Nivel::Aviso, "{} dio una respuesta de más de 1 MiB: no se guarda y la clave queda usada", {ruta});
+        }
+        claves_->cerrar(identidad, ficha, std::move(guardada));
+    } catch (...) {
+        log_->escribir(Nivel::Error, "{}: el almacén de claves falló al guardar: {}", {ruta, en_curso().mensaje});
+    }
+    return r;
 }
 
 size_t Servidor::tope_de(const Peticion& p, size_t general) const {
@@ -451,17 +490,26 @@ size_t Servidor::tope_de(const Peticion& p, size_t general) const {
     return aviso == avisos_.end() ? general : min(general, aviso->second.firmado.tope);
 }
 
-Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta, bool* sin_forma) const {
+Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta, Desenlace* desenlace) const {
     const auto accion = acciones_.find(nombre);
     if (accion == acciones_.end()) {
         const auto huerfana = formato("la ruta {} no tiene acción registrada", nombre);
         return del_fallo(ctx, ruta, Fallo::interno(huerfana));
     }
+    const auto marcar = [desenlace](Desenlace d) {
+        if (desenlace) *desenlace = d;
+    };
     try {
-        return accion->second(ctx);
+        auto r = accion->second(ctx);
+        if (r.estado >= 100 && r.estado <= 599) return r;
+        marcar(Desenlace::sin_forma);
+        return del_fallo(ctx, ruta, Fallo::interno(formato("la acción respondió el estado {}", r.estado)));
     } catch (const SinForma& e) {
-        if (sin_forma) *sin_forma = true;
+        marcar(Desenlace::sin_forma);
         return del_fallo(ctx, ruta, Fallo::interno(e.what()));
+    } catch (const SinEnlace& f) {
+        marcar(Desenlace::antes);
+        return del_fallo(ctx, ruta, f);
     } catch (...) {
         return del_fallo(ctx, ruta, en_curso());
     }

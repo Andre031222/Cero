@@ -23,37 +23,43 @@ size_t peso(const Respuesta& r) {
 
 }
 
-Reserva ClavesEnMemoria::reservar(const string& clave, const string& huella, chrono::milliseconds en_curso) {
+Reserva ClavesEnMemoria::reservar(const string& clave, const string& huella) {
     const lock_guard tomado{candado_};
     const auto ahora = chrono::steady_clock::now();
     purgar(ahora);
     if (const auto i = entradas_.find(clave); i != entradas_.end()) {
-        if (i->second.vence > ahora) return Anterior{i->second.huella, i->second.en_curso, i->second.respuesta};
+        const auto& e = i->second;
+        if (!e.vence || *e.vence > ahora) return Anterior{e.huella, !e.vence, e.respuesta};
         quitar(i);
     }
     const auto octetos = kMaxGuardada + clave.size() + huella.size();
     if (entradas_.size() >= max_entradas_ || usados_ + octetos > max_octetos_) return Lleno{};
-    entradas_.emplace(clave, Entrada{huella, true, nullopt, ahora + en_curso, octetos});
+    auto ficha = to_string(++fichas_);
+    entradas_.emplace(clave, Entrada{huella, ficha, nullopt, nullopt, octetos});
     usados_ += octetos;
-    return monostate{};
+    return Nueva{std::move(ficha)};
 }
 
-void ClavesEnMemoria::cerrar(const string& clave, optional<Respuesta> respuesta) {
+void ClavesEnMemoria::cerrar(const string& clave, const string& ficha, optional<Respuesta> respuesta) {
     const lock_guard tomado{candado_};
-    const auto i = entradas_.find(clave);
+    const auto i = propia(clave, ficha);
     if (i == entradas_.end()) return;
     auto& e = i->second;
     usados_ -= e.octetos;
     e.octetos = clave.size() + e.huella.size() + (respuesta ? peso(*respuesta) : 0);
     usados_ += e.octetos;
-    e.en_curso = false;
     e.respuesta = std::move(respuesta);
     e.vence = chrono::steady_clock::now() + retencion_;
 }
 
-void ClavesEnMemoria::soltar(const string& clave) {
+void ClavesEnMemoria::soltar(const string& clave, const string& ficha) {
     const lock_guard tomado{candado_};
-    if (const auto i = entradas_.find(clave); i != entradas_.end()) quitar(i);
+    if (const auto i = propia(clave, ficha); i != entradas_.end()) quitar(i);
+}
+
+PorNombre<ClavesEnMemoria::Entrada>::iterator ClavesEnMemoria::propia(const string& clave, const string& ficha) {
+    const auto i = entradas_.find(clave);
+    return i != entradas_.end() && !i->second.vence && i->second.ficha == ficha ? i : entradas_.end();
 }
 
 void ClavesEnMemoria::purgar(chrono::steady_clock::time_point ahora) {
@@ -61,7 +67,7 @@ void ClavesEnMemoria::purgar(chrono::steady_clock::time_point ahora) {
     purgado_ = ahora;
     for (auto i = entradas_.begin(); i != entradas_.end();) {
         const auto sigue = next(i);
-        if (i->second.vence <= ahora) quitar(i);
+        if (i->second.vence && *i->second.vence <= ahora) quitar(i);
         i = sigue;
     }
 }
@@ -71,26 +77,27 @@ void ClavesEnMemoria::quitar(PorNombre<Entrada>::iterator i) {
     entradas_.erase(i);
 }
 
-Vistos::Estado Vistos::reservar(const string& huella, chrono::seconds vida) {
+Vistos::Estado Vistos::reservar(const string& huella) {
     const lock_guard tomado{candado_};
     const auto ahora = chrono::steady_clock::now();
     if (ahora - purgado_ >= kPurga) {
         purgado_ = ahora;
-        erase_if(marcas_, [ahora](const auto& m) { return m.second.vence <= ahora; });
+        erase_if(marcas_, [ahora](const auto& m) { return m.second && *m.second <= ahora; });
     }
-    if (const auto i = marcas_.find(huella); i != marcas_.end() && i->second.vence > ahora) {
-        return i->second.visto ? Estado::visto : Estado::en_curso;
-    }
-    marcas_.insert_or_assign(huella, Marca{false, ahora + vida});
+    const auto [i, nueva] = marcas_.try_emplace(huella, nullopt);
+    if (nueva) return Estado::nuevo;
+    if (!i->second) return Estado::en_curso;
+    if (*i->second > ahora) return Estado::visto;
+    i->second = nullopt;
     return Estado::nuevo;
 }
 
-void Vistos::cerrar(const string& huella, bool visto) {
+void Vistos::cerrar(const string& huella, optional<chrono::seconds> visto) {
     const lock_guard tomado{candado_};
     const auto i = marcas_.find(huella);
-    if (i == marcas_.end()) return;
+    if (i == marcas_.end() || i->second) return;
     if (visto) {
-        i->second.visto = true;
+        i->second = chrono::steady_clock::now() + *visto;
     } else {
         marcas_.erase(i);
     }
