@@ -58,23 +58,45 @@ final class Idempotente {
             return repetir(previa, huella);
         }
 
-        Result resultado;
+        Object salida;
         try {
-            resultado = Dispatcher.asResult(accion.handle(contexto));
+            salida = accion.handle(contexto);
+        } catch (HttpException rechazo) {
+            if (rechazo.status() >= 500) {
+                almacen.liberar(id);
+                throw rechazo;
+            }
+            byte[] cuerpo = Dispatcher.error(rechazo, rechazo.status(), contexto.path()).getBytes(StandardCharsets.UTF_8);
+            guardar(id, huella, rechazo.status(), "application/json", cuerpo);
+            throw rechazo;
         } catch (Throwable fallo) {
             almacen.liberar(id);
             throw fallo;
         }
-        byte[] cuerpo = cuerpo(resultado);
+        Result resultado;
+        byte[] cuerpo;
+        try {
+            resultado = Dispatcher.asResult(salida);
+            cuerpo = cuerpo(resultado);
+        } catch (RuntimeException sinForma) {
+            almacen.guardar(id, new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO, null, null));
+            throw sinForma;
+        }
         if (resultado.statusCode() >= 500 || cuerpo == null) {
             almacen.liberar(id);
-        } else if (cuerpo.length > TOPE_RESPUESTA) {
+        } else {
+            guardar(id, huella, resultado.statusCode(), tipo(resultado), cuerpo);
+        }
+        return resultado;
+    }
+
+    private void guardar(String id, String huella, int estado, String tipo, byte[] cuerpo) {
+        if (cuerpo.length > TOPE_RESPUESTA) {
             LOG.warn("respuesta de idempotente() de más de 1 MiB: se entrega sin guardar y la clave queda usada");
             almacen.guardar(id, new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO, null, null));
         } else {
-            almacen.guardar(id, new Idempotencia.Guardada(huella, resultado.statusCode(), tipo(resultado), cuerpo));
+            almacen.guardar(id, new Idempotencia.Guardada(huella, estado, tipo, cuerpo));
         }
-        return resultado;
     }
 
     private static Result repetir(Idempotencia.Guardada previa, String huella) {

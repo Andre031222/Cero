@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Aviso implements Endpoint {
 
     static final int TOPE = 1 << 20;
+    private static final long EN_CURSO = Long.MAX_VALUE;
 
     private final Firma firma;
     private final Endpoint accion;
@@ -78,20 +79,31 @@ final class Aviso implements Endpoint {
 
         String visto = t + ":" + HexFormat.of().formatHex(esperada);
         olvidarViejos(ahora);
-        if (vistos.containsKey(visto)) {
+        Long previo = vistos.putIfAbsent(visto, EN_CURSO);
+        if (previo != null) {
+            if (previo == EN_CURSO) {
+                throw new HttpException(409, "este aviso se está atendiendo");
+            }
             return null;
         }
+        boolean atendido = false;
         try {
-            Json.read(new String(cuerpo, StandardCharsets.UTF_8));
-        } catch (IllegalArgumentException malFormado) {
-            throw new HttpException(400, "el aviso no es JSON");
-        }
-        Object salida = accion.handle(contexto);
-        if (salida instanceof Result resultado && resultado.statusCode() >= 500) {
+            try {
+                Json.read(new String(cuerpo, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException malFormado) {
+                throw new HttpException(400, "el aviso no es JSON");
+            }
+            Object salida = accion.handle(contexto);
+            int estado = salida == null ? 204 : salida instanceof Result resultado ? resultado.statusCode() : 200;
+            atendido = estado >= 200 && estado < 300;
             return salida;
+        } finally {
+            if (atendido) {
+                vistos.put(visto, marca + firma.toleranciaSegundos());
+            } else {
+                vistos.remove(visto);
+            }
         }
-        vistos.put(visto, marca + firma.toleranciaSegundos());
-        return salida;
     }
 
     int recordados(long ahora) {

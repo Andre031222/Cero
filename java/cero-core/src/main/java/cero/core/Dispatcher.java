@@ -180,19 +180,23 @@ final class Dispatcher implements Handler {
             }
         }
         int status = failure instanceof HttpException http ? http.status() : 500;
+        try {
+            context.response().status(status).type("application/json");
+            context.response().send(error(failure, status, context.path()));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    static String error(Throwable failure, int status, String path) {
         String message = status == 500 ? "error interno" : failure.getMessage();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", HttpStatus.reason(status));
         body.put("message", message == null ? "" : message);
-        body.put("path", context.path());
+        body.put("path", path);
         if (failure instanceof ValidationException invalid) {
             body.put("fields", invalid.problems());
         }
-        try {
-            context.response().status(status).type("application/json");
-            context.response().send(Json.write(body));
-        } catch (RuntimeException ignored) {
-        }
+        return Json.write(body);
     }
 
     private static Object[] recoveryArguments(Recovery recovery, Throwable failure, Context context) {

@@ -5,6 +5,7 @@ import cero.http.Response;
 import cero.http.Server;
 import cero.http.ServerOptions;
 
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,12 +28,20 @@ class Conforme {
         var cobros = new AtomicInteger();
         var csrf = Csrf.enabled().exempt("/pagos/cobro");
         return Cero.app()
-                .use((c, siguiente) -> c.path().startsWith("/pagos/") ? csrf.handle(c, siguiente) : siguiente.proceed(c))
+                .use((c, siguiente) -> {
+                    if (c.path().equals("/pagos/protegido")) {
+                        Csrf.token(c);
+                    }
+                    return c.path().startsWith("/pagos/") ? csrf.handle(c, siguiente) : siguiente.proceed(c);
+                })
                 .idempotente()
                 .aviso("/pagos/aviso", SECRETO, c -> {
                     var evento = (Map<?, ?>) c.json();
                     if ("falla".equals(evento.get("tipo"))) {
                         throw new IllegalStateException("la acción del aviso falló");
+                    }
+                    if (evento.get("espera") instanceof Number espera) {
+                        Thread.sleep(espera.longValue());
                     }
                     avisos.incrementAndGet();
                     return Map.of("id", evento.get("id"));
@@ -46,8 +55,14 @@ class Conforme {
                     if (Boolean.TRUE.equals(cobro.get("falla"))) {
                         throw new IllegalStateException("el cobro falló");
                     }
+                    if (Boolean.TRUE.equals(cobro.get("irrepresentable"))) {
+                        var ciclo = new ArrayList<Object>();
+                        ciclo.add(ciclo);
+                        return ciclo;
+                    }
                     return Map.of("cobro", numero, "monto", cobro.get("monto"));
                 })
+                .post("/pagos/protegido", c -> "protegido")
                 .get("/pagos/cuenta", c -> Map.of("avisos", avisos.get(), "cobros", cobros.get()))
                 .fallback(Conforme::rutas);
     }

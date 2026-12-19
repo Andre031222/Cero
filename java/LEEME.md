@@ -19,6 +19,57 @@ despachar. Así un middleware que guarda `/admin` no se esquiva con `//admin` ni
 middleware y la ruta ven el mismo camino, sin normalizar. `OPTIONS *` sigue valiendo y la consulta
 no cuenta.
 
+## Pagos
+
+Dos llamadas en `Cero.app()`, con el contrato de [`spec/pagos.md`](../spec/pagos.md) y la guía de
+[`docs/pagos.md`](../docs/pagos.md):
+
+```java
+Cero.app()
+        .idempotente()
+        .aviso("/pagos/aviso", System.getenv("SECRETO_PAGOS"), c -> pedidos.pagado(c.json()))
+        .post("/cobros", c -> cobros.crear(c.json()))
+        .listen();
+```
+
+- **`aviso(camino, secreto, accion)`** registra el `POST`. Antes de la acción comprueba, en este
+  orden, el tope de 1 MiB (413, sin esperar el cuerpo si lo anuncia `Content-Length`), la
+  cabecera `Firma: t=…,v1=…` (400), la tolerancia de 300 s y el HMAC-SHA256 de `<t>.<cuerpo crudo>`
+  comparado con `MessageDigest.isEqual` sobre los octetos (401 con `WWW-Authenticate: Firma`), la
+  repetición (204 sin acción, o 409 si la primera sigue en curso) y el JSON (400). Un aviso cuenta
+  como visto solo si la acción respondió 2xx; si lanza, es 500 y el reintento la vuelve a
+  ejecutar. La ruta queda fuera de `Csrf` y de `idempotente()`, y no abre sesión. Un secreto de
+  menos de 16 octetos lanza `IllegalArgumentException` al registrar (`PAG-015`).
+- **Otro proveedor:** `aviso(camino, Firma.de(secreto).cabecera("Stripe-Signature")
+  .tolerancia(Duration.ofMinutes(10)), accion)`. Cambia el nombre de la cabecera y la tolerancia;
+  el formato y el contenido firmado son los mismos.
+- **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, después del middleware y justo
+  alrededor de la acción. La clave vale dentro de `Authorization` y la cookie de sesión. Guarda
+  24 h toda respuesta de la acción con estado menor que 500, también un 4xx que la acción lanza
+  como `HttpException` (el 400 de un JSON roto incluido). Un 5xx o cualquier otra excepción de la
+  acción libera la clave. Lo rechazado por el middleware (`Csrf`, `RateLimit`, guardias) y una
+  clave mal formada no la tocan. Si la acción terminó y Cero no puede formar la respuesta (un
+  ciclo en el JSON), es 500 y la clave queda usada (`PAG-031`). Una respuesta de más de 1 MiB se
+  entrega sin guardarse, se anota en el log sin la clave, y repetirla da 409 (`PAG-030`). Se
+  guardan el estado, `Content-Type` y el cuerpo; nunca `Set-Cookie` (`PAG-033`). Las redirecciones
+  no se guardan.
+- **El almacén** es `Idempotencia`: `reservar` (insertar si no existe, atómico), `guardar` y
+  `liberar`. `idempotente(almacen)` pone uno compartido. El de memoria, `Idempotencia.enMemoria()`,
+  admite 100 000 claves y 64 MiB; lleno, una clave nueva es 503 con `Retry-After: 60`, y nunca
+  olvida una clave que todavía vale.
+- **El servidor de conformidad con pagos** es `cero.core.Conforme`, en las pruebas de `cero-core`:
+  las rutas de `cero.http.Conforme` más `/pagos/aviso`, `/pagos/cobro`, `/pagos/protegido` y
+  `/pagos/cuenta`, con CSRF activo en `/pagos/` salvo el cobro.
+
+```bash
+java -cp cero-http/target/classes:cero-core/target/classes:cero-core/target/test-classes cero.core.Conforme 8777
+python3 ../spec/banco/pagos.py 127.0.0.1 8777
+```
+
+Un 413 dado sin leer el cuerpo cierra la conexión: `cero-http` responde con `Connection: close`,
+cierra su mitad de escritura y descarta lo que llegue durante 2 s como mucho, para que el cliente
+lea la respuesta en vez de un reinicio de la conexión.
+
 ## Estilo
 
 - **`void main()` de instancia** (JEP 512, Java 25) en los programas que lanza `java` y que no

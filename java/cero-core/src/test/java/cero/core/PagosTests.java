@@ -44,12 +44,15 @@ final class PagosTests {
         Log.destino(lineas::add);
         var corto = new Aviso(Firma.de(SECRETO).tolerancia(Duration.ofSeconds(1)), c -> null);
         Cero app = Cero.app().port(0).quiet().reporter(ErrorReporter.silent())
-                .use(Csrf.enabled().exempt("/cobro", "/enorme"))
+                .use(Csrf.enabled().exempt("/cobro", "/enorme", "/galleta"))
                 .idempotente()
                 .aviso("/aviso", SECRETO, c -> {
                     var evento = (Map<?, ?>) c.json();
                     if ("falla".equals(evento.get("tipo"))) {
                         throw new IllegalStateException("falló");
+                    }
+                    if (evento.get("espera") instanceof Number espera) {
+                        Thread.sleep(espera.longValue());
                     }
                     avisos.incrementAndGet();
                     return Map.of("id", evento.get("id"));
@@ -65,7 +68,17 @@ final class PagosTests {
                     if (Boolean.TRUE.equals(cobro.get("falla"))) {
                         throw new IllegalStateException("falló");
                     }
+                    if (Boolean.TRUE.equals(cobro.get("irrepresentable"))) {
+                        var ciclo = new ArrayList<Object>();
+                        ciclo.add(ciclo);
+                        return ciclo;
+                    }
                     return Map.of("cobro", numero);
+                })
+                .post("/protegido", c -> "protegido")
+                .post("/galleta", c -> {
+                    c.session().set("visto", "si");
+                    return "galleta";
                 })
                 .post("/enorme", c -> {
                     cobros.incrementAndGet();
@@ -94,6 +107,13 @@ final class PagosTests {
         Check.equal("PAG-009: repetido, 2xx sin volver a ejecutar",
                 avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, cuerpo), cuerpo).estado() / 100 * 100
                         + avisos.get(), 201);
+
+        String trozos = "{\"tipo\":\"pago\",\"id\":\"evt_8\"}";
+        var enTrozos = pedir("POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: t=" + t + ",v1=" + firma(t, trozos)
+                + "\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                + "a\r\n" + trozos.substring(0, 10) + "\r\n" + Integer.toHexString(trozos.length() - 10) + "\r\n"
+                + trozos.substring(10) + "\r\n0\r\n\r\n");
+        Check.equal("PAG-003: en trozos verifica igual", enTrozos.estado(), 200);
 
         String otro = "{\"tipo\":\"pago\",\"id\":\"evt_2\"}";
         Check.equal("PAG-004: sin cabecera de firma, 400", avisar("/aviso", "X", "y", otro).estado(), 400);
@@ -130,6 +150,12 @@ final class PagosTests {
         var grande = pedir("POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: t=" + t + ",v1=" + "0".repeat(64)
                 + "\r\nContent-Length: " + ((1 << 20) + 1) + "\r\n\r\n");
         Check.equal("PAG-011: Content-Length de más de 1 MiB, 413 sin esperar el cuerpo", grande.estado(), 413);
+        String lento = "{\"tipo\":\"pago\",\"id\":\"evt_7\",\"espera\":600}";
+        String firmaLenta = firma(t, lento);
+        var primero = CompletableFuture.supplyAsync(() -> pedirAviso(t, firmaLenta, lento));
+        Thread.sleep(200);
+        Check.equal("PAG-009: el mismo aviso en curso, 409", pedirAviso(t, firmaLenta, lento), 409);
+        Check.equal("PAG-009: terminado, cuenta como visto", primero.get() + " " + pedirAviso(t, firmaLenta, lento), "200 204");
         String texto = "tipo=pago";
         Check.equal("PAG-012: firmado pero no JSON, 400",
                 avisar("/aviso", "Firma", "t=" + t + ",v1=" + firma(t, texto), texto).estado(), 400);
@@ -197,8 +223,30 @@ final class PagosTests {
         cobrar("k-4", "{\"falla\":true}", "a");
         Check.equal("PAG-024: un 500 libera la clave",
                 cobrar("k-4", "{\"falla\":true}", "a").estado() + " " + cobros.get(), "500 " + (antes + 2));
-        Check.equal("PAG-024: un JSON roto no gasta la clave",
-                cobrar("k-5", "{roto", "a").estado() + " " + cobrar("k-5", "{\"monto\":5}", "a").estado(), "400 200");
+        cobrar("k-5", "{roto", "a");
+        var rota = cobrar("k-5", "{roto", "a");
+        Check.equal("PAG-024: el 400 de la acción gasta la clave",
+                rota.estado() + " " + rota.cabecera("Idempotent-Replayed"), "400 true");
+        Check.equal("PAG-024: un 403 de CSRF no la gasta",
+                pedir("POST /protegido HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-7\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").estado()
+                        + " " + cobrar("k-7", "{\"monto\":5}", "a").cabecera("Idempotent-Replayed"), "403 null");
+
+        antes = cobros.get();
+        Check.equal("PAG-031: Cero no puede formar la respuesta, 500",
+                cobrar("k-8", "{\"irrepresentable\":true}", "a").estado(), 500);
+        Check.equal("PAG-031: y la clave queda usada, 409 sin repetir la acción",
+                cobrar("k-8", "{\"irrepresentable\":true}", "a").estado() + " " + cobros.get(), "409 " + (antes + 1));
+
+        long t = ahora();
+        String evento = "{\"tipo\":\"pago\",\"id\":\"evt_9\"}";
+        Check.equal("PAG-032: un aviso no pasa por idempotente()",
+                pedirAviso(t, "0".repeat(64), evento) + " " + pedirAviso(t, firma(t, evento), evento), "401 200");
+
+        var galleta = pedir("POST /galleta HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-9\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        var sinGalleta = pedir("POST /galleta HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-9\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        Check.equal("PAG-033: la repetición sale sin Set-Cookie",
+                (galleta.cabecera("Set-Cookie") != null) + " " + sinGalleta.cabecera("Set-Cookie")
+                        + " " + sinGalleta.cabecera("Idempotent-Replayed"), "true null true");
 
         antes = cobros.get();
         var enorme = pedir("POST /enorme HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-6\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -262,6 +310,14 @@ final class PagosTests {
     private static Vuelta cobrarEn(String camino, String clave) throws Exception {
         return pedir("POST " + camino + " HTTP/1.1\r\nHost: x\r\nIdempotency-Key: " + clave
                 + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    private static int pedirAviso(long t, String v1, String cuerpo) {
+        try {
+            return avisar("/aviso", "Firma", "t=" + t + ",v1=" + v1, cuerpo).estado();
+        } catch (Exception fallo) {
+            return 0;
+        }
     }
 
     private static Vuelta cobrarSinFallo(String clave, String cuerpo) {

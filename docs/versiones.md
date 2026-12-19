@@ -226,10 +226,12 @@ enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas.
 
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
 
+### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
+
 `Cero` suma `aviso(camino, secreto, accion)`, `aviso(camino, Firma, accion)`, `idempotente()` e
 `idempotente(Idempotencia)`, y las clases públicas `Firma` e `Idempotencia`. Nada de lo que había
-cambia de firma. `python3 spec/banco/pagos.py` da 28 de 28 contra `cero.core.Conforme`, y las
-pruebas de `cero-core` citan de `PAG-001` a `PAG-030`.
+cambia de firma. `python3 spec/banco/pagos.py` da 33 de 33 contra `cero.core.Conforme`, y las
+pruebas de `cero-core` citan de `PAG-001` a `PAG-033`.
 
 Cambia un comportamiento de `cero-http`: una respuesta 413 dada sin leer todo el cuerpo lleva
 `Connection: close` y cierra la conexión, en vez de quedarse a leer un cuerpo que se rechazó.
