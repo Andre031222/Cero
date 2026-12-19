@@ -151,7 +151,10 @@ def partir_destino(verbo, destino):
     if not destino.startswith("/"):
         raise Rechazo(400, "destino mal formado")
     camino, _, consulta = destino.partition("?")
-    return camino.partition("#")[0], consulta
+    camino = camino.partition("#")[0]
+    if "//" in camino:
+        raise Rechazo(400, "camino mal formado")
+    return camino, consulta
 
 
 def leer_cabecera(entrada):

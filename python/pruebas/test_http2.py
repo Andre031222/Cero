@@ -901,5 +901,40 @@ class Pipeline(Base):
         self.assertTrue(c.esperar(lambda: False, 5) is False and c.cerrada)
 
 
+class CaminoMalFormado(unittest.TestCase):
+
+    def setUp(self):
+        servidor = Servidor()
+        servidor.get("/admin", lambda p: "secreto")
+        servidor.get("/libre", lambda p: p.camino + "?" + p.consulta)
+        servidor.usar(lambda p, siguiente: Respuesta(403) if p.camino.startswith("/admin") else siguiente(p))
+        hilo = threading.Thread(target=servidor.escuchar, args=(0,), daemon=True)
+        hilo.start()
+        servidor.listo.wait(5)
+        self.addCleanup(hilo.join, 5)
+        self.addCleanup(servidor.cerrar)
+        self.puerto = servidor.puerto
+
+    def h1(self, verbo, destino):
+        with socket.create_connection(("127.0.0.1", self.puerto), timeout=5) as conexion:
+            conexion.sendall(f"{verbo} {destino} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+            return int(conexion.makefile("rb").readline().split()[1])
+
+    def h2(self, verbo, destino):
+        c = Cliente(self.puerto)
+        self.addCleanup(c.cerrar)
+        c.mandar(cab(1, bloque(destino, verbo)))
+        return c.respuesta(1).estado
+
+    def test_rut_038_las_barras_de_mas_no_esquivan_un_guardia(self):
+        casos = [("GET", "/admin", 403), ("GET", "/admin/", 403), ("GET", "//admin", 400),
+                 ("GET", "admin", 400), ("GET", "/x//admin", 400), ("GET", "http://x//admin", 400),
+                 ("GET", "/libre?x=//y", 200), ("OPTIONS", "*", 200)]
+        for verbo, destino, estado in casos:
+            for pedir in (self.h1, self.h2):
+                with self.subTest(destino=destino, via=pedir.__name__):
+                    self.assertEqual(pedir(verbo, destino), estado)
+
+
 if __name__ == "__main__":
     unittest.main()
