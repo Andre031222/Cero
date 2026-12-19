@@ -224,6 +224,33 @@ recibe la repetición. Una primera versión corría cada acción en una `Fiber` 
 proceso, y costaba entre un 12 y un 15 % de caudal en cada petición; se quitó. `conforme.php`
 enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas.
 
+### C++: `aviso()` e `idempotente()` (`PAG-001` a `PAG-033`)
+
+`Servidor` suma `aviso(camino, secreto, accion)`, con un cuarto argumento `Firmado` opcional
+(nombre de la cabecera, tolerancia y tope), e `idempotente()`, que recibe un `shared_ptr<Claves>`
+y por omisión usa `ClavesEnMemoria`, como las sesiones. Van en `cero/pagos.hpp`; SHA-256,
+HMAC-SHA256 y la comparación en tiempo constante, sin dependencias, en `cero/cripto.hpp`, con los
+vectores de FIPS 180-4 y RFC 4231 en las pruebas. CSRF usa ahora esa misma comparación.
+`python3 spec/banco/pagos.py` da 33 de 33 contra `conforme`, que activa CSRF con `/eco` y
+`/pagos/cobro` exentas, y las pruebas citan de `PAG-001` a `PAG-033`.
+
+Las acciones corren en hilos, así que reservar una clave es insertar si no existe bajo un candado;
+la marca «en curso» vence sola (plazo de inactividad más el de parada) y lo vencido se purga como
+mucho cada 5 s. El tope del aviso vale por patrón de ruta antes de leer el cuerpo, con
+`Content-Length`, con trozos y, en HTTP/2, con el `content-length` anunciado y los DATA.
+
+Cambios que se ven fuera de pagos:
+
+- **`Peticion` tiene un campo más, `repetidas`**, al final, y `anadir(nombre, valor)` para
+  armarla; quien la arma con llaves no cambia nada. Con él, dos cabeceras de firma o dos `Idempotency-Key` son 400
+  aunque se junten en una.
+- **Varios campos `Cookie` en HTTP/1.1 se juntan con `"; "`**, como ya pasaba en HTTP/2.
+- **`leer(lector, tope)`** acepta una función que decide el tope del cuerpo después de leer las
+  cabeceras; `http2::servir` recibe la misma función.
+- **`Json::escribir` lanza `invalid_argument` ante NaN o infinito**; antes escribía `nan`, que no es
+  JSON. La respuesta es 500, y con `idempotente()` la clave queda usada (`PAG-031`).
+- `razon()` nombra 401, 409 y 422.
+
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
 
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
