@@ -1,7 +1,7 @@
 # Conformidad — pagos
 
 Séptimo bloque del contrato. Cubre las dos piezas que necesita cualquier sistema que cobra, sea
-cual sea la pasarela: **los avisos que manda el proveedor** (webhooks) y **las escrituras que no se
+cual sea la pasarela: **los avisos que manda el proveedor** (*webhooks*) y **las escrituras que no se
 pueden repetir** (claves de idempotencia). No cubre ningún proveedor en particular ni habla con
 ninguno: Cero recibe, verifica y no repite; cobrar lo hace la aplicación contra la API del
 proveedor, con la biblioteca estándar.
@@ -43,8 +43,11 @@ cabecera = Firma: t=<segundos Unix>,v1=<firma>[,v1=<otra firma>]...
 
 Es la misma forma que usa Stripe en `Stripe-Signature`, y la que se puede adaptar sin perder
 nada a los proveedores que firman con HMAC-SHA256 sobre una marca de tiempo y el cuerpo, o sobre
-un manifiesto que incluye la marca de tiempo. Cómo se nombra la cabecera para cada proveedor es
-una decisión abierta (ver al final).
+un manifiesto que incluye la marca de tiempo. El **nombre** de la cabecera se configura por
+proveedor (`Stripe-Signature`, por ejemplo); el formato y el contenido firmado no cambian. En este
+documento, «la cabecera de firma» es `Firma` o el nombre configurado.
+
+En la aplicación es una sola llamada, `aviso(camino, secreto, accion)`, que registra el `POST`.
 
 ## Avisos: firma
 
@@ -53,11 +56,11 @@ una decisión abierta (ver al final).
 | `PAG-001` | La acción de una ruta de avisos NO DEBE ejecutarse si la firma no verifica: la acción solo ve avisos auténticos y vigentes. | todos los de rechazo |
 | `PAG-002` | La firma DEBE calcularse sobre los octetos del cuerpo tal como llegaron, antes de interpretar el JSON. Un cuerpo válido pero no canónico —espacios de más, claves en otro orden, escapes `\u`— DEBE verificar. | `cuerpo_crudo` |
 | `PAG-003` | Un cuerpo enviado en trozos (`Transfer-Encoding: chunked`) DEBE verificar igual que con `Content-Length`: se firma el cuerpo, no el encuadre. | `por_trozos` |
-| `PAG-004` | Sin cabecera `Firma`, con dos, o con una que no se puede leer —sin `t`, sin ningún `v1`, con `t` que no son solo cifras ASCII— DEBE responderse **400**. No es un aviso firmado. | `firma_ausente`, `firma_ilegible` |
+| `PAG-004` | Sin cabecera de firma, con dos, o con una que no se puede leer —sin `t`, sin ningún `v1`, con `t` que no son solo cifras ASCII— DEBE responderse **400**. No es un aviso firmado. | `firma_ausente`, `firma_ilegible` |
 | `PAG-005` | Con la cabecera bien formada y ningún `v1` que coincida DEBE responderse **401** con `WWW-Authenticate: Firma`. Cambiar un solo octeto del cuerpo DEBE dar 401. | `firma_mala`, `cuerpo_alterado` |
 | `PAG-006` | Con varios `v1`, basta que coincida uno, para que el proveedor pueda rotar el secreto. Los esquemas que no son `v1` (`v0`, `v2`…) DEBEN ignorarse, nunca aceptarse. | `varias_firmas` |
 | `PAG-007` | La comparación DEBE ser de tiempo constante sobre la firma entera, y DEBE hacerse sobre los octetos decodificados del hexadecimal, no sobre el texto. | revisión |
-| `PAG-008` | Una marca de tiempo a más de la tolerancia del reloj del servidor —por defecto 300 s, hacia atrás **o hacia delante**— DEBE responderse **401** aunque la firma sea correcta. Dentro de la tolerancia DEBE pasar. | `vieja`, `futura`, `dentro_de_tolerancia` |
+| `PAG-008` | Una marca de tiempo a más de la tolerancia del reloj del servidor —por defecto 300 s y configurable, hacia atrás **o hacia delante**— DEBE responderse **401** aunque la firma sea correcta. Dentro de la tolerancia DEBE pasar. | `vieja`, `futura`, `dentro_de_tolerancia` |
 | `PAG-009` | El mismo aviso firmado (misma `t`, mismo cuerpo) repetido dentro de la tolerancia DEBE responderse 2xx **sin volver a ejecutar la acción**. | `repeticion` |
 | `PAG-010` | La memoria de avisos vistos DEBE olvidar los que superan la tolerancia: esos ya se rechazan por viejos, así que guardarlos no protege de nada y crece sin tope. | revisión |
 | `PAG-011` | Un cuerpo por encima del tope de avisos —por defecto 1 MiB— DEBE responderse **413** sin calcular ninguna firma; si lo anuncia `Content-Length`, sin esperar al cuerpo. | `cuerpo_grande`, `anunciado_grande` |
@@ -102,7 +105,8 @@ El orden de las comprobaciones es: tope (413), cabecera (400), tolerancia y firm
 | `PAG-024` | Se guarda la respuesta que dio la acción con estado menor que 500. Un 5xx DEBE liberar la clave: la siguiente petición con ella ejecuta la acción. Lo que se rechazó antes de la acción —400, 401, 403, 413, 429— NO DEBE gastar la clave. | `falla_libera`, `rechazo_no_gasta` |
 | `PAG-025` | Lo guardado DEBE durar 24 h desde que la acción terminó; después la clave es nueva. | revisión |
 | `PAG-026` | El almacén DEBE poder cambiarse por uno compartido, como el de sesiones. Con uno compartido, la repetición y el 409 DEBEN valer entre instancias, y marcar una clave como «en curso» DEBE ser una sola operación atómica de insertar si no existe. | revisión |
-| `PAG-027` | El almacén en memoria DEBE tener tope de entradas y de octetos. Lleno, una clave nueva DEBE responderse 503 con `Retry-After`; NO DEBE olvidar en silencio una clave que todavía vale. | revisión |
+| `PAG-027` | El almacén en memoria DEBE tener tope de entradas y de octetos. Lleno, una clave nueva DEBE responderse 503 con `Retry-After`; NO DEBE olvidar una clave que todavía vale. | revisión |
+| `PAG-030` | Una respuesta de más de 1 MiB NO DEBE guardarse: se entrega, la clave se libera como tras un 5xx y DEBE anotarse un aviso en el log, sin la clave ni el cuerpo. | revisión |
 
 422 y no 400 en `PAG-021`, por la misma razón que en `SEG-028`: la petición se entiende, lo que
 falla es que la clave ya significa otra cosa. Un cliente que reutiliza claves tiene un error, y el
@@ -116,7 +120,7 @@ contador, una fecha— reciben el uno la respuesta del otro, con sus datos.
 | # | Requisito | Vector |
 |---|---|---|
 | `PAG-028` | La cabecera de firma, `Authorization`, las cookies y los cuerpos de las rutas de avisos y de las peticiones con `Idempotency-Key` NO DEBEN aparecer en el log, en el log de acceso ni en ningún mensaje de error. | revisión |
-| `PAG-029` | El secreto de avisos NO DEBE aparecer en ninguna respuesta, cabecera, log ni mensaje de error, tampoco cuando la acción falla. | revisión |
+| `PAG-030` | El secreto de avisos NO DEBE aparecer en ninguna respuesta, cabecera, log ni mensaje de error, tampoco cuando la acción falla. | revisión |
 
 **Tarjetas, fuera.** Cero no tiene ningún tipo, campo ni ayudante para números de tarjeta, CVV o
 fechas de vencimiento, y no los va a tener. La forma de cobrar con Cero es que los datos de la
@@ -134,33 +138,34 @@ aplicación.
 
 ## Lo que este bloque **no** dice
 
-- **El nombre de la cabecera de firma de cada proveedor** ni cómo se arma su manifiesto. Es una
-  decisión abierta.
-- **Firmas que no son HMAC.** Un proveedor que firma con clave pública y certificado (PayPal lo
-  hace así en sus avisos) no encaja en `PAG-002` a `PAG-008`; necesita otro esquema o la
-  verificación por API del propio proveedor.
+- **El manifiesto de cada proveedor.** Uno que no firma `<t>.<cuerpo>` necesita su propio
+  esquema; este bloque solo fija el nombre configurable de la cabecera.
+- **Firmas que no son HMAC.** Un proveedor que firma con clave pública y certificado no encaja en
+  `PAG-002` a `PAG-008`; necesita otro esquema o la verificación por API del propio proveedor.
+  PayPal es uno: firma con RSA y SHA-256, publica el certificado en `paypal-cert-url` y ofrece
+  `POST /v1/notifications/verify-webhook-signature`
+  (<https://developer.paypal.com/api/rest/webhooks/rest/>).
 - **Qué hace la acción con el aviso.** Desduplicar por el identificador del evento del proveedor
   —que cambia de nombre en cada uno— es cosa de la aplicación: `PAG-009` solo cubre la repetición
   idéntica.
 - **La API en cada lenguaje.** La forma propuesta está en [`docs/pagos.md`](../docs/pagos.md) y no
   es contrato.
 
-## Decisiones abiertas
+## Valores elegidos
 
-Lo que este borrador propone y el autor tiene que confirmar antes de que se implemente:
+Los fijó el autor sobre el borrador:
 
-1. **El nombre en la API:** `webhook(...)` o uno en castellano, como `aviso(...)`.
-2. **La cabecera de firma:** `Firma` fija, o un nombre por proveedor (`Stripe-Signature` tiene la
-   misma forma), y si Cero trae el manifiesto de algún proveedor que no firma `<t>.<cuerpo>`.
-3. **La tolerancia:** 300 s por omisión, y si se puede cambiar.
-4. **El tope de un aviso:** 1 MiB por omisión.
-5. **401 o 403** para la firma mala; 401 obliga a mandar `WWW-Authenticate`.
-6. **La clave:** opcional por omisión (`PAG-018`) u obligatoria con 400 cuando falta; y si se
-   aceptan las comillas del borrador IETF.
-7. **La identidad de `PAG-023`:** `Authorization` y la cookie de sesión, o solo una de las dos.
-8. **Qué se guarda:** todo lo menor que 500 (`PAG-024`), o solo 2xx.
-9. **La retención:** 24 h.
-10. **El almacén:** memoria por omisión y el mismo almacén compartido que las sesiones; sus topes
-    de entradas y octetos, y si lleno es 503 (`PAG-027`) o se olvida la más vieja.
-11. **El tope de una respuesta guardada:** qué pasa con una respuesta que no cabe.
-12. **El nombre de la cabecera de repetición:** `Idempotent-Replayed`, como Stripe.
+| Qué | Valor |
+|---|---|
+| API | `aviso(camino, secreto, accion)` y `idempotente()` para todo el servidor |
+| Cabecera de firma | `Firma`, nombre configurable por proveedor, mismo formato |
+| Tolerancia | 300 s, configurable |
+| Tope de un aviso | 1 MiB |
+| Firma mala | 401 con `WWW-Authenticate: Firma` |
+| `Idempotency-Key` | opcional: sin clave, la petición pasa |
+| Identidad (`PAG-023`) | `Authorization` y la cookie de sesión |
+| Qué se guarda | toda respuesta menor que 500; un 5xx libera la clave |
+| Retención | 24 h |
+| Almacén | en memoria por omisión, cambiable como el de sesiones; lleno, 503 con `Retry-After` |
+| Respuesta que no cabe | no se guarda y se anota un aviso en el log (`PAG-030`) |
+| Cabecera de repetición | `Idempotent-Replayed: true` |

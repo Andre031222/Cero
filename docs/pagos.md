@@ -1,9 +1,8 @@
 # Pagos con Cero
 
-**Estado: propuesta.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
-`PAG-029`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
-lenguaje lo implementa todavía. Lo que sigue es la forma que se propone; puede cambiar antes de
-publicarse.
+**Estado: contrato aprobado, sin implementación.** El contrato está escrito ([`spec/pagos.md`](../spec/pagos.md), `PAG-001` a
+`PAG-030`) y el juez también ([`spec/banco/pagos.py`](../spec/banco/pagos.py)), pero ningún
+lenguaje lo implementa todavía. Lo que sigue es la forma aprobada.
 
 Cero no cobra: eso lo hace el proveedor (Stripe, Mercado Pago, Culqi, Niubiz, PayPal…). Cero hace
 las dos cosas que todo sistema de pagos repite y casi todos hacen mal: **verificar los avisos** que
@@ -16,26 +15,26 @@ from cero import servidor
 import os
 
 servidor() \
-    .webhook("/pagos/aviso", os.environ["SECRETO_PAGOS"], lambda p: marcar_pagado(p.json()["id"])) \
+    .aviso("/pagos/aviso", os.environ["SECRETO_PAGOS"], lambda p: marcar_pagado(p.json()["id"])) \
     .idempotente() \
     .post("/cobros", lambda p: crear_cobro(p.json())) \
     .escuchar()
 ```
 
-Nada más. `webhook` registra un `POST` que solo ejecuta la acción si la firma es correcta y
+Nada más. `aviso` registra un `POST` que solo ejecuta la acción si la firma es correcta y
 reciente; `idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` repetido reciba la
 primera respuesta en vez de cobrar dos veces.
 
 | Lenguaje | Aviso | Idempotencia |
 |---|---|---|
-| Java | `.webhook("/pagos/aviso", System.getenv("SECRETO_PAGOS"), c -> ...)` | `.idempotente()` |
-| Rust | `.webhook("/pagos/aviso", &secreto, \|c\| ...)` | `.idempotente()` |
-| C++ | `.webhook("/pagos/aviso", secreto, [](const Contexto& c) { ... })` | `.idempotente()` |
-| Python | `.webhook("/pagos/aviso", secreto, lambda p: ...)` | `.idempotente()` |
-| PHP | `->webhook('/pagos/aviso', $secreto, fn(Peticion $p) => ...)` | `->idempotente()` |
-| Go | `.Webhook("/pagos/aviso", secreto, func(p *cero.Peticion) any { ... })` | `.Idempotente()` |
-| C# | `.Webhook("/pagos/aviso", secreto, c => ...)` | `.Idempotente()` |
-| TypeScript | `.webhook("/pagos/aviso", secreto, (p) => ...)` | `.idempotente()` |
+| Java | `.aviso("/pagos/aviso", System.getenv("SECRETO_PAGOS"), c -> ...)` | `.idempotente()` |
+| Rust | `.aviso("/pagos/aviso", &secreto, \|c\| ...)` | `.idempotente()` |
+| C++ | `.aviso("/pagos/aviso", secreto, [](const Contexto& c) { ... })` | `.idempotente()` |
+| Python | `.aviso("/pagos/aviso", secreto, lambda p: ...)` | `.idempotente()` |
+| PHP | `->aviso('/pagos/aviso', $secreto, fn(Peticion $p) => ...)` | `->idempotente()` |
+| Go | `.Aviso("/pagos/aviso", secreto, func(p *cero.Peticion) any { ... })` | `.Idempotente()` |
+| C# | `.Aviso("/pagos/aviso", secreto, c => ...)` | `.Idempotente()` |
+| TypeScript | `.aviso("/pagos/aviso", secreto, (p) => ...)` | `.idempotente()` |
 
 La acción de un aviso es una acción como cualquier otra: recibe la petición, lee `json()` y
 devuelve lo que quiera. Si lanza una excepción, Cero responde 500 y el proveedor lo reintenta.
@@ -44,6 +43,8 @@ devuelve lo que quiera. Si lanza una excepción, Cero responde 500 y el proveedo
 
 - **La firma.** HMAC-SHA256 del secreto sobre `<t>.<cuerpo>`, en la cabecera
   `Firma: t=<segundos>,v1=<hex>`. Se calcula sobre el cuerpo tal como llegó, antes de leer el JSON.
+  Si el proveedor usa otro nombre de cabecera con el mismo formato (Stripe usa
+  `Stripe-Signature`), el nombre se configura; la tolerancia de 5 minutos, también.
 - **El reloj.** Un aviso con más de 5 minutos de diferencia con el reloj del servidor, hacia atrás
   o hacia delante, se rechaza. Si el servidor no tiene la hora sincronizada (NTP), los avisos
   empiezan a fallar con 401.
