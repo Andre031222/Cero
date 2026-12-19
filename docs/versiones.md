@@ -65,6 +65,9 @@ Lo de arriba no es lo único que rompe. Quien actualice desde la 0.8.0 tiene que
   y quien mandara caminos al azar hacía crecer las series sin tope (`OBS-014`). Un panel que
   filtraba los 404 por camino tiene que mirar ahora `ruta="(sin ruta)"`. Las rutas que casan
   siguen con su etiqueta `GET /patrón`.
+- **Un camino que no empieza por `/` o que tiene `//` es 400** antes del manejador, en
+  HTTP/1.1, HTTP/2 y `CeroServlet` (`RUT-038`); antes `//admin` casaba `/admin` sin pasar por un
+  middleware que miraba `startsWith("/admin")`.
 - **`CeroServlet` acepta multipart de hasta 10 MiB**, por archivo y por petición; antes eran
   20 MiB por archivo y 40 MiB por petición. Es el mismo tope que `maxBodyBytes` en el servidor
   propio. Quien suba más dentro de Tomcat recibe el error del contenedor; para subir el tope,
@@ -441,6 +444,8 @@ servidor().get("/", lambda p: {"hola": "mundo"}).escuchar()
   respuesta avanza 1 MiB, o lo que le falte, en cada `espera`.
 - Un `Host` vacío o mal formado es 400, la autoridad de un destino absoluto sustituye a `Host`, y
   una respuesta que no se puede enviar es un 500 en vez de una conexión cortada.
+- Un camino que no empieza por `/` o que tiene `//` es 400 al leer el destino, en HTTP/1.1 y
+  HTTP/2, antes de cualquier capa (`RUT-038`): `//admin` ya no casa `/admin` sin pasar por la capa.
 - `import cero` carga toda la API: el ejemplo pasa de 23,5 a 23,8 MiB en reposo.
 
 ### PHP: el registro tiene formato propio

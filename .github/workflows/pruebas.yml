@@ -269,8 +269,8 @@ jobs:
           N=$(grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 188 ]; then
-            echo "::error::Las pruebas de Python citan $N requisitos; eran 188."
+          if [ "$N" -lt 189 ]; then
+            echo "::error::Las pruebas de Python citan $N requisitos; eran 189."
             exit 1
           fi
           for r in $(seq -f 'RUT-%03g' 1 13) HTTP-024 HTTP-025 HTTP-026; do

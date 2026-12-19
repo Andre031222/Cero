@@ -13,6 +13,12 @@ empezado dentro de `shutdownGraceMillis` y sale con 0 (`HTTP-032`), con `sun.mis
 propio JDK: con `-Xrs` no arranca. Una respuesta HTTP/1.1 avanza al menos 1 MiB por
 `writeTimeoutMillis` o pierde la conexión (`HTTP-030`).
 
+Un camino que no empieza por `/` o que tiene `//` es 400 antes del manejador (`RUT-038`): `Server`
+lo comprueba con `Url.caminoValido` para HTTP/1.1 y HTTP/2, y `CeroServlet` hace lo mismo antes de
+despachar. Así un middleware que guarda `/admin` no se esquiva con `//admin` ni con `admin`, y el
+middleware y la ruta ven el mismo camino, sin normalizar. `OPTIONS *` sigue valiendo y la consulta
+no cuenta.
+
 ## Estilo
 
 - **`void main()` de instancia** (JEP 512, Java 25) en los programas que lanza `java` y que no

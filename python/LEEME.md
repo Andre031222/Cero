@@ -6,14 +6,14 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 6.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad. **23 de 23 vectores del banco**, **21 de 21 ataques**, **h2spec 145 de 146**, 463
-pruebas propias y 188 requisitos citados de los 188 que le aplican.
+observabilidad. **27 de 27 vectores del banco**, **21 de 21 ataques**, **h2spec 145 de 146**, 464
+pruebas propias y 189 requisitos citados de los 189 que le aplican.
 Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1 y ruteo | 23 de 23 vectores · `HTTP-001`–`HTTP-023`, `RUT-001`–`RUT-013` |
+| 1 | HTTP/1.1 y ruteo | 27 de 27 vectores · `HTTP-001`–`HTTP-023`, `RUT-001`–`RUT-013`, `RUT-038` |
 | 1 bis | Un solo archivo | `python3 -m cero.empaquetar` · 5 pruebas |
 | 2 | Sesiones | 13 de 13 · 53 pruebas, y `SES-010` además sobre h2 |
 | 3 | Seguridad transversal | 28 de 28 · `SEG-001`–`SEG-028` · 84 pruebas |
@@ -409,6 +409,12 @@ cortar sin llamar a `siguiente`. `app.por_defecto(accion)` atiende lo que no tie
 respuesta pasa por las mismas capas (`RUT-030`), pero un verbo no admitido sigue siendo 405
 (`RUT-031`). El CSRF vale también para el manejador por defecto: un `POST` sin token a una ruta que
 no existe no se cuela por ahí.
+
+Un camino que no empieza por `/` o que tiene `//` es 400 al leer el destino, en HTTP/1.1 y en
+HTTP/2, antes de cualquier capa (`RUT-038`). Así una capa que guarda `/admin` no se esquiva con
+`//admin` ni con `admin`, y la capa y la ruta ven el mismo camino, sin normalizar. `OPTIONS *` sigue
+valiendo, la consulta no cuenta (`/libre?x=//y` es válido) y `http://h//admin` se reduce a su camino
+antes de comprobarlo.
 
 Los fallos se traducen en dos sitios con la misma regla: alrededor de la acción, para que las
 capas vean la respuesta, y alrededor de toda la cadena, para lo que lanza una capa. Un `Rechazo` en
@@ -959,10 +965,10 @@ Por una prueba que los cite en su nombre, y solo en `pruebas/`; así cuenta `./c
 grep -rhoiE --include='*.py' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u
 ```
 
-Hoy son 188: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-031`, `RUT-035`, `SES-001`–`SES-013`,
+Hoy son 189: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-031`, `RUT-035`, `RUT-038`, `SES-001`–`SES-013`,
 `SEG-001`–`SEG-028`, `OBS-001`–`OBS-023` y `H2-001`–`H2-058`, `H2-060` y `H2-061`. Los 23 de HTTP/1.1 los cubre además
 el banco, y `pruebas/test_conformidad.py` los prueba contra el analizador, sin socket; los de h2, h2spec
-y `ataques.py`. De los 194 del
+y `ataques.py`. De los 195 del
 contrato faltan `H2-059`, que no aplica porque no hay TLS, y cinco de los siete que se retiran (`RUT-032` a `RUT-034`, `RUT-036` y
 `RUT-037`). Los otros dos, `SES-011` y `SES-013`, se citan desde el hito 2 porque aquí sí se
 probaron, por dentro. Por bloque:
