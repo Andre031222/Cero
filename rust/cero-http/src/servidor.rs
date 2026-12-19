@@ -497,9 +497,16 @@ impl Servidor {
             let fallo = Fallo::nuevo(500, &format!("la ruta {nombre} no tiene acción registrada"));
             return self.del_fallo(ctx, ruta, &fallo);
         };
-        let correr = || match f(ctx) {
-            Ok(r) => (r, false),
-            Err(fallo) => (self.del_fallo(ctx, ruta, &fallo), fallo.sin_forma()),
+        let correr = || {
+            let (r, sin_forma) = match f(ctx) {
+                Ok(r) => (r, false),
+                Err(fallo) => (self.del_fallo(ctx, ruta, &fallo), fallo.sin_forma()),
+            };
+            if (100..600).contains(&r.estado) {
+                return (r, sin_forma);
+            }
+            let fallo = Fallo::nuevo(500, &format!("la acción respondió el estado {}", r.estado));
+            (self.del_fallo(ctx, ruta, &fallo), true)
         };
         match &self.idempotencia {
             Some(almacen) if !self.es_aviso(nombre) => pagos::idempotente(&**almacen, ctx.peticion, &self.log, correr),
