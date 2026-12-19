@@ -271,6 +271,40 @@ almacén caído es 503 antes de la acción y no tapa la respuesta después. `Mem
 256 MiB y cada clave en vuelo aparta 1 MiB. La tabla de `TablaDeClaves` tiene una columna más: una
 creada antes hay que borrarla.
 
+### C++: `aviso()` e `idempotente()` (`PAG-001` a `PAG-033`)
+
+`Servidor` suma `aviso(camino, secreto, accion)`, con un cuarto argumento `Firmado` opcional
+(nombre de la cabecera, tolerancia y tope), e `idempotente()`, que recibe un `shared_ptr<Claves>`
+y por omisión usa `ClavesEnMemoria`, como las sesiones. Van en `cero/pagos.hpp`; SHA-256,
+HMAC-SHA256 y la comparación en tiempo constante, sin dependencias, en `cero/cripto.hpp`, con los
+vectores de FIPS 180-4 y RFC 4231 en las pruebas. CSRF usa ahora esa misma comparación.
+`python3 spec/banco/pagos.py` da 33 de 33 contra `conforme`, que activa CSRF con `/eco` y
+`/pagos/cobro` exentas, y las pruebas citan de `PAG-001` a `PAG-033`.
+
+Las acciones corren en hilos, así que reservar una clave es insertar si no existe bajo un candado.
+`Claves::reservar` devuelve `Nueva{ficha}`, y `cerrar` y `soltar` reciben esa ficha: solo tocan la
+reserva propia, y una acción que termina tarde no borra ni pisa la de otra petición. En
+`ClavesEnMemoria` la marca «en curso» no vence mientras la acción corre; un almacén compartido
+declara `arriendo()` y Cero llama a `renovar` cada medio arriendo mientras la acción sigue. Por
+omisión, 100 000 claves y 256 MiB, y cada clave en curso aparta 1 MiB; los octetos cuentan cuerpo,
+tipo y cabeceras. Lo vencido se purga como mucho cada 5 s. Si el almacén falla al reservar, 503 con
+`Retry-After`; si falla al guardar, la respuesta se entrega igual y el fallo va al log. Un estado
+fuera de 100 a 599 es una respuesta que no se pudo formar: 500 y la clave queda usada. El 400 de
+`variable_como` sale de dentro de la acción y gasta la clave, como el de `cuerpo_json`. El tope del aviso vale por patrón de ruta antes de leer el cuerpo, con
+`Content-Length`, con trozos y, en HTTP/2, con el `content-length` anunciado y los DATA.
+
+Cambios que se ven fuera de pagos:
+
+- **`Peticion` tiene un campo más, `repetidas`**, al final, y `anadir(nombre, valor)` para
+  armarla; quien la arma con llaves no cambia nada. Con él, dos cabeceras de firma o dos `Idempotency-Key` son 400
+  aunque se junten en una.
+- **Varios campos `Cookie` en HTTP/1.1 se juntan con `"; "`**, como ya pasaba en HTTP/2.
+- **`leer(lector, tope)`** acepta una función que decide el tope del cuerpo después de leer las
+  cabeceras; `http2::servir` recibe la misma función.
+- **`Json::escribir` lanza `invalid_argument` ante NaN o infinito**; antes escribía `nan`, que no es
+  JSON. La respuesta es 500, y con `idempotente()` la clave queda usada (`PAG-031`).
+- `razon()` nombra 401, 409 y 422.
+
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
 
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)

@@ -52,6 +52,6 @@ cero::Peticion armar(Cabeceras cabeceras, std::string cuerpo);
 
 void servir(DesdeSocket& entrada, Ajustes mios, const Atender& atender,
             std::optional<cero::Peticion> primera = std::nullopt, cero::Plazos plazos = {},
-            cero::Limites limites = {});
+            cero::Limites limites = {}, const cero::Tope& tope = {});
 
 }

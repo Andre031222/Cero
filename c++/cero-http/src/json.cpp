@@ -5,6 +5,7 @@
 #include <cmath>
 #include <expected>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -48,6 +49,7 @@ string escapar(string_view s) {
 }
 
 string numero_a_texto(double v) {
+    if (!isfinite(v)) throw invalid_argument("JSON no admite NaN ni infinito");
     if (v >= -0x1p63 && v < 0x1p63 && v == trunc(v)) {
         return formato("{}", static_cast<long long>(v));
     }

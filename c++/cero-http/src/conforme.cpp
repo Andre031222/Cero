@@ -1,4 +1,8 @@
+#include <atomic>
 #include <charconv>
+#include <cmath>
+#include <stdexcept>
+#include <thread>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -9,6 +13,46 @@
 
 using namespace std;
 using namespace cero;
+
+namespace {
+
+atomic<long long> avisos{0};
+atomic<long long> cobros{0};
+
+void esperar(const Json& cuerpo) {
+    if (const auto* e = cuerpo.get("espera")) this_thread::sleep_for(chrono::milliseconds{e->entero().value_or(0)});
+}
+
+bool verdadero(const Json& cuerpo, string_view campo) {
+    const auto* v = cuerpo.get(campo);
+    return v && v->booleano().value_or(false);
+}
+
+Json avisar(const Contexto& c) {
+    const auto cuerpo = c.cuerpo_json();
+    esperar(cuerpo);
+    if (const auto* t = cuerpo.get("tipo"); t && t->cadena() == "falla") throw runtime_error("el aviso pidió fallar");
+    ++avisos;
+    const auto* id = cuerpo.get("id");
+    return Objeto{{"id", id ? *id : Json{}}};
+}
+
+Json cobrar(const Contexto& c) {
+    const auto cuerpo = c.cuerpo_json();
+    const auto cobro = ++cobros;
+    esperar(cuerpo);
+    if (verdadero(cuerpo, "falla")) throw runtime_error("el cobro pidió fallar");
+    const auto* monto = cuerpo.get("monto");
+    if (verdadero(cuerpo, "irrepresentable")) return Objeto{{"monto", NAN}};
+    return Objeto{{"cobro", cobro}, {"monto", monto ? *monto : Json{}}};
+}
+
+Respuesta abrir_en_protegido(const Contexto& c, const Accion& sigue) {
+    if (c.peticion.camino() == "/pagos/protegido") c.abrir_sesion();
+    return sigue(c);
+}
+
+}
 
 int main(int argc, char** argv) {
     optional<unsigned short> puerto;
@@ -32,6 +76,15 @@ int main(int argc, char** argv) {
         .post("/eco", eco)
         .get("/grande", [](const Contexto&) { return string(1 << 20, 'x'); })
         .get("/descarga", [](const Contexto&) { return string(32 << 20, 'x'); })
+        .aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", avisar)
+        .post("/pagos/cobro", cobrar)
+        .post("/pagos/protegido", cobrar)
+        .get("/pagos/cuenta", [](const Contexto&) {
+            return Json{Objeto{{"avisos", avisos.load()}, {"cobros", cobros.load()}}};
+        })
+        .usar(abrir_en_protegido)
+        .csrf({"/eco", "/pagos/cobro"})
+        .idempotente()
         .plazos(plazos)
         .escuchar(puerto);
 }

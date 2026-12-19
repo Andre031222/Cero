@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "cero/cripto.hpp"
 #include "cero/formato.hpp"
 
 using namespace std;
@@ -70,24 +71,13 @@ bool exento(string_view camino, const Textos& exenciones) {
     });
 }
 
-namespace {
-bool constante(string_view a, string_view b) {
-    if (a.size() != b.size()) return false;
-    unsigned char diferencia = 0;
-    for (size_t i = 0; i < a.size(); ++i) {
-        diferencia |= static_cast<unsigned char>(a[i] ^ b[i]);
-    }
-    return diferencia == 0;
-}
-}
-
 bool csrf_valido(string_view metodo, string_view camino, const Textos& exenciones,
                  optional<string_view> token_sesion, optional<string_view> token_peticion) {
     constexpr string_view seguros[]{"GET", "HEAD", "OPTIONS", "TRACE"};
     if (ranges::find(seguros, metodo) != end(seguros)) return true;
     if (exento(camino, exenciones)) return true;
     if (!token_sesion || !token_peticion) return false;
-    return constante(*token_sesion, *token_peticion);
+    return iguales_en_tiempo_constante(*token_sesion, *token_peticion);
 }
 
 Veredicto Limitador::pedir(string_view cliente) {

@@ -89,8 +89,9 @@ sin socket.
 
 ## Cuántos requisitos citan las pruebas
 
-La cuenta que hace la integración continua, desde `c++/`: **186** requisitos distintos, que son
-todos los aplicables salvo `HTTP-027`, que no lo cita ninguna prueba y lo cubre `ataques.py`.
+La cuenta que hace la integración continua, desde `c++/`: **219** requisitos distintos, que son
+todos los aplicables salvo `HTTP-027`, que no lo cita ninguna prueba y lo cubre `ataques.py`: 186
+del núcleo y los 33 de pagos.
 
 El contrato tiene 195. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
 él mismo. Otros siete se retiran por no poderse observar desde fuera, y aquí no se citan:
@@ -101,7 +102,7 @@ proceso se ve desde fuera. La prueba que antes citaba `SES-011` sigue, y ahora c
 es lo que se ve: la cookie sale una vez.
 
 ```bash
-grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
+grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
 ## Usarlo
@@ -111,6 +112,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ctest --test-dir build                       # las pruebas propias
 ./build/conforme 8777                        # y el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
+python3 ../spec/banco/pagos.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py ./build/conforme   # los ataques, que arrancan su propio servidor
 ```
 
@@ -220,7 +222,7 @@ El código no lleva comentarios, y el requisito que comprueba una prueba va en s
 y juntando guion y guion bajo:
 
 ```bash
-grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
+grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
 Lo que explicaban los comentarios, y no está ya contado arriba:
@@ -415,6 +417,36 @@ Lo que explicaban los comentarios, y no está ya contado arriba:
   pruebas ni `conforme` se compilan en el proyecto de otro.
 - **`pruebas/prueba.hpp`.** `COMPRUEBA` es variádico y no de dos argumentos: con dos, una condición
   con llaves dentro —`T{a, b}`— parte el macro por la coma y el error no habla de eso.
+
+## Pagos
+
+`aviso(camino, secreto, accion)` registra un `POST` firmado y `idempotente()` activa
+`Idempotency-Key` en todo el servidor ([`spec/pagos.md`](../spec/pagos.md),
+[`docs/pagos.md`](../docs/pagos.md)):
+
+```cpp
+Servidor{}
+    .aviso("/pagos/aviso", secreto, [](const Contexto& c) { return c.cuerpo_json(); })
+    .post("/cobros", cobrar)
+    .idempotente()
+    .escuchar();
+```
+
+El cuarto argumento, `Firmado{"Stripe-Signature", 300s, 1 << 20}`, cambia el nombre de la
+cabecera, la tolerancia y el tope. Un secreto de menos de 16 octetos o una cabecera que no es un
+nombre de campo hacen que `escuchar()` no arranque. El almacén de claves es cualquier `Claves`:
+`reservar` tiene que ser una sola operación de insertar si no existe, porque las acciones corren en
+hilos, y devuelve una ficha; `cerrar` y `soltar` solo actúan si la reserva sigue siendo la de esa
+ficha. Un almacén compartido declara `arriendo()` y Cero lo renueva mientras la acción corre; el de
+memoria no vence lo que está en curso.
+
+El 400 de `variable_como` gasta la clave: en C++ no hay enlace de argumentos antes de la acción, es
+la acción la que lee la variable y pudo haber cobrado ya. Repetir la petición da el mismo 400;
+corregir el camino es otra petición y pide otra clave.
+
+Las pruebas de `pruebas/pagos.cpp` citan de `PAG-001` a `PAG-033`, y `pruebas/cripto.cpp`
+trae los vectores de FIPS 180-4 y RFC 4231. C++ no tiene autenticador propio, así que la identidad
+es `Authorization` más la cookie de sesión.
 
 ## Lo que el contrato deja a cada implementación
 

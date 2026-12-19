@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,14 +50,20 @@ struct Peticion {
     std::string version;
     PorNombre<std::string> cabeceras;
     std::string cuerpo;
+    Textos repetidas;
 
     std::optional<std::string_view> cabecera(std::string_view nombre) const;
+    bool repetida(std::string_view nombre) const;
+    void anadir(std::string nombre, std::string valor);
 
     std::string_view camino() const;
 };
 
 bool metodo_conocido(std::string_view metodo);
 
+using Tope = std::function<std::size_t(const Peticion&)>;
+
 std::expected<Peticion, Rechazo> leer(Lector& lector, std::size_t max_cuerpo = kMaxCuerpo);
+std::expected<Peticion, Rechazo> leer(Lector& lector, const Tope& tope);
 
 }

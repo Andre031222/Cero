@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -20,15 +21,18 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <stop_token>
 #include <system_error>
 #include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "cero/cripto.hpp"
 #include "cero/formato.hpp"
 #include "cero/http2/conexion.hpp"
 #include "cero/http2/trama.hpp"
@@ -82,6 +86,35 @@ optional<string> de_pares(string_view cadena, string_view nombre) {
     }
     return nullopt;
 }
+
+bool se_puede_escribir(const Respuesta& r) {
+    return r.estado >= 100 && r.estado <= 599 && es_valor_de_campo(r.tipo) &&
+           ranges::all_of(r.extra, [](const auto& c) {
+               return es_nombre_de_campo(c.first) && es_valor_de_campo(c.second);
+           });
+}
+
+class Latido {
+public:
+    Latido(Claves& claves, const string& clave, const string& ficha) {
+        const auto arriendo = claves.arriendo();
+        if (!arriendo) return;
+        hilo_ = jthread{[&claves, clave, ficha, mitad = *arriendo / 2](stop_token alto) {
+            mutex m;
+            condition_variable_any despertar;
+            unique_lock tomado{m};
+            while (!despertar.wait_for(tomado, alto, mitad, [] { return false; }) && !alto.stop_requested()) {
+                try {
+                    claves.renovar(clave, ficha);
+                } catch (...) {
+                }
+            }
+        }};
+    }
+
+private:
+    jthread hilo_;
+};
 
 Fallo en_curso() {
     try {
@@ -149,6 +182,24 @@ string Servidor::anotar(string_view metodo, string_view patron) {
         mal_formadas_.push_back(formato("{}: {}", nombre, hecho.error()));
     }
     return nombre;
+}
+
+void Servidor::registrar_aviso(const string& nombre, string secreto, Firmado firmado) {
+    if (secreto.size() < 16) {
+        mal_formadas_.push_back(formato("{}: el secreto del aviso tiene que tener al menos 16 octetos", nombre));
+    }
+    if (!es_nombre_de_campo(firmado.cabecera)) {
+        mal_formadas_.push_back(formato("{}: la cabecera de firma tiene que ser un nombre de campo", nombre));
+    }
+    if (firmado.tolerancia.count() <= 0 || firmado.tope == 0) {
+        mal_formadas_.push_back(formato("{}: la tolerancia y el tope del aviso tienen que ser mayores que cero", nombre));
+    }
+    avisos_.insert_or_assign(nombre, Aviso{std::move(secreto), std::move(firmado), make_shared<Vistos>()});
+}
+
+Servidor&& Servidor::idempotente(shared_ptr<Claves> claves) && {
+    claves_ = std::move(claves);
+    return std::move(*this);
 }
 
 Servidor&& Servidor::usar(Medio m) && {
@@ -322,6 +373,11 @@ Respuesta Servidor::atender_ruta(const Contexto& ctx, string_view camino,
         return por_defecto_ ? por_defecto_(ctx) : Respuesta::codigo(404, "no encontrado");
     }
 
+    const auto ruta = patron(p, camino);
+    if (const auto aviso = avisos_.find(hay->nombre); aviso != avisos_.end()) {
+        return avisar(ctx, aviso->second, hay->nombre, ruta);
+    }
+
     if (csrf_activo_) {
         optional<string> en_sesion;
         if (const auto& g = ctx.sesion()) {
@@ -340,10 +396,111 @@ Respuesta Servidor::atender_ruta(const Contexto& ctx, string_view camino,
         }
     }
 
-    return actuar(ctx, hay->nombre, patron(p, camino));
+    return sin_repetir(ctx, hay->nombre, ruta);
 }
 
-Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta) const {
+Respuesta Servidor::avisar(const Contexto& ctx, const Aviso& aviso, string_view nombre,
+                           string_view ruta) const {
+    const auto& p = ctx.peticion;
+    if (p.cuerpo.size() > aviso.firmado.tope) return Respuesta::codigo(413);
+    const auto cabecera = p.cabecera(aviso.firmado.cabecera);
+    if (!cabecera || p.repetida(aviso.firmado.cabecera)) {
+        return Respuesta::codigo(400, "falta la cabecera de firma o viene repetida");
+    }
+    const auto ahora = chrono::duration_cast<chrono::seconds>(chrono::system_clock::now().time_since_epoch());
+    Resumen firmado{};
+    switch (verificar_firma(*cabecera, aviso.secreto, p.cuerpo, ahora.count(), aviso.firmado.tolerancia.count(),
+                            &firmado)) {
+        case Firma::ilegible: return Respuesta::codigo(400, "la cabecera de firma no se puede leer");
+        case Firma::mala: return Respuesta::codigo(401, "firma no válida").cabecera("WWW-Authenticate", "Firma");
+        case Firma::valida: break;
+    }
+    if (!leer(p.cuerpo)) return Respuesta::codigo(400, "el cuerpo del aviso no es JSON");
+
+    const auto huella = hex(firmado);
+    switch (aviso.vistos->reservar(huella)) {
+        case Vistos::Estado::visto: return Respuesta::codigo(200, "aviso ya recibido");
+        case Vistos::Estado::en_curso: return Respuesta::codigo(409, "el mismo aviso está en curso");
+        case Vistos::Estado::nuevo: break;
+    }
+    try {
+        auto r = actuar(ctx, nombre, ruta);
+        const bool bien = r.estado >= 200 && r.estado < 300;
+        aviso.vistos->cerrar(huella, bien ? optional{2 * aviso.firmado.tolerancia} : nullopt);
+        return r;
+    } catch (...) {
+        aviso.vistos->cerrar(huella, nullopt);
+        throw;
+    }
+}
+
+Respuesta Servidor::sin_repetir(const Contexto& ctx, string_view nombre, string_view ruta) const {
+    const auto& p = ctx.peticion;
+    const auto cabecera = p.cabecera("idempotency-key");
+    if (!claves_ || (p.metodo != "POST" && p.metodo != "PATCH") || !cabecera) return actuar(ctx, nombre, ruta);
+    const auto clave = clave_idempotente(*cabecera);
+    if (!clave || p.repetida("idempotency-key")) return Respuesta::codigo(400, "Idempotency-Key mal formada");
+
+    const auto identidad = identidad_de(p, *clave);
+    const auto huella = huella_de(p);
+    Reserva reserva;
+    optional<Latido> latido;
+    try {
+        reserva = claves_->reservar(identidad, huella);
+        if (const auto* nueva = get_if<Nueva>(&reserva)) latido.emplace(*claves_, identidad, nueva->ficha);
+    } catch (...) {
+        log_->escribir(Nivel::Error, "{}: el almacén de claves falló al reservar: {}", {ruta, en_curso().mensaje});
+        return Respuesta::codigo(503, "el almacén de claves no responde").cabecera("Retry-After", "5");
+    }
+    if (holds_alternative<Lleno>(reserva)) {
+        return Respuesta::codigo(503, "el almacén de claves está lleno").cabecera("Retry-After", "5");
+    }
+    if (const auto* antes = get_if<Anterior>(&reserva)) {
+        if (antes->huella != huella) return Respuesta::codigo(422, "la Idempotency-Key ya se usó con otra petición");
+        if (antes->en_curso) return Respuesta::codigo(409, "la petición con esta Idempotency-Key sigue en curso");
+        if (!antes->respuesta) return Respuesta::codigo(409, "la primera respuesta no se pudo guardar");
+        auto copia = *antes->respuesta;
+        copia.extra.emplace_back("Idempotent-Replayed", "true");
+        return copia;
+    }
+
+    const auto& ficha = std::get<Nueva>(reserva).ficha;
+    bool sin_forma = false;
+    Respuesta r;
+    try {
+        r = actuar(ctx, nombre, ruta, &sin_forma);
+    } catch (...) {
+        claves_->cerrar(identidad, ficha, nullopt);
+        throw;
+    }
+    latido.reset();
+    sin_forma = sin_forma || !se_puede_escribir(r);
+    try {
+        if (r.estado >= 500 && !sin_forma) {
+            claves_->soltar(identidad, ficha);
+            return r;
+        }
+        auto guardada = sin_forma ? nullopt : para_guardar(r);
+        if (!sin_forma && !guardada) {
+            log_->escribir(Nivel::Aviso, "{} dio una respuesta de más de 1 MiB: no se guarda y la clave queda usada", {ruta});
+        }
+        claves_->cerrar(identidad, ficha, std::move(guardada));
+    } catch (...) {
+        log_->escribir(Nivel::Error, "{}: el almacén de claves falló al guardar: {}", {ruta, en_curso().mensaje});
+    }
+    return r;
+}
+
+size_t Servidor::tope_de(const Peticion& p, size_t general) const {
+    if (avisos_.empty() || p.metodo != "POST") return general;
+    const auto resolucion = router_.resolver(p.metodo, p.camino());
+    const auto* hay = get_if<Encontrada>(&resolucion);
+    if (hay == nullptr) return general;
+    const auto aviso = avisos_.find(hay->nombre);
+    return aviso == avisos_.end() ? general : min(general, aviso->second.firmado.tope);
+}
+
+Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta, bool* sin_forma) const {
     const auto accion = acciones_.find(nombre);
     if (accion == acciones_.end()) {
         const auto huerfana = formato("la ruta {} no tiene acción registrada", nombre);
@@ -351,6 +508,9 @@ Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view 
     }
     try {
         return accion->second(ctx);
+    } catch (const SinForma& e) {
+        if (sin_forma) *sin_forma = true;
+        return del_fallo(ctx, ruta, Fallo::interno(e.what()));
     } catch (...) {
         return del_fallo(ctx, ruta, en_curso());
     }
@@ -381,10 +541,8 @@ string Servidor::patron(const Peticion& p, string_view camino) const {
 Respuesta Servidor::rematar(Respuesta r, const Peticion& p, string_view camino,
                             chrono::steady_clock::time_point empezo,
                             const optional<Guardada>& sesion) const {
-    if (!es_valor_de_campo(r.tipo) || !ranges::all_of(r.extra, [](const auto& c) {
-            return es_nombre_de_campo(c.first) && es_valor_de_campo(c.second);
-        })) {
-        log_->escribir(Nivel::Error, "{} respondió una cabecera con caracteres prohibidos", {patron(p, camino)});
+    if (!se_puede_escribir(r)) {
+        log_->escribir(Nivel::Error, "{} respondió un estado fuera de 100 a 599 o una cabecera con caracteres prohibidos", {patron(p, camino)});
         r = Respuesta::json(Objeto{{"error", "error interno"}}, 500);
     }
     const auto proteccion = proteccion_.aplicar(seguro_);
@@ -480,20 +638,21 @@ void Servidor::conversar(int cliente, const string& desde, Plazos plazos, Limite
     plazo_de_lectura(cliente, plazos.inactividad);
     http2::DesdeSocket lector{cliente};
     const http2::Atender atender = [this, &desde](const Peticion& p) { return responder(p, desde); };
+    const Tope tope = [this, general = limites.cuerpo](const Peticion& p) { return tope_de(p, general); };
     if (!lector.esperar(plazos.inactividad)) return;
     if (lector.asomar(http2::kPreambulo)) {
-        http2::servir(lector, http2::Ajustes{}, atender, nullopt, plazos, limites);
+        http2::servir(lector, http2::Ajustes{}, atender, nullopt, plazos, limites, tope);
         return;
     }
     while (lector.esperar(plazos.inactividad)) {
-        auto peticion = leer(lector, limites.cuerpo);
+        auto peticion = leer(lector, tope);
         if (!peticion) {
             const auto fallo = Respuesta::codigo(estado_de(peticion.error()));
             mandar_todo(cliente, escribir(fallo, false, true), plazos);
             return;
         }
         if (http2::pide_h2c(*peticion)) {
-            http2::servir(lector, http2::Ajustes{}, atender, std::move(*peticion), plazos, limites);
+            http2::servir(lector, http2::Ajustes{}, atender, std::move(*peticion), plazos, limites, tope);
             return;
         }
         const auto respuesta = responder(*peticion, desde);
@@ -506,17 +665,17 @@ void Servidor::conversar(int cliente, const string& desde, Plazos plazos, Limite
 
 int Servidor::escuchar(optional<unsigned short> elegido) const {
     if (!mal_formadas_.empty()) {
-        for (const auto& m : mal_formadas_) aviso("cero · ruta mal formada, {}", m);
+        for (const auto& m : mal_formadas_) cero::aviso("cero · ruta mal formada, {}", m);
         return 1;
     }
     if (!plazos_.validos() || !limites_.validos()) {
-        aviso("cero · los plazos y los topes tienen que ser mayores que cero");
+        cero::aviso("cero · los plazos y los topes tienen que ser mayores que cero");
         return 1;
     }
     const auto puerto = elegido ? elegido : puerto_de_entorno();
     if (!puerto) return 1;
     if (!atender_sigterm()) {
-        aviso("cero · no se puede atender SIGTERM: {}", strerror(errno));
+        cero::aviso("cero · no se puede atender SIGTERM: {}", strerror(errno));
         return 1;
     }
     const int oyente = abrir_oyente(direccion_, *puerto);
