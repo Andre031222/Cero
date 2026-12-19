@@ -477,11 +477,11 @@ jobs:
       - name: Requisitos citados por las pruebas
         working-directory: csharp
         run: |
-          N=$(grep -rhoiE --include='*.cs' '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' Pruebas \
+          N=$(grep -rhoiE --include='*.cs' '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' Pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 54 ]; then
-            echo "::error::Las pruebas de C# citan $N requisitos; eran 54."
+          if [ "$N" -lt 87 ]; then
+            echo "::error::Las pruebas de C# citan $N requisitos; eran 87."
             exit 1
           fi
 
@@ -498,6 +498,13 @@ jobs:
           for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8777/ && break || sleep 1; done
           python3 ../spec/banco/correr.py 127.0.0.1 8777
           python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll
+
+      - name: Los pagos
+        working-directory: csharp
+        run: |
+          dotnet Conforme/bin/Release/net10.0/Conforme.dll 8778 2> /dev/null &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8778/ && break || sleep 1; done
+          python3 ../spec/banco/pagos.py 127.0.0.1 8778
 
       - name: El ejemplo de punta a punta
         run: dotnet run --file ejemplos/punta_a_punta_csharp.cs
