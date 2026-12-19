@@ -103,7 +103,7 @@ idempotencia (`PAG-017` a `PAG-024`, `PAG-031` y `PAG-032`). Se conecta a un ser
 python3 spec/banco/pagos.py 127.0.0.1 8777
 ```
 
-**Python, Rust y PHP lo pasan entero (33 de 33).** Las demás implementaciones todavía no tienen pagos. `./cero verificar`
+**Java, Python, Rust y PHP lo pasan entero (33 de 33).** Las demás implementaciones todavía no tienen pagos. `./cero verificar`
 lo muestra como «n/a». El juez se escribió con el contrato y se probó contra un servidor simulado
 de unas cien líneas que no está en el repositorio: con él dio 33 de 33, igual atendiendo de una en una que con hilos; la primera versión, de 28 vectores, dio 28 de 28 y, con tres defectos puestos
 a propósito —tolerancia sin límite, sin memoria de avisos vistos y sin 409— dio 23 de 28.
