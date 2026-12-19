@@ -13,7 +13,6 @@ use Throwable;
 const TOLERANCIA = 300;
 const TOPE_AVISO = 1 << 20;
 const VIGENCIA = 86400;
-const EN_CURSO = 60;
 const TOPE_GUARDADA = 1 << 20;
 const NO_FIRMADO = 'firma no válida';
 
@@ -126,11 +125,11 @@ function firma_leida(array $valores): ?array
 
 interface Claves
 {
-    public function tomar(string $clave, string $huella, float $ahora): ?array;
+    public function tomar(string $clave, string $huella, float $ahora): string|array;
 
-    public function guardar(string $clave, array $respuesta, float $hasta): void;
+    public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void;
 
-    public function soltar(string $clave): void;
+    public function soltar(string $clave, string $reserva): void;
 }
 
 final class Idempotencia
@@ -152,41 +151,49 @@ final class Idempotencia
         $id = hash('sha256', implode("\n", [$peticion->cabecera('authorization') ?? '', id_de_cookie($peticion->todas('cookie')) ?? '', $clave]));
         $huella = hash('sha256', implode("\n", [$peticion->verbo, $peticion->camino, $peticion->consulta, hash('sha256', $peticion->cuerpo)]));
         try {
-            $visto = $this->claves->tomar($id, $huella, microtime(true));
+            $reserva = $this->claves->tomar($id, $huella, microtime(true));
         } catch (Rechazo $rechazo) {
             return texto($rechazo->motivo, $rechazo->estado, [['Retry-After', '60']]);
+        } catch (Throwable $fallo) {
+            $this->servidor->anotar("{$peticion->verbo} {$peticion->camino}: el almacén de idempotencia falló", $fallo);
+            return texto('el almacén de idempotencia no responde', 503, [['Retry-After', '60']]);
         }
-        if ($visto !== null) {
-            return repetida($visto, $huella);
+        if (is_array($reserva)) {
+            return repetida($reserva, $huella);
         }
+        $soltar = fn() => $this->claves->soltar($id, $reserva);
+        $guardar = fn(array $guardada) => fn() => $this->claves->guardar($id, $reserva, $guardada, microtime(true) + VIGENCIA);
         try {
             $valor = $accion();
-        } catch (Rechazo $rechazo) {
-            if ($rechazo->estado >= 500) {
-                $this->claves->soltar($id);
-                throw $rechazo;
-            }
-            $valor = texto($rechazo->motivo, $rechazo->estado);
         } catch (Throwable $fallo) {
-            $this->claves->soltar($id);
-            throw $fallo;
+            $valor = $this->servidor->recuperar($fallo, $peticion);
         }
         try {
             $respuesta = respuesta($valor);
+            $respuesta->campos();
         } catch (Throwable $fallo) {
-            $this->claves->guardar($id, [0, [], ''], microtime(true) + VIGENCIA);
+            $this->despues($peticion, $guardar([0, [], '']));
             throw $fallo;
         }
         if ($respuesta->estado >= 500) {
-            $this->claves->soltar($id);
+            $this->despues($peticion, $soltar);
         } elseif (!is_string($respuesta->cuerpo) || strlen($respuesta->cuerpo) > TOPE_GUARDADA) {
-            $this->claves->guardar($id, [0, [], ''], microtime(true) + VIGENCIA);
+            $this->despues($peticion, $guardar([0, [], '']));
             $this->servidor->advertir("{$peticion->verbo} {$peticion->camino}: la respuesta pasa de 1 MiB y no se guarda; su Idempotency-Key queda usada");
         } else {
             $cabeceras = array_values(array_filter($respuesta->cabeceras, fn($c) => strcasecmp($c[0], 'Set-Cookie') !== 0));
-            $this->claves->guardar($id, [$respuesta->estado, $cabeceras, $respuesta->cuerpo], microtime(true) + VIGENCIA);
+            $this->despues($peticion, $guardar([$respuesta->estado, $cabeceras, $respuesta->cuerpo]));
         }
         return $respuesta;
+    }
+
+    private function despues(Peticion $peticion, Closure $paso): void
+    {
+        try {
+            $paso();
+        } catch (Throwable $fallo) {
+            $this->servidor->anotar("{$peticion->verbo} {$peticion->camino}: el almacén de idempotencia falló después de la acción", $fallo);
+        }
     }
 }
 
@@ -218,38 +225,56 @@ final class MemoriaDeClaves implements Claves
 {
     private array $filas = [];
     private int $octetos = 0;
+    private int $turno = 0;
     private float $barrido = 0;
 
-    public function __construct(private readonly int $maximo = 100000, private readonly int $tope = 64 << 20)
+    public function __construct(private readonly int $maximo = 100000, private readonly int $tope = 256 << 20)
     {
         positivos(['maximo' => $maximo, 'tope' => $tope], ' de las claves de idempotencia');
     }
 
-    public function tomar(string $clave, string $huella, float $ahora): ?array
+    public function tomar(string $clave, string $huella, float $ahora): string|array
     {
         $this->barrer($ahora);
         $fila = $this->filas[$clave] ?? null;
         if ($fila !== null && $fila[2] >= $ahora) {
             return [$fila[0], $fila[1]];
         }
-        $this->soltar($clave);
-        if (count($this->filas) >= $this->maximo || $this->octetos + FILA > $this->tope) {
+        $this->quitar($clave);
+        if (count($this->filas) >= $this->maximo || $this->octetos + FILA + TOPE_GUARDADA > $this->tope) {
             throw new Rechazo(503, 'el almacén de idempotencia está lleno');
         }
-        $this->poner($clave, [$huella, null, $ahora + EN_CURSO, FILA]);
-        return null;
+        $reserva = (string) ++$this->turno;
+        $this->poner($clave, [$huella, null, INF, FILA + TOPE_GUARDADA, $reserva]);
+        return $reserva;
     }
 
-    public function guardar(string $clave, array $respuesta, float $hasta): void
+    public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void
     {
+        if (!$this->propia($clave, $reserva)) {
+            return;
+        }
         $octetos = FILA + strlen($respuesta[2]) + strlen(serialize($respuesta[1]));
-        $huella = $this->filas[$clave][0] ?? '';
-        $this->soltar($clave);
+        $huella = $this->filas[$clave][0];
+        $this->quitar($clave);
         $grande = $this->octetos + $octetos > $this->tope;
-        $this->poner($clave, [$huella, $grande ? [0, [], ''] : $respuesta, $hasta, $grande ? FILA : $octetos]);
+        $this->poner($clave, [$huella, $grande ? [0, [], ''] : $respuesta, $hasta, $grande ? FILA : $octetos, $reserva]);
     }
 
-    public function soltar(string $clave): void
+    public function soltar(string $clave, string $reserva): void
+    {
+        if ($this->propia($clave, $reserva)) {
+            $this->quitar($clave);
+        }
+    }
+
+    private function propia(string $clave, string $reserva): bool
+    {
+        $fila = $this->filas[$clave] ?? null;
+        return $fila !== null && $fila[1] === null && $fila[4] === $reserva;
+    }
+
+    private function quitar(string $clave): void
     {
         if (isset($this->filas[$clave])) {
             $this->octetos -= $this->filas[$clave][3];
@@ -271,7 +296,7 @@ final class MemoriaDeClaves implements Claves
         $this->barrido = $ahora;
         foreach ($this->filas as $clave => $fila) {
             if ($fila[2] < $ahora) {
-                $this->soltar($clave);
+                $this->quitar($clave);
             }
         }
     }
@@ -280,6 +305,10 @@ final class MemoriaDeClaves implements Claves
 final class TablaDeClaves implements Claves
 {
     private readonly PDO $base;
+    private readonly string $archivo;
+    private readonly string $dueno;
+    private readonly int $proceso;
+    private $candado;
 
     public function __construct(string $archivo, private readonly string $tabla = 'idempotencia')
     {
@@ -291,37 +320,76 @@ final class TablaDeClaves implements Claves
         }
         $this->base = new PDO("sqlite:$archivo", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 10]);
         $this->base->exec('PRAGMA journal_mode = WAL');
-        $this->base->exec("CREATE TABLE IF NOT EXISTS \"$tabla\" (clave TEXT PRIMARY KEY, huella TEXT NOT NULL, respuesta BLOB, vence REAL NOT NULL)");
+        $this->base->exec("CREATE TABLE IF NOT EXISTS \"$tabla\" (clave TEXT PRIMARY KEY, huella TEXT NOT NULL, reserva TEXT NOT NULL, respuesta BLOB, vence REAL)");
         $this->base->exec("CREATE INDEX IF NOT EXISTS \"{$tabla}_vence\" ON \"$tabla\" (vence)");
+        $this->archivo = realpath($archivo);
+        $this->dueno = bin2hex(random_bytes(16));
+        $this->proceso = getmypid();
+        $this->candado = fopen($this->vida($this->dueno), 'ce');
+        if (!$this->candado || !flock($this->candado, LOCK_EX)) {
+            throw new RuntimeException("no se pudo bloquear {$this->vida($this->dueno)}, que dice si este proceso sigue vivo");
+        }
     }
 
-    public function tomar(string $clave, string $huella, float $ahora): ?array
+    public function __destruct()
     {
+        if (isset($this->proceso) && getmypid() === $this->proceso && is_file($this->vida($this->dueno))) {
+            unlink($this->vida($this->dueno));
+        }
+    }
+
+    public function tomar(string $clave, string $huella, float $ahora): string|array
+    {
+        $reserva = "$this->dueno." . bin2hex(random_bytes(16));
         $this->base->exec('BEGIN IMMEDIATE');
         try {
             $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE rowid IN (SELECT rowid FROM \"$this->tabla\" WHERE vence < ? LIMIT " . LOTE . ')', [$ahora]);
-            $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE clave = ? AND vence < ?", [$clave, $ahora]);
-            $nueva = $this->ejecutar("INSERT OR IGNORE INTO \"$this->tabla\" VALUES (?, ?, NULL, ?)", [$clave, $huella, $ahora + EN_CURSO])->rowCount() === 1;
-            $fila = $nueva ? false : $this->ejecutar("SELECT huella, respuesta FROM \"$this->tabla\" WHERE clave = ?", [$clave])->fetch(PDO::FETCH_NUM);
+            $fila = $this->ejecutar("SELECT huella, respuesta, reserva, vence FROM \"$this->tabla\" WHERE clave = ?", [$clave])->fetch(PDO::FETCH_NUM);
+            if ($fila !== false && ($fila[1] === null ? $this->huerfana($fila[2]) : $fila[3] < $ahora)) {
+                $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE clave = ?", [$clave]);
+                $fila = false;
+            }
+            if ($fila === false) {
+                $this->ejecutar("INSERT INTO \"$this->tabla\" VALUES (?, ?, ?, NULL, NULL)", [$clave, $huella, $reserva]);
+            }
             $this->base->exec('COMMIT');
         } catch (Throwable $fallo) {
             $this->base->exec('ROLLBACK');
             throw $fallo;
         }
         if ($fila === false) {
-            return null;
+            return $reserva;
         }
         return [$fila[0], $fila[1] === null ? null : unserialize($fila[1], ['allowed_classes' => false])];
     }
 
-    public function guardar(string $clave, array $respuesta, float $hasta): void
+    public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void
     {
-        $this->ejecutar("UPDATE \"$this->tabla\" SET respuesta = ?, vence = ? WHERE clave = ?", [serialize($respuesta), $hasta, $clave]);
+        $this->ejecutar("UPDATE \"$this->tabla\" SET respuesta = ?, vence = ? WHERE clave = ? AND reserva = ? AND respuesta IS NULL", [serialize($respuesta), $hasta, $clave, $reserva]);
     }
 
-    public function soltar(string $clave): void
+    public function soltar(string $clave, string $reserva): void
     {
-        $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE clave = ?", [$clave]);
+        $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE clave = ? AND reserva = ? AND respuesta IS NULL", [$clave, $reserva]);
+    }
+
+    private function huerfana(string $reserva): bool
+    {
+        $dueno = strstr($reserva, '.', true);
+        if ($dueno === $this->dueno) {
+            return false;
+        }
+        clearstatcache();
+        if (!file_exists($this->vida($dueno))) {
+            return true;
+        }
+        $vida = fopen($this->vida($dueno), 'r');
+        return $vida !== false && flock($vida, LOCK_SH | LOCK_NB);
+    }
+
+    private function vida(string $dueno): string
+    {
+        return "$this->archivo-vivo-$dueno";
     }
 
     private function ejecutar(string $orden, array $valores): PDOStatement
