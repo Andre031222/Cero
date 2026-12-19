@@ -3,8 +3,8 @@ import { Agotado, Rechazo } from "./errores.ts"
 import { Lector, ahora } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
 import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
-import { Router, type Accion } from "./ruta.ts"
-import { aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
+import { Router, type Accion, type Resolucion } from "./ruta.ts"
+import { TOPE_AVISO, aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
 export type Ajustes = {
   maximoConexiones: number
@@ -126,7 +126,6 @@ export class Servidor {
   private abiertas = new Map<Socket, Lector>()
   private parando = false
   private llegadas = 0
-  private topes = new Map<string, number>()
   private almacen: Almacen | undefined
   avisar = (mensaje: string) => console.error(mensaje)
 
@@ -149,14 +148,8 @@ export class Servidor {
   patch(patron: string, accion: Accion) { return this.ruta("PATCH", patron, accion) }
 
   aviso(camino: string, secreto: string | Buffer, accion: Accion, opciones: OpcionesAviso = {}): this {
-    const atender = aviso(secreto, accion, opciones)
-    this.topes.set(camino, atender.tope)
-    return this.ruta("POST", camino, atender)
-  }
-
-  private patron(peticion: Peticion): string {
-    const resuelta = this.router.resolver(peticion.verbo, peticion.camino)
-    return resuelta.tipo === "resuelta" ? resuelta.patron : ""
+    this.router.agregar("POST", camino, aviso(secreto, accion, opciones), opciones.tope ?? TOPE_AVISO)
+    return this
   }
 
   idempotente(almacen: Almacen = new Memoria()): this {
@@ -169,17 +162,20 @@ export class Servidor {
     return this
   }
 
-  async responder(peticion: Peticion): Promise<Respuesta> {
+  private resolver(peticion: Peticion): Resolucion {
+    return this.router.resolver(peticion.verbo, peticion.camino)
+  }
+
+  async responder(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
     if (peticion.destino === "*") return new Respuesta(200, [["Allow", METODOS.join(", ")]])
-    const resuelta = this.router.resolver(peticion.verbo, peticion.camino)
     if (resuelta.tipo === "no-encontrada") return texto("no encontrado", 404)
     if (resuelta.tipo === "no-permitida") {
       return texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
     }
     peticion.variables = resuelta.variables
     try {
-      if (this.almacen && !this.topes.has(resuelta.patron)) {
-        return await idempotencia(this.almacen, peticion, resuelta.accion, this.ajustes.plazoAccion, this.avisar)
+      if (this.almacen && resuelta.topeAviso === undefined) {
+        return await idempotencia(this.almacen, peticion, resuelta.accion, this.avisar)
       }
       return comoRespuesta(await resuelta.accion(peticion))
     } catch (fallo) {
@@ -271,10 +267,12 @@ export class Servidor {
     const { espera, plazoCabecera, plazoCuerpo, limiteCuerpo } = this.ajustes
     lector.plazo(plazoCabecera, espera)
     let peticion: Peticion | null
+    let resuelta: Resolucion
     try {
       peticion = await leerCabecera(lector)
       if (!peticion) return false
-      const tope = Math.min(limiteCuerpo, this.topes.get(this.patron(peticion)) ?? limiteCuerpo)
+      resuelta = this.resolver(peticion)
+      const tope = Math.min(limiteCuerpo, (resuelta.tipo === "resuelta" && resuelta.topeAviso) || limiteCuerpo)
       const forma = encuadre(peticion, tope)
       lector.plazo(plazoCuerpo, espera)
       const expect = peticion.cabecera("expect")
@@ -289,7 +287,7 @@ export class Servidor {
       else throw fallo
       return false
     }
-    const respuesta = await conPlazo(this.responder(peticion), this.ajustes.plazoAccion)
+    const respuesta = await conPlazo(this.responder(peticion, resuelta), this.ajustes.plazoAccion)
     if (respuesta === AGOTADA) {
       this.avisar(`cero: ${peticion.verbo} no respondió en ${this.ajustes.plazoAccion} ms`)
       socket.destroy()

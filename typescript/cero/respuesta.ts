@@ -60,15 +60,22 @@ export function comoRespuesta(valor: unknown): Respuesta {
   return json(valor)
 }
 
-export function serializar(respuesta: Respuesta, sinCuerpo = false, conexion?: string): Buffer[] {
+export function comprobar(respuesta: Respuesta) {
   const { estado, cabeceras, cuerpo } = respuesta
   if (!Number.isInteger(estado) || estado < 200 || estado > 599) throw new Error(`estado imposible: ${estado}`)
   if (!Buffer.isBuffer(cuerpo)) throw new Error("el cuerpo de la respuesta no son octetos")
   if (!Array.isArray(cabeceras) || !cabeceras.every(esPar)) throw new Error("las cabeceras tienen que ser pares de cadenas")
+  for (const [nombre, valor] of cabeceras) {
+    if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Error(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)
+  }
+}
+
+export function serializar(respuesta: Respuesta, sinCuerpo = false, conexion?: string): Buffer[] {
+  comprobar(respuesta)
+  const { estado, cabeceras, cuerpo } = respuesta
   const lineas = [`HTTP/1.1 ${estado} ${FRASES[estado] ?? ""}`]
   if (!cabeceras.some(([n]) => n.toLowerCase() === "date")) lineas.push(`Date: ${new Date().toUTCString()}`)
   for (const [nombre, valor] of cabeceras) {
-    if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Error(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)
     if (!ENCUADRE.has(nombre.toLowerCase())) lineas.push(`${nombre}: ${valor}`)
   }
   const llevaCuerpo = estado !== 204 && estado !== 304

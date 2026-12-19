@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import { test } from "node:test"
-import { Memoria, TOPE_GUARDADA } from "../cero/pagos.ts"
+import { Memoria, RETENCION, TOPE_GUARDADA } from "../cero/pagos.ts"
 import { Peticion } from "../cero/peticion.ts"
-import { Rechazo, Respuesta, servidor } from "../cero/indice.ts"
+import { Rechazo, Respuesta, servidor, type Almacen } from "../cero/indice.ts"
 import { arrancar, conectar, leerRespuesta } from "./ayuda.ts"
 
 const SECRETO = "secreto-de-prueba-largo"
@@ -80,12 +80,6 @@ test("PAG-009 el mismo aviso dos veces: la acción una vez; en curso, 409", asyn
   assert.equal((await avisar(app, "{}", firma)).estado, 200)
 })
 
-test("PAG-011 el tope del aviso es 1 MiB", async () => {
-  const { app } = conAviso()
-  const grande = " ".repeat((1 << 20) + 1)
-  assert.equal((await avisar(app, grande, firmar(grande))).estado, 413)
-})
-
 test("PAG-011 el tope vale por patrón y corta un Content-Length grande sin esperar el cuerpo", async () => {
   const app = servidor().aviso("/aviso/{proveedor}", SECRETO, () => "ok")
   const puerto = await arrancar(app)
@@ -94,6 +88,10 @@ test("PAG-011 el tope vale por patrón y corta un Content-Length grande sin espe
     socket.write(`POST /aviso/stripe HTTP/1.1\r\nHost: x\r\nContent-Length: ${(1 << 20) + 1}\r\n\r\n`)
     assert.equal((await leerRespuesta(socket, false, 2000)).estado, 413)
     socket.destroy()
+    const otra = await conectar(puerto)
+    otra.write(`GET /aviso/stripe HTTP/1.1\r\nHost: x\r\nContent-Length: ${(1 << 20) + 1}\r\n\r\n`)
+    assert.notEqual((await leerRespuesta(otra, false, 300).catch(() => ({ estado: 0 }))).estado, 413)
+    otra.destroy()
   } finally {
     await app.cerrar()
   }
@@ -186,13 +184,12 @@ test("PAG-022 en curso con la misma clave: 409 y la acción una vez", async () =
   assert.equal(veces, 1)
 })
 
-test("PAG-023 otra identidad es otra operación; las cookies se unen con punto y coma", async () => {
+test("PAG-023 otra Authorization es otra operación", async () => {
   const { cuenta, cobrar } = conCobro()
   await cobrar("{}", [clave("k"), ["Authorization", "Bearer a"]])
   await cobrar("{}", [clave("k"), ["Authorization", "Bearer b"]])
-  await cobrar("{}", [clave("k"), ["Cookie", "p=1"], ["Cookie", "sesion=x"]])
-  await cobrar("{}", [clave("k"), ["Cookie", "p=1"], ["Cookie", "sesion=y"]])
-  assert.equal(cuenta.veces, 4)
+  await cobrar("{}", [clave("k")])
+  assert.equal(cuenta.veces, 3)
 })
 
 test("PAG-024 un 5xx libera la clave y un 4xx de la acción la gasta", async () => {
@@ -206,15 +203,22 @@ test("PAG-024 un 5xx libera la clave y un 4xx de la acción la gasta", async () 
 
 test("PAG-025 PAG-026 PAG-027 el almacén vence, se puede cambiar y lleno responde 503", async () => {
   const lleno = new Memoria(1000, 1)
+  assert.throws(() => new Memoria(0), RangeError)
   const app = servidor().idempotente(lleno).post("/c", () => new Promise(() => {}))
   void app.responder(pedir("POST", "/c", [clave("a")]))
   const respuesta = await app.responder(pedir("POST", "/c", [clave("b")]))
   assert.equal(respuesta.estado, 503)
   assert.ok(respuesta.cabeceras.some(([n]) => n === "Retry-After"))
   const corta = new Memoria(1)
-  corta.guardar("k", "h", new Respuesta(200))
+  const reserva = corta.reservar("k", "h")
+  assert.ok(reserva !== "lleno" && "ficha" in reserva)
+  corta.guardar("k", reserva.ficha, "h", new Respuesta(200))
   await new Promise((listo) => setTimeout(listo, 5))
-  assert.equal(corta.reservar("k", "otra", Date.now() + 1000), undefined)
+  const nueva = corta.reservar("k", "otra")
+  assert.ok(nueva !== "lleno" && "ficha" in nueva)
+  const justa = new Memoria(RETENCION, 10, TOPE_GUARDADA)
+  assert.ok(justa.reservar("a", "h") !== "lleno")
+  assert.equal(justa.reservar("b", "h"), "lleno")
 })
 
 test("PAG-030 una respuesta de más de 1 MiB se entrega y no se guarda", async () => {
@@ -251,4 +255,123 @@ test("PAG-033 Set-Cookie no se guarda ni se repite", async () => {
   const { cobrar } = conCobro()
   assert.ok((await cobrar('{"galleta":true}', [clave("g")])).cabeceras.some(([n]) => n === "Set-Cookie"))
   assert.ok(!(await cobrar('{"galleta":true}', [clave("g")])).cabeceras.some(([n]) => n === "Set-Cookie"))
+})
+
+const dormir = (ms: number) => new Promise((listo) => setTimeout(listo, ms))
+
+test("PAG-026 la marca en curso no caduca mientras la acción corre, aunque pase el plazo", async () => {
+  let veces = 0
+  const app = servidor({ plazoAccion: 50 }).idempotente().post("/c", async () => {
+    veces++
+    await dormir(200)
+    return "ok"
+  })
+  const primera = app.responder(pedir("POST", "/c", [clave("larga")]))
+  await dormir(100)
+  assert.equal((await app.responder(pedir("POST", "/c", [clave("larga")]))).estado, 409)
+  await primera
+  assert.equal(veces, 1)
+})
+
+test("PAG-026 guardar o liberar solo tocan la reserva propia", async () => {
+  const memoria = new Memoria()
+  const primera = memoria.reservar("k", "h")
+  assert.ok(primera !== "lleno" && "ficha" in primera)
+  memoria.liberar("k", primera.ficha)
+  const segunda = memoria.reservar("k", "h")
+  assert.ok(segunda !== "lleno" && "ficha" in segunda)
+  memoria.liberar("k", primera.ficha)
+  memoria.guardar("k", primera.ficha, "h", new Respuesta(201))
+  const ahora = memoria.reservar("k", "h")
+  assert.ok(ahora !== "lleno" && "guardada" in ahora && ahora.guardada === "en curso")
+})
+
+test("PAG-026 un almacén asíncrono mantiene la acción única", async () => {
+  const memoria = new Memoria()
+  const lento: Almacen = {
+    reservar: async (c, h) => memoria.reservar(c, h),
+    guardar: async (c, f, h, r) => memoria.guardar(c, f, h, r),
+    liberar: async (c, f) => memoria.liberar(c, f),
+  }
+  let veces = 0
+  const app = servidor().idempotente(lento).post("/c", async () => {
+    veces++
+    await dormir(50)
+    return "ok"
+  })
+  const [a, b] = await Promise.all([1, 2].map(() => app.responder(pedir("POST", "/c", [clave("k")]))))
+  assert.deepEqual([a!.estado, b!.estado].sort(), [200, 409])
+  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).cabeceras.at(-1)?.[1], "true")
+  assert.equal(veces, 1)
+})
+
+test("PAG-026 un almacén compartido renueva su arriendo mientras la acción corre", async () => {
+  const memoria = new Memoria()
+  let renovadas = 0
+  const compartido: Almacen = {
+    arriendo: 40,
+    reservar: (c, h) => memoria.reservar(c, h),
+    renovar: () => { renovadas++ },
+    guardar: (c, f, h, r) => memoria.guardar(c, f, h, r),
+    liberar: (c, f) => memoria.liberar(c, f),
+  }
+  const app = servidor().idempotente(compartido).post("/c", () => dormir(130).then(() => "ok"))
+  await app.responder(pedir("POST", "/c", [clave("k")]))
+  assert.ok(renovadas >= 4)
+})
+
+test("PAG-023 sin sesiones la identidad es Authorization: otras cookies no cambian la operación", async () => {
+  const { cuenta, cobrar } = conCobro()
+  await cobrar("{}", [clave("ck"), ["Authorization", "Bearer u"], ["Cookie", "_ga=1; s=a"]])
+  await cobrar("{}", [clave("ck"), ["Authorization", "Bearer u"], ["Cookie", "s=a; _ga=2"]])
+  await cobrar("{}", [clave("ck"), ["Authorization", "Bearer u"]])
+  assert.equal(cuenta.veces, 1)
+})
+
+test("PAG-023 dos Authorization con clave: 400 sin ejecutar", async () => {
+  const { cuenta, cobrar } = conCobro()
+  assert.equal((await cobrar("{}", [clave("a2"), ["Authorization", "a"], ["Authorization", "b"]])).estado, 400)
+  assert.equal(cuenta.veces, 0)
+})
+
+test("PAG-027 cien acciones en curso caben en el almacén por omisión", async () => {
+  const app = servidor().idempotente().post("/c", () => dormir(20).then(() => "ok"))
+  const estados = await Promise.all(Array.from({ length: 100 }, (_, i) => app.responder(pedir("POST", "/c", [clave(`e${i}`)]))))
+  assert.ok(estados.every((r) => r.estado === 200))
+})
+
+test("PAG-027 si el almacén falla antes de la acción, 503; después, la respuesta sale igual", async () => {
+  const roto: Almacen = { reservar: () => { throw new Error("caído") }, guardar: () => {}, liberar: () => {} }
+  let veces = 0
+  const antes = servidor().idempotente(roto).post("/c", () => ++veces)
+  antes.avisar = () => {}
+  assert.equal((await antes.responder(pedir("POST", "/c", [clave("k")]))).estado, 503)
+  assert.equal(veces, 0)
+  const memoria = new Memoria()
+  const tarde: Almacen = { reservar: (c, h) => memoria.reservar(c, h), guardar: () => { throw new Error("caído") }, liberar: () => {} }
+  const avisos: string[] = []
+  const despues = servidor().idempotente(tarde).post("/c", () => "ok")
+  despues.avisar = (m) => avisos.push(m)
+  assert.equal((await despues.responder(pedir("POST", "/c", [clave("k")]))).estado, 200)
+  assert.equal(avisos.length, 1)
+})
+
+test("PAG-031 un estado imposible es un fallo de forma: 500 y después 409", async () => {
+  let veces = 0
+  const app = servidor().idempotente().post("/c", () => {
+    veces++
+    return new Respuesta(700)
+  })
+  app.avisar = () => {}
+  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).estado, 500)
+  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).estado, 409)
+  assert.equal(veces, 1)
+})
+
+test("PAG-032 un PATCH en el patrón de un aviso pasa por idempotente()", async () => {
+  let veces = 0
+  const app = servidor().idempotente().aviso("/pagos", SECRETO, () => "ok").patch("/pagos", () => ++veces)
+  await app.responder(pedir("PATCH", "/pagos", [clave("k")], "{}"))
+  await app.responder(pedir("PATCH", "/pagos", [clave("k")], "{}"))
+  assert.equal(veces, 1)
 })

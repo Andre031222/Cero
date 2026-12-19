@@ -3,7 +3,7 @@ import type { Peticion } from "./peticion.ts"
 export type Accion = (peticion: Peticion) => unknown
 
 export type Resolucion =
-  | { tipo: "resuelta"; accion: Accion; variables: Record<string, string>; patron: string }
+  | { tipo: "resuelta"; accion: Accion; variables: Record<string, string>; patron: string; topeAviso?: number }
   | { tipo: "no-encontrada" }
   | { tipo: "no-permitida"; verbos: string[] }
 
@@ -71,16 +71,16 @@ function comparar(a: number[], b: number[]): number {
   return a.length - b.length
 }
 
-type Ruta = { verbo: string; patron: Patron; accion: Accion }
+type Ruta = { verbo: string; patron: Patron; accion: Accion; topeAviso?: number }
 
 export class Router {
   rutas: Ruta[] = []
 
-  agregar(verbo: string, texto: string, accion: Accion): this {
+  agregar(verbo: string, texto: string, accion: Accion, topeAviso?: number): this {
     const patron = new Patron(texto)
     const forma = (p: Patron) => p.segmentos.map((s) => (esVariable(s) ? "{}" : s)).join("/")
     if (this.rutas.some((r) => r.verbo === verbo && forma(r.patron) === forma(patron))) throw new Error(`ruta duplicada: ${verbo} ${texto}`)
-    this.rutas.push({ verbo, patron, accion })
+    this.rutas.push(topeAviso === undefined ? { verbo, patron, accion } : { verbo, patron, accion, topeAviso })
     return this
   }
 
@@ -94,7 +94,8 @@ export class Router {
       const candidatos = casan.filter((c) => c.verbo === buscado)
       if (candidatos.length) {
         const mejor = candidatos.reduce((a, b) => (comparar(b.patron.peso(), a.patron.peso()) < 0 ? b : a))
-        return { tipo: "resuelta", accion: mejor.accion, variables: mejor.variables, patron: mejor.patron.texto }
+        const { accion, variables, patron, topeAviso } = mejor
+        return { tipo: "resuelta", accion, variables, patron: patron.texto, ...(topeAviso === undefined ? {} : { topeAviso }) }
       }
     }
     const verbos = new Set(casan.map((c) => c.verbo))

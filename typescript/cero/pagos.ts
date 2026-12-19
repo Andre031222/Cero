@@ -1,7 +1,7 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { Rechazo } from "./errores.ts"
 import type { Peticion } from "./peticion.ts"
-import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
+import { Respuesta, comoRespuesta, comprobar, texto } from "./respuesta.ts"
 import type { Accion } from "./ruta.ts"
 
 export const TOLERANCIA = 300
@@ -9,6 +9,8 @@ export const TOPE_AVISO = 1 << 20
 const SECRETO_MINIMO = 16
 const CIFRAS = /^[0-9]{1,15}$/
 const HEX = /^[0-9a-f]{64}$/
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+const PURGA = 5000
 
 export type OpcionesAviso = { cabecera?: string; tolerancia?: number; tope?: number }
 
@@ -35,74 +37,74 @@ function leerFirma(valores: string[]): [number, Buffer[]] {
   return [t, firmas]
 }
 
-export function aviso(secreto: string | Buffer, accion: Accion, opciones: OpcionesAviso = {}): Accion & { tope: number } {
+export function aviso(secreto: string | Buffer, accion: Accion, opciones: OpcionesAviso = {}): Accion {
   const clave = typeof secreto === "string" ? Buffer.from(secreto) : secreto
   const { cabecera = "Firma", tolerancia = TOLERANCIA, tope = TOPE_AVISO } = opciones
   if (clave.length < SECRETO_MINIMO) throw new RangeError(`el secreto de un aviso tiene que tener al menos ${SECRETO_MINIMO} octetos`)
   if (!(tolerancia > 0 && tope > 0)) throw new RangeError("la tolerancia y el tope de un aviso tienen que ser mayores que 0")
-  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(cabecera)) throw new RangeError("el nombre de la cabecera de firma tiene que ser un token")
-  const vistos = new Map<string, number>()
-  const enCurso = new Set<string>()
+  if (!TOKEN.test(cabecera)) throw new RangeError("el nombre de la cabecera de firma tiene que ser un token")
+  const avisos = new Map<string, { vence: number; visto: boolean }>()
   let purga = 0
-  const atender = async (peticion: Peticion) => {
-    if (peticion.cuerpo.length > tope) throw new Rechazo(413, "el aviso es demasiado grande")
+  return async (peticion) => {
     const [t, firmas] = leerFirma(peticion.todas(cabecera))
     const ahora = Date.now() / 1000
     if (Math.abs(ahora - t) > tolerancia) return firmaMala()
     const esperada = createHmac("sha256", clave).update(`${t}.`).update(peticion.cuerpo).digest()
     if (!firmas.some((firma) => firma.length === esperada.length && timingSafeEqual(firma, esperada))) return firmaMala()
+    if (ahora - purga > PURGA / 1000) {
+      purga = ahora
+      for (const [llave, entrada] of avisos) if (entrada.vence < ahora) avisos.delete(llave)
+    }
+    const llave = `${t}:${createHash("sha256").update(peticion.cuerpo).digest("hex")}`
+    const previa = avisos.get(llave)
+    if (previa) return previa.visto ? new Respuesta(200) : texto("el mismo aviso sigue en curso", 409)
+    const propia = { vence: t + tolerancia, visto: false }
+    avisos.set(llave, propia)
     try {
       JSON.parse(peticion.cuerpo.toString("utf8"))
     } catch {
+      avisos.delete(llave)
       throw new Rechazo(400, "el aviso no es JSON")
     }
-    const visto = `${t}:${createHash("sha256").update(peticion.cuerpo).digest("hex")}`
-    if (ahora - purga > 5) {
-      purga = ahora
-      for (const [llave, vence] of vistos) if (vence < ahora) vistos.delete(llave)
-    }
-    if (vistos.has(visto)) return new Respuesta(200)
-    if (enCurso.has(visto)) return texto("el mismo aviso sigue en curso", 409)
-    enCurso.add(visto)
-    let bien = false
     try {
       const respuesta = comoRespuesta(await accion(peticion))
-      bien = respuesta.estado >= 200 && respuesta.estado < 300
+      if (respuesta.estado >= 200 && respuesta.estado < 300) propia.visto = true
       return respuesta
     } finally {
-      enCurso.delete(visto)
-      if (bien) vistos.set(visto, t + tolerancia)
+      if (!propia.visto && avisos.get(llave) === propia) avisos.delete(llave)
     }
   }
-  return Object.assign(atender, { tope })
 }
 
 export const RETENCION = 24 * 60 * 60 * 1000
 export const MAXIMO_CLAVES = 100_000
-export const OCTETOS_CLAVES = 64 << 20
+export const OCTETOS_CLAVES = 256 << 20
 export const TOPE_GUARDADA = 1 << 20
 const ESCRITURAS = new Set(["POST", "PATCH"])
 const CLAVE = /^[A-Za-z0-9\-_.:]{1,255}$/
-const PURGA = 5000
 
+type Quizas<T> = T | Promise<T>
 export type Guardada = Respuesta | "en curso" | "no cabe"
 export type Previa = { huella: string; guardada: Guardada }
+export type Reserva = { ficha: string }
 
 export interface Almacen {
-  reservar(clave: string, huella: string, vence: number): Previa | "lleno" | undefined
-  guardar(clave: string, huella: string, respuesta: Respuesta | "no cabe"): boolean
-  liberar(clave: string): void
+  arriendo?: number
+  reservar(clave: string, huella: string): Quizas<Reserva | Previa | "lleno">
+  renovar?(clave: string, ficha: string): Quizas<void>
+  guardar(clave: string, ficha: string, huella: string, respuesta: Respuesta | "no cabe"): Quizas<void>
+  liberar(clave: string, ficha: string): Quizas<void>
 }
 
 const peso = (guardada: Guardada) =>
   guardada === "en curso" ? TOPE_GUARDADA : guardada === "no cabe" ? 0
     : guardada.cuerpo.length + guardada.cabeceras.reduce((suma, [n, v]) => suma + n.length + v.length, 0)
 
-export class Memoria implements Almacen {
-  private entradas = new Map<string, { vence: number; huella: string; guardada: Guardada }>()
-  private usados = 0
-  private purga = 0
+type Entrada = Previa & { ficha: string; vence: number }
 
+export class Memoria implements Almacen {
+  private entradas = new Map<string, Entrada>()
+  private usados = 0
   private retencion: number
   private maximo: number
   private octetos: number
@@ -114,38 +116,41 @@ export class Memoria implements Almacen {
     this.octetos = octetos
   }
 
-  private purgar(ahora: number) {
-    if (ahora - this.purga < PURGA) return
-    this.purga = ahora
-    for (const [clave, entrada] of this.entradas) if (entrada.vence <= ahora) this.liberar(clave)
-  }
-
-  reservar(clave: string, huella: string, vence: number) {
-    const ahora = Date.now()
-    this.purgar(ahora)
-    const previa = this.entradas.get(clave)
-    if (previa && previa.vence > ahora) return previa
-    if (previa) this.liberar(clave)
-    if (this.entradas.size >= this.maximo || this.usados + TOPE_GUARDADA > this.octetos) return "lleno"
-    this.entradas.set(clave, { vence, huella, guardada: "en curso" })
-    this.usados += TOPE_GUARDADA
-    return undefined
-  }
-
-  guardar(clave: string, huella: string, respuesta: Respuesta | "no cabe") {
-    this.liberar(clave)
-    const cabe = this.usados + peso(respuesta) <= this.octetos
-    const guardada = cabe ? respuesta : "no cabe"
-    this.entradas.set(clave, { vence: Date.now() + this.retencion, huella, guardada })
-    this.usados += peso(guardada)
-    return cabe
-  }
-
-  liberar(clave: string) {
-    const entrada = this.entradas.get(clave)
-    if (!entrada) return
+  private quitar(clave: string, entrada: Entrada) {
     this.entradas.delete(clave)
     this.usados -= peso(entrada.guardada)
+  }
+
+  private purgar(ahora: number) {
+    for (const [clave, entrada] of this.entradas) {
+      if (entrada.guardada === "en curso") continue
+      if (entrada.vence > ahora) return
+      this.quitar(clave, entrada)
+    }
+  }
+
+  reservar(clave: string, huella: string): Reserva | Previa | "lleno" {
+    this.purgar(Date.now())
+    const previa = this.entradas.get(clave)
+    if (previa) return { huella: previa.huella, guardada: previa.guardada }
+    if (this.entradas.size >= this.maximo || this.usados + TOPE_GUARDADA > this.octetos) return "lleno"
+    const ficha = randomUUID()
+    this.entradas.set(clave, { huella, guardada: "en curso", ficha, vence: Infinity })
+    this.usados += TOPE_GUARDADA
+    return { ficha }
+  }
+
+  guardar(clave: string, ficha: string, huella: string, respuesta: Respuesta | "no cabe") {
+    const entrada = this.entradas.get(clave)
+    if (entrada?.ficha !== ficha) return
+    this.quitar(clave, entrada)
+    this.entradas.set(clave, { huella, guardada: respuesta, ficha, vence: Date.now() + this.retencion })
+    this.usados += peso(respuesta)
+  }
+
+  liberar(clave: string, ficha: string) {
+    const entrada = this.entradas.get(clave)
+    if (entrada?.ficha === ficha) this.quitar(clave, entrada)
   }
 }
 
@@ -172,42 +177,58 @@ function repetir(huella: string, previa: Previa): Respuesta {
 }
 
 export async function idempotencia(
-  almacen: Almacen, peticion: Peticion, accion: Accion, plazo: number, avisar: (mensaje: string) => void,
+  almacen: Almacen, peticion: Peticion, accion: Accion, avisar: (mensaje: string) => void,
 ): Promise<Respuesta> {
   const valores = peticion.todas("idempotency-key")
   if (!ESCRITURAS.has(peticion.verbo) || valores.length === 0) return comoRespuesta(await accion(peticion))
-  const identidad = resumen(peticion.cabecera("authorization") ?? "", peticion.todas("cookie").join("; "))
-  const llave = `${identidad}:${leerClave(valores)}`
+  const clave = leerClave(valores)
+  const autorizacion = peticion.todas("authorization")
+  if (autorizacion.length > 1) throw new Rechazo(400, "Authorization repetida")
+  const llave = `${resumen(autorizacion[0] ?? "")}:${clave}`
   const huella = resumen(peticion.verbo, peticion.camino, peticion.consulta, peticion.cuerpo)
-  const previa = almacen.reservar(llave, huella, Date.now() + plazo)
-  if (previa === "lleno") return texto("demasiadas claves de idempotencia", 503).con("Retry-After", "60")
-  if (previa) return repetir(huella, previa)
+  const lugar = `${peticion.verbo} ${peticion.camino}`
+  let reserva: Reserva | Previa | "lleno"
+  try {
+    reserva = await almacen.reservar(llave, huella)
+  } catch (fallo) {
+    avisar(`cero: ${lugar}: el almacén de idempotencia falló: ${(fallo as Error).message}`)
+    reserva = "lleno"
+  }
+  if (reserva === "lleno") return texto("el almacén de idempotencia no admite más claves", 503).con("Retry-After", "60")
+  if (!("ficha" in reserva)) return repetir(huella, reserva)
+  const { ficha } = reserva
+  const anotar = (paso: () => Quizas<void>) =>
+    Promise.resolve().then(paso).catch((fallo: Error) => avisar(`cero: ${lugar}: el almacén de idempotencia falló: ${fallo.message}`))
+  const { arriendo, renovar } = almacen
+  const latido = arriendo && renovar ? setInterval(() => anotar(() => renovar.call(almacen, llave, ficha)), arriendo / 2) : undefined
+  latido?.unref()
   let valor: unknown
   try {
     valor = await accion(peticion)
   } catch (fallo) {
     if (!(fallo instanceof Rechazo) || fallo.estado >= 500) {
-      almacen.liberar(llave)
+      await anotar(() => almacen.liberar(llave, ficha))
       throw fallo
     }
     valor = texto(fallo.message, fallo.estado)
+  } finally {
+    clearInterval(latido)
   }
   let respuesta: Respuesta
   try {
     respuesta = comoRespuesta(valor)
-    serializar(respuesta)
+    comprobar(respuesta)
   } catch (fallo) {
-    almacen.guardar(llave, huella, "no cabe")
+    await anotar(() => almacen.guardar(llave, ficha, huella, "no cabe"))
     throw fallo
   }
   if (respuesta.estado >= 500) {
-    almacen.liberar(llave)
+    await anotar(() => almacen.liberar(llave, ficha))
     return respuesta
   }
   const guardada = new Respuesta(respuesta.estado, respuesta.cabeceras.filter(([n]) => n.toLowerCase() !== "set-cookie"), respuesta.cuerpo)
-  if (guardada.cuerpo.length > TOPE_GUARDADA || !almacen.guardar(llave, huella, guardada)) {
-    almacen.guardar(llave, huella, "no cabe")
-    avisar(`cero: ${peticion.verbo} ${peticion.camino}: la respuesta no cabe en el almacén de idempotencia y no se guarda`)
-  }
+  const cabe = peso(guardada) <= TOPE_GUARDADA
+  if (!cabe) avisar(`cero: ${lugar}: la respuesta no cabe en el almacén de idempotencia y no se guarda`)
+  await anotar(() => almacen.guardar(llave, ficha, huella, cabe ? guardada : "no cabe"))
   return respuesta
 }
