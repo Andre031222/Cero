@@ -1,6 +1,7 @@
 package cero
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,17 +13,26 @@ import (
 const (
 	retencionIdempotente = 24 * time.Hour
 	topeGuardable        = 1 << 20
-	entradasIdempotente  = 10000
+	entradasIdempotente  = 100_000
 	octetosIdempotente   = 256 << 20
 	purgaIdempotente     = 5 * time.Second
+	arriendoIdempotente  = 30 * time.Second
 )
 
 var ErrAlmacenLleno = errors.New("el almacén de idempotencia está lleno")
 
-type Guardada struct {
+type Fase int
+
+const (
+	EnCurso Fase = iota
+	Guardada
+	Usada
+)
+
+type Entrada struct {
+	Ficha     string
 	Huella    string
-	Lista     bool
-	Usada     bool
+	Fase      Fase
 	Estado    int
 	Tipo      string
 	Cuerpo    []byte
@@ -31,83 +41,107 @@ type Guardada struct {
 }
 
 type Almacen interface {
-	Reservar(clave string, g Guardada) (Guardada, bool, error)
-	Guardar(clave string, g Guardada) error
-	Liberar(clave string) error
+	Reservar(clave string, e Entrada) (previa Entrada, nueva bool, err error)
+	Renovar(clave, ficha string, vence time.Time) error
+	Guardar(clave string, e Entrada) error
+	Liberar(clave, ficha string) error
 }
 
 type almacenMemoria struct {
 	mu       sync.Mutex
-	entradas map[string]Guardada
+	entradas map[string]Entrada
 	octetos  int
 	purgado  time.Time
 }
 
 func AlmacenEnMemoria() Almacen {
-	return &almacenMemoria{entradas: map[string]Guardada{}}
+	return &almacenMemoria{entradas: map[string]Entrada{}}
 }
 
-func peso(g Guardada) int {
-	if g.Lista {
-		return len(g.Cuerpo) + 256
+func peso(e Entrada) int {
+	if e.Fase == EnCurso {
+		return topeGuardable + 512
 	}
-	return topeGuardable + 256
+	n := len(e.Cuerpo) + len(e.Tipo) + len(e.Huella) + len(e.Ficha) + 256
+	for _, c := range e.Cabeceras {
+		n += len(c[0]) + len(c[1])
+	}
+	return n
+}
+
+func (a *almacenMemoria) poner(clave string, e Entrada) {
+	a.quitar(clave)
+	a.entradas[clave] = e
+	a.octetos += peso(e)
 }
 
 func (a *almacenMemoria) quitar(clave string) {
-	if g, hay := a.entradas[clave]; hay {
-		a.octetos -= peso(g)
+	if e, hay := a.entradas[clave]; hay {
+		a.octetos -= peso(e)
 		delete(a.entradas, clave)
 	}
 }
 
-func (a *almacenMemoria) Reservar(clave string, g Guardada) (Guardada, bool, error) {
+func vencida(e Entrada, ahora time.Time) bool {
+	return e.Fase != EnCurso && ahora.After(e.Vence)
+}
+
+func (a *almacenMemoria) Reservar(clave string, e Entrada) (Entrada, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ahora := time.Now()
 	if ahora.Sub(a.purgado) > purgaIdempotente {
-		for k, e := range a.entradas {
-			if ahora.After(e.Vence) {
+		for k, v := range a.entradas {
+			if vencida(v, ahora) {
 				a.quitar(k)
 			}
 		}
 		a.purgado = ahora
 	}
-	if e, hay := a.entradas[clave]; hay {
-		if ahora.Before(e.Vence) {
-			return e, false, nil
-		}
+	if previa, hay := a.entradas[clave]; hay && !vencida(previa, ahora) {
+		return previa, false, nil
+	}
+	a.quitar(clave)
+	if len(a.entradas) >= entradasIdempotente || a.octetos+peso(e) > octetosIdempotente {
+		return Entrada{}, false, ErrAlmacenLleno
+	}
+	a.poner(clave, e)
+	return e, true, nil
+}
+
+func (a *almacenMemoria) propia(clave, ficha string) bool {
+	e, hay := a.entradas[clave]
+	return hay && e.Fase == EnCurso && e.Ficha == ficha
+}
+
+func (a *almacenMemoria) Renovar(clave, ficha string, vence time.Time) error {
+	return nil
+}
+
+func (a *almacenMemoria) Guardar(clave string, e Entrada) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.propia(clave, e.Ficha) {
+		a.poner(clave, e)
+	}
+	return nil
+}
+
+func (a *almacenMemoria) Liberar(clave, ficha string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.propia(clave, ficha) {
 		a.quitar(clave)
 	}
-	if len(a.entradas) >= entradasIdempotente || a.octetos+peso(g) > octetosIdempotente {
-		return Guardada{}, false, ErrAlmacenLleno
-	}
-	a.entradas[clave] = g
-	a.octetos += peso(g)
-	return g, true, nil
-}
-
-func (a *almacenMemoria) Guardar(clave string, g Guardada) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.quitar(clave)
-	a.entradas[clave] = g
-	a.octetos += peso(g)
 	return nil
 }
 
-func (a *almacenMemoria) Liberar(clave string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.quitar(clave)
-	return nil
+func (s *Aplicacion) Idempotente() *Aplicacion {
+	return s.IdempotenteEn(AlmacenEnMemoria())
 }
 
-func (s *Aplicacion) Idempotente(almacen ...Almacen) *Aplicacion {
-	s.almacen = AlmacenEnMemoria()
-	if len(almacen) > 0 {
-		s.almacen = almacen[0]
-	}
+func (s *Aplicacion) IdempotenteEn(almacen Almacen) *Aplicacion {
+	s.almacen = almacen
 	return s
 }
 
@@ -133,6 +167,32 @@ func resumen(partes ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+func identidad(autorizacion string) string {
+	esquema, credencial, _ := strings.Cut(strings.TrimSpace(autorizacion), " ")
+	return strings.ToLower(esquema) + " " + strings.TrimSpace(credencial)
+}
+
+func ficha() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *Aplicacion) renovar(clave, propia string, listo chan struct{}) {
+	pulso := time.NewTicker(arriendoIdempotente / 2)
+	defer pulso.Stop()
+	for {
+		select {
+		case <-listo:
+			return
+		case <-pulso.C:
+			if err := s.almacen.Renovar(clave, propia, time.Now().Add(arriendoIdempotente)); err != nil {
+				s.registro.Printf("idempotencia: no se pudo renovar la marca en curso: %v", err)
+			}
+		}
+	}
+}
+
 func (s *Aplicacion) idempotente(resolucion resolucion, p *Peticion) Respuesta {
 	valor, hay := p.cabeceras["idempotency-key"]
 	if !hay {
@@ -147,50 +207,53 @@ func (s *Aplicacion) idempotente(resolucion resolucion, p *Peticion) Respuesta {
 	}
 	camino, consulta, _ := strings.Cut(p.Destino, "?")
 	huella := resumen([]byte(p.Metodo), []byte(camino), []byte(consulta), p.Cuerpo)
-	clave := resumen([]byte(p.cabeceras["authorization"]), []byte(p.cabeceras["cookie"]), []byte(valor))
-	previa, nueva, err := s.almacen.Reservar(clave, Guardada{Huella: huella, Vence: time.Now().Add(s.apagado)})
+	clave := resumen([]byte(identidad(p.cabeceras["authorization"])), []byte(valor))
+	propia := ficha()
+	previa, nueva, err := s.almacen.Reservar(clave, Entrada{Ficha: propia, Huella: huella, Vence: time.Now().Add(arriendoIdempotente)})
 	if err != nil {
 		s.registro.Printf("idempotencia: %v", err)
-		return Estado(503, "el almacén de idempotencia está lleno").Con("Retry-After", "60")
+		return Estado(503, "el almacén de idempotencia no admite la clave ahora").Con("Retry-After", "60")
 	}
 	if !nueva {
 		switch {
 		case previa.Huella != huella:
 			return Estado(422, "la misma Idempotency-Key con otra petición")
-		case !previa.Lista && !previa.Usada:
+		case previa.Fase == EnCurso:
 			return Estado(409, "la petición con esta Idempotency-Key sigue en curso")
-		case previa.Usada:
+		case previa.Fase == Usada:
 			return Estado(409, "la primera respuesta con esta Idempotency-Key no se pudo guardar")
 		}
 		return Respuesta{Estado: previa.Estado, Tipo: previa.Tipo, Cuerpo: previa.Cuerpo, Cabeceras: previa.Cabeceras}.Con("Idempotent-Replayed", "true")
 	}
-	liberar := true
-	defer func() {
-		if liberar {
-			s.almacen.Liberar(clave)
-		}
-	}()
+	listo := make(chan struct{})
+	go s.renovar(clave, propia, listo)
 	r, fallo := s.actuar(resolucion, p)
+	close(listo)
 	if fallo {
-		return r
+		err = s.almacen.Liberar(clave, propia)
+	} else {
+		err = s.almacen.Guardar(clave, s.entrada(p, resolucion, r, Entrada{Ficha: propia, Huella: huella}))
 	}
-	liberar = false
-	g := Guardada{Huella: huella, Vence: time.Now().Add(retencionIdempotente)}
+	if err != nil {
+		s.registro.Printf("idempotencia: %s %s no pudo guardar ni liberar su clave: %v", p.Metodo, resolucion.molde, err)
+	}
+	return r
+}
+
+func (s *Aplicacion) entrada(p *Peticion, resolucion resolucion, r Respuesta, e Entrada) Entrada {
+	e.Vence = time.Now().Add(retencionIdempotente)
 	if r.Estado >= 500 || len(r.Cuerpo) > topeGuardable {
 		if r.Estado < 500 {
 			s.registro.Printf("idempotencia: %s %s dio una respuesta de más de 1 MiB y no se guardó", p.Metodo, resolucion.molde)
 		}
-		g.Usada = true
-	} else {
-		g.Lista, g.Estado, g.Tipo, g.Cuerpo = true, r.Estado, r.Tipo, r.Cuerpo
-		for _, c := range r.Cabeceras {
-			if !strings.EqualFold(c[0], "set-cookie") {
-				g.Cabeceras = append(g.Cabeceras, c)
-			}
+		e.Fase = Usada
+		return e
+	}
+	e.Fase, e.Estado, e.Tipo, e.Cuerpo = Guardada, r.Estado, r.Tipo, r.Cuerpo
+	for _, c := range r.Cabeceras {
+		if !strings.EqualFold(c[0], "set-cookie") {
+			e.Cabeceras = append(e.Cabeceras, c)
 		}
 	}
-	if err := s.almacen.Guardar(clave, g); err != nil {
-		s.registro.Printf("idempotencia: %v", err)
-	}
-	return r
+	return e
 }

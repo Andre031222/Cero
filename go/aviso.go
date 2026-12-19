@@ -8,29 +8,19 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
 const (
 	toleranciaAvisos = 300 * time.Second
 	topeAvisos       = 1 << 20
-	purgaAvisos      = 5 * time.Second
 )
 
 type aviso struct {
-	molde      *molde
 	secreto    []byte
 	cabecera   string
 	tolerancia time.Duration
-	mu         sync.Mutex
-	vistos     map[string]estadoAviso
-	purgado    time.Time
-}
-
-type estadoAviso struct {
-	visto bool
-	hasta time.Time
+	vistos     Almacen
 }
 
 type OpcionAviso func(*aviso)
@@ -44,7 +34,7 @@ func Tolerancia(d time.Duration) OpcionAviso {
 }
 
 func (s *Aplicacion) Aviso(camino, secreto string, accion Accion, opciones ...OpcionAviso) *Aplicacion {
-	a := &aviso{secreto: []byte(secreto), cabecera: "Firma", tolerancia: toleranciaAvisos, vistos: map[string]estadoAviso{}}
+	a := &aviso{secreto: []byte(secreto), cabecera: "Firma", tolerancia: toleranciaAvisos, vistos: AlmacenEnMemoria()}
 	for _, o := range opciones {
 		o(a)
 	}
@@ -59,29 +49,18 @@ func (s *Aplicacion) Aviso(camino, secreto string, accion Accion, opciones ...Op
 		s.malas = append(s.malas, "la tolerancia del aviso "+camino+" tiene que ser mayor que cero")
 		return s
 	}
-	m, err := nuevoMolde(camino)
-	if err != nil {
-		s.malas = append(s.malas, err.Error())
-		return s
+	n := len(s.rutas.rutas)
+	s.registrar("POST", camino, a.envolver(accion))
+	if len(s.rutas.rutas) > n {
+		s.rutas.rutas[n].aviso = true
+		s.conAvisos = true
 	}
-	a.molde = m
-	s.avisos = append(s.avisos, a)
-	return s.registrar("POST", camino, a.envolver(accion))
-}
-
-func (s *Aplicacion) esAviso(p *Peticion) bool {
-	camino := p.Camino()
-	for _, a := range s.avisos {
-		if _, ok := a.molde.casar(camino); ok {
-			return true
-		}
-	}
-	return false
+	return s
 }
 
 func (s *Aplicacion) topeDe(p *Peticion) int {
-	if s.esAviso(p) {
-		return topeAvisos
+	if s.conAvisos && s.rutas.resolver(p.Metodo, p.Camino()).aviso {
+		return min(topeAvisos, s.maxCuerpo)
 	}
 	return s.maxCuerpo
 }
@@ -152,11 +131,24 @@ func (a *aviso) envolver(accion Accion) Accion {
 		}
 		resumen := sha256.Sum256(p.Cuerpo)
 		clave := strconv.FormatInt(t, 10) + "." + hex.EncodeToString(resumen[:])
-		if r, ok := a.reservar(clave, ahora, time.Unix(t, 0).Add(a.tolerancia)); !ok {
-			return r
+		propia := ficha()
+		previa, nueva, err := a.vistos.Reservar(clave, Entrada{Ficha: propia})
+		switch {
+		case err != nil:
+			return Estado(503, "la memoria de avisos está llena").Con("Retry-After", "60")
+		case !nueva && previa.Fase == EnCurso:
+			return Estado(409, "el mismo aviso sigue en curso")
+		case !nueva:
+			return Estado(200, map[string]bool{"repetido": true})
 		}
 		bien := false
-		defer func() { a.terminar(clave, bien) }()
+		defer func() {
+			if bien {
+				a.vistos.Guardar(clave, Entrada{Ficha: propia, Fase: Guardada, Vence: time.Unix(t, 0).Add(a.tolerancia)})
+			} else {
+				a.vistos.Liberar(clave, propia)
+			}
+		}()
 		v := accion(p)
 		if _, esError := v.(error); esError {
 			return v
@@ -165,37 +157,4 @@ func (a *aviso) envolver(accion Accion) Accion {
 		bien = r.Estado >= 200 && r.Estado < 300
 		return r
 	}
-}
-
-func (a *aviso) reservar(clave string, ahora, hasta time.Time) (Respuesta, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if ahora.Sub(a.purgado) > purgaAvisos {
-		for k, e := range a.vistos {
-			if ahora.After(e.hasta) {
-				delete(a.vistos, k)
-			}
-		}
-		a.purgado = ahora
-	}
-	if e, hay := a.vistos[clave]; hay {
-		if e.visto {
-			return Estado(200, map[string]bool{"repetido": true}), false
-		}
-		return Estado(409, "el mismo aviso sigue en curso"), false
-	}
-	a.vistos[clave] = estadoAviso{hasta: hasta}
-	return Respuesta{}, true
-}
-
-func (a *aviso) terminar(clave string, bien bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if bien {
-		e := a.vistos[clave]
-		e.visto = true
-		a.vistos[clave] = e
-		return
-	}
-	delete(a.vistos, clave)
 }

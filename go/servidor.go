@@ -46,7 +46,7 @@ type Aplicacion struct {
 	apagado    time.Duration
 	direccion  string
 	malas      []string
-	avisos     []*aviso
+	conAvisos  bool
 	almacen    Almacen
 	registro   *log.Logger
 }
@@ -290,9 +290,8 @@ func (s *Aplicacion) atender(conexion net.Conn, abiertas *enCurso) {
 	cliente, _, _ := net.SplitHostPort(conexion.RemoteAddr().String())
 	l := &lector{conexion: conexion}
 	lectura := &lectura{
-		r:         bufio.NewReaderSize(l, 2*maxLinea),
-		maxCuerpo: s.maxCuerpo,
-		topeDe:    s.topeDe,
+		r:    bufio.NewReaderSize(l, 2*maxLinea),
+		tope: s.topeDe,
 		antes: func(p *Peticion) error {
 			l.esperar(s.plazos.SinAvance, s.plazos.Cuerpo)
 			if p.Version == "HTTP/1.1" && strings.EqualFold(p.cabeceras["expect"], "100-continue") {
@@ -383,7 +382,7 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 		return Estado(404, "no encontrado")
 	}
 	p.variables = resolucion.variables
-	if s.almacen != nil && (p.Metodo == "POST" || p.Metodo == "PATCH") && !s.esAviso(p) {
+	if s.almacen != nil && (p.Metodo == "POST" || p.Metodo == "PATCH") && !resolucion.aviso {
 		return s.idempotente(resolucion, p)
 	}
 	r, _ := s.actuar(resolucion, p)
@@ -394,18 +393,20 @@ func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta, fa
 	patron := resolucion.molde.String()
 	defer func() {
 		if v := recover(); v != nil {
-			r = s.fallar(p, patron, v)
-			fallo = r.Estado >= 500
+			r, fallo = s.fallar(p, patron, v), true
 		}
+		if r.Estado < 100 || r.Estado > 599 {
+			s.registro.Printf("%s %s dio el estado %d, que no existe", p.Metodo, patron, r.Estado)
+			r, fallo = interno(patron), false
+		}
+		fallo = fallo && r.Estado >= 500
 	}()
 	v := resolucion.accion(p)
-	switch v := v.(type) {
+	switch v.(type) {
 	case error:
-		r = s.fallar(p, patron, v)
-		return r, r.Estado >= 500
+		return s.fallar(p, patron, v), true
 	case Respuesta, *Respuesta:
-		r = comoRespuesta(v)
-		return r, r.Estado >= 500
+		return comoRespuesta(v), true
 	}
 	return comoRespuesta(v), false
 }

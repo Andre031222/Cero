@@ -97,11 +97,9 @@ func mal(motivo string) error {
 }
 
 type lectura struct {
-	r         *bufio.Reader
-	maxCuerpo int
-	topeDe    func(*Peticion) int
-	tope      int
-	antes     func(*Peticion) error
+	r     *bufio.Reader
+	tope  func(*Peticion) int
+	antes func(*Peticion) error
 }
 
 func (l *lectura) peticion() (*Peticion, error) {
@@ -126,11 +124,7 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if strings.ContainsAny(host, " \t/\\?#@,") {
 		return nil, mal("Host inválido")
 	}
-	l.tope = 0
-	if l.topeDe != nil {
-		l.tope = l.topeDe(p)
-	}
-	if p.Cuerpo, err = l.cuerpo(p); err != nil {
+	if p.Cuerpo, err = l.cuerpo(p, l.tope(p)); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -252,7 +246,7 @@ func valorLimpio[T string | []byte](valor T) bool {
 	return true
 }
 
-func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
+func (l *lectura) cuerpo(p *Peticion, tope int) ([]byte, error) {
 	te, conTE := p.cabeceras["transfer-encoding"]
 	cl, conCL := p.cabeceras["content-length"]
 	if conTE && conCL {
@@ -274,7 +268,7 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 		if err := l.seguir(p); err != nil {
 			return nil, err
 		}
-		return l.porTrozos()
+		return l.porTrozos(tope)
 	}
 	if !conCL {
 		return nil, nil
@@ -283,7 +277,7 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if largo > uint64(l.limite()) {
+	if largo > uint64(tope) {
 		return nil, &rechazo{413, "el cuerpo pasa del tope"}
 	}
 	if largo == 0 {
@@ -317,13 +311,6 @@ func (l *lectura) copiar(cuerpo *bytes.Buffer, octetos uint64) error {
 	return nil
 }
 
-func (l *lectura) limite() int {
-	if l.tope > 0 {
-		return min(l.tope, l.maxCuerpo)
-	}
-	return l.maxCuerpo
-}
-
 func (l *lectura) seguir(p *Peticion) error {
 	if l.antes == nil {
 		return nil
@@ -331,7 +318,7 @@ func (l *lectura) seguir(p *Peticion) error {
 	return l.antes(p)
 }
 
-func (l *lectura) porTrozos() ([]byte, error) {
+func (l *lectura) porTrozos(tope int) ([]byte, error) {
 	var cuerpo bytes.Buffer
 	for {
 		linea, err := l.cruda()
@@ -348,7 +335,7 @@ func (l *lectura) porTrozos() ([]byte, error) {
 		if !ok {
 			return nil, mal("tamaño de trozo inválido")
 		}
-		if n > uint64(l.limite()-cuerpo.Len()) {
+		if n > uint64(tope-cuerpo.Len()) {
 			return nil, &rechazo{413, "el cuerpo pasa del tope"}
 		}
 		if n == 0 {

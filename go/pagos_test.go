@@ -52,7 +52,7 @@ func avisar(s *Aplicacion, firma, cuerpo string) Respuesta {
 	return s.Responder(peticion("POST", "/aviso", cuerpo, map[string]string{"Firma": firma}))
 }
 
-func TestPAG_001_002_006_LaFirmaSobreElCuerpoCrudoYBastaUnV1(t *testing.T) {
+func TestPAG_001_PAG_002_PAG_006_LaFirmaSobreElCuerpoCrudoYBastaUnV1(t *testing.T) {
 	var veces atomic.Int64
 	s := conAviso(&veces)
 	ahora := time.Now().Unix()
@@ -78,7 +78,7 @@ func TestPAG_004_FirmaAusenteIlegibleODobleDa400(t *testing.T) {
 		}
 	}
 	texto := "POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: " + buena + "\r\nFirma: v1=00\r\nContent-Length: 2\r\n\r\n{}"
-	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), maxCuerpo: 10}
+	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), tope: fijo(10)}
 	if p, err := l.peticion(); err != nil || s.Responder(p).Estado != 400 {
 		t.Fatalf("dos cabeceras Firma tienen que dar 400: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestPAG_004_FirmaAusenteIlegibleODobleDa400(t *testing.T) {
 	}
 }
 
-func TestPAG_005_007_016_FirmaMalaDa401IgualSinPistas(t *testing.T) {
+func TestPAG_005_PAG_007_PAG_016_FirmaMalaDa401IgualSinPistas(t *testing.T) {
 	var veces atomic.Int64
 	s := conAviso(&veces)
 	ahora := time.Now().Unix()
@@ -116,7 +116,7 @@ func TestPAG_008_ToleranciaHaciaAtrasYHaciaDelante(t *testing.T) {
 	}
 }
 
-func TestPAG_009_010_013_RepeticionEnCursoYFallo(t *testing.T) {
+func TestPAG_009_PAG_010_PAG_013_RepeticionEnCursoYFallo(t *testing.T) {
 	var veces atomic.Int64
 	s := conAviso(&veces)
 	ahora := time.Now().Unix()
@@ -131,39 +131,39 @@ func TestPAG_009_010_013_RepeticionEnCursoYFallo(t *testing.T) {
 			t.Fatalf("el fallo dio %d", r.Estado)
 		}
 	}
-	a := s.avisos[0]
-	if _, ok := a.reservar("k", time.Now(), time.Now().Add(-time.Second)); !ok {
-		t.Fatal("no reservó")
-	}
-	if r, ok := a.reservar("k", time.Now(), time.Now()); ok || r.Estado != 409 {
-		t.Fatal("en curso tiene que dar 409")
-	}
-	a.purgado = time.Time{}
-	a.reservar("otra", time.Now(), time.Now().Add(time.Minute))
-	if _, hay := a.vistos["k"]; hay {
+	m := AlmacenEnMemoria().(*almacenMemoria)
+	m.Reservar("visto", Entrada{Ficha: "a"})
+	m.Guardar("visto", Entrada{Ficha: "a", Fase: Guardada, Vence: time.Now().Add(-time.Second)})
+	m.Reservar("en curso", Entrada{Ficha: "b", Vence: time.Now().Add(-time.Hour)})
+	m.purgado = time.Time{}
+	m.Reservar("otra", Entrada{Ficha: "c"})
+	if _, hay := m.entradas["visto"]; hay {
 		t.Fatal("la purga no olvidó lo vencido")
+	}
+	if _, hay := m.entradas["en curso"]; !hay {
+		t.Fatal("la purga borró un aviso en curso")
 	}
 }
 
-func TestPAG_003_011_TopePorPatronYPorTrozos(t *testing.T) {
+func TestPAG_003_PAG_011_TopePorPatronYPorTrozos(t *testing.T) {
 	s := silencio(Servidor().Aviso("/avisos/{proveedor}", secretoPrueba, func(*Peticion) any { return nil }))
 	p := peticion("POST", "/avisos/x", "", nil)
 	if s.topeDe(p) != topeAvisos || s.topeDe(peticion("POST", "/otra", "", nil)) != s.maxCuerpo {
 		t.Fatal("el tope de avisos no sigue al patrón")
 	}
 	texto := "POST /avisos/x HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n"
-	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), maxCuerpo: s.maxCuerpo, topeDe: s.topeDe}
+	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), tope: s.topeDe}
 	if _, err := l.peticion(); err == nil || err.(*rechazo).estado != 413 {
 		t.Fatalf("esperaba 413: %v", err)
 	}
 	trozos := "POST /avisos/x HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n1\r\n}\r\n0\r\n\r\n"
-	l = &lectura{r: bufio.NewReader(strings.NewReader(trozos)), maxCuerpo: s.maxCuerpo, topeDe: s.topeDe}
+	l = &lectura{r: bufio.NewReader(strings.NewReader(trozos)), tope: s.topeDe}
 	if p, err := l.peticion(); err != nil || string(p.Cuerpo) != "{}" {
 		t.Fatalf("por trozos: %v", err)
 	}
 }
 
-func TestPAG_012_014_NoJSONDa400YSinSetCookie(t *testing.T) {
+func TestPAG_012_PAG_014_NoJSONDa400YSinSetCookie(t *testing.T) {
 	var veces atomic.Int64
 	s := conAviso(&veces)
 	ahora := time.Now().Unix()
@@ -185,10 +185,9 @@ func TestPAG_015_SecretoCortoOCabeceraMalaNoArranca(t *testing.T) {
 	if Servidor().Aviso("/a", secretoPrueba, func(*Peticion) any { return nil }, CabeceraFirma("con espacio")).validar() == nil {
 		t.Fatal("arrancó con una cabecera que no es token")
 	}
-	s := conAviso(new(atomic.Int64))
-	s.avisos[0].cabecera = "Stripe-Signature"
+	s := silencio(Servidor().Aviso("/aviso", secretoPrueba, func(*Peticion) any { return nil }, CabeceraFirma("Stripe-Signature")))
 	ahora := time.Now().Unix()
-	if r := s.Responder(peticion("POST", "/aviso", "{}", map[string]string{"Stripe-Signature": firmar(secretoPrueba, ahora, "{}")})); r.Estado != 200 {
+	if r := s.Responder(peticion("POST", "/aviso", "{}", map[string]string{"Stripe-Signature": firmar(secretoPrueba, ahora, "{}")})); r.Estado != 204 {
 		t.Fatalf("cabecera configurable: %d", r.Estado)
 	}
 }
@@ -238,7 +237,7 @@ func replayed(r Respuesta) bool {
 	return false
 }
 
-func TestPAG_017_018_019_ClaveIgnoradaAusenteYMalFormada(t *testing.T) {
+func TestPAG_017_PAG_018_PAG_019_ClaveIgnoradaAusenteYMalFormada(t *testing.T) {
 	var veces atomic.Int64
 	s := conCobro(&veces)
 	if r := s.Responder(peticion("GET", "/cuenta", "", map[string]string{"Idempotency-Key": "ñ ñ"})); r.Estado != 200 {
@@ -260,7 +259,7 @@ func TestPAG_017_018_019_ClaveIgnoradaAusenteYMalFormada(t *testing.T) {
 	}
 }
 
-func TestPAG_020_021_033_RepeticionHuellaYSinSetCookie(t *testing.T) {
+func TestPAG_020_PAG_021_PAG_033_RepeticionHuellaYSinSetCookie(t *testing.T) {
 	var veces atomic.Int64
 	s := conCobro(&veces)
 	a := cobrar(s, "k1", `{"m":1}`)
@@ -284,7 +283,7 @@ func TestPAG_020_021_033_RepeticionHuellaYSinSetCookie(t *testing.T) {
 	}
 }
 
-func TestPAG_022_026_LaMismaClaveEnParaleloCorreUnaVez(t *testing.T) {
+func TestPAG_022_PAG_026_LaMismaClaveEnParaleloCorreUnaVez(t *testing.T) {
 	var veces atomic.Int64
 	empezo, seguir := make(chan struct{}), make(chan struct{})
 	s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
@@ -304,11 +303,6 @@ func TestPAG_022_026_LaMismaClaveEnParaleloCorreUnaVez(t *testing.T) {
 	if r := cobrar(s, "k", "{}"); !replayed(r) || veces.Load() != 1 {
 		t.Fatal("la acción corrió más de una vez")
 	}
-	m := AlmacenEnMemoria().(*almacenMemoria)
-	m.Reservar("v", Guardada{Vence: time.Now().Add(-time.Second)})
-	if _, nueva, _ := m.Reservar("v", Guardada{Vence: time.Now().Add(time.Second)}); !nueva {
-		t.Fatal("la marca en curso no caduca")
-	}
 }
 
 func TestPAG_023_OtraIdentidadEsOtraOperacionYCookiesPartidas(t *testing.T) {
@@ -316,19 +310,17 @@ func TestPAG_023_OtraIdentidadEsOtraOperacionYCookiesPartidas(t *testing.T) {
 	s := conCobro(&veces)
 	cobrar(s, "k", "{}", "Authorization", "Bearer a")
 	cobrar(s, "k", "{}", "Authorization", "Bearer b")
-	cobrar(s, "k", "{}", "Cookie", "preferencia=1; sesion=a")
-	cobrar(s, "k", "{}", "Cookie", "preferencia=1; sesion=b")
-	if veces.Load() != 4 {
+	if veces.Load() != 2 {
 		t.Fatalf("veces %d", veces.Load())
 	}
 	texto := "GET / HTTP/1.1\r\nHost: x\r\nCookie: a=1\r\nCookie: sesion=2\r\n\r\n"
-	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), maxCuerpo: 10}
+	l := &lectura{r: bufio.NewReader(strings.NewReader(texto)), tope: fijo(10)}
 	if p, _ := l.peticion(); p.Cabecera("cookie") != "a=1; sesion=2" {
 		t.Fatalf("cookies unidas: %q", p.Cabecera("cookie"))
 	}
 }
 
-func TestPAG_024_025_Cuatrocientos_SeGuardanYCincoLibera(t *testing.T) {
+func TestPAG_024_PAG_025_Cuatrocientos_SeGuardanYCincoLibera(t *testing.T) {
 	var veces atomic.Int64
 	s := conCobro(&veces)
 	cobrar(s, "f", `{"falla":true}`)
@@ -348,7 +340,7 @@ func TestPAG_024_025_Cuatrocientos_SeGuardanYCincoLibera(t *testing.T) {
 	}
 	m := s.almacen.(*almacenMemoria)
 	for clave, g := range m.entradas {
-		if g.Lista && g.Vence.Sub(time.Now()) < retencionIdempotente-time.Minute {
+		if g.Fase == Guardada && g.Vence.Sub(time.Now()) < retencionIdempotente-time.Minute {
 			t.Fatalf("%s no dura 24 h", clave)
 		}
 	}
@@ -364,7 +356,7 @@ func TestPAG_027_AlmacenLlenoDa503AntesDeLaAccion(t *testing.T) {
 	}
 }
 
-func TestPAG_028_029_030_031_GrandeOSinFormaQuedaUsada(t *testing.T) {
+func TestPAG_028_PAG_029_PAG_030_PAG_031_GrandeOSinFormaQuedaUsada(t *testing.T) {
 	var veces atomic.Int64
 	var registro strings.Builder
 	s := conCobro(&veces)

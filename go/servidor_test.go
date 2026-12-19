@@ -652,8 +652,8 @@ func TestHTTP_027_LosTrozosDeUnOctetoNoOcupanMasQueSusDatos(t *testing.T) {
 	const octetos = 256 << 10
 	cuerpo := strings.Repeat("1\r\na\r\n", octetos) + "0\r\n\r\n"
 	antes := asignado()
-	l := &lectura{r: bufio.NewReaderSize(strings.NewReader(cuerpo), 2*maxLinea), maxCuerpo: octetos}
-	leido, err := l.porTrozos()
+	l := &lectura{r: bufio.NewReaderSize(strings.NewReader(cuerpo), 2*maxLinea)}
+	leido, err := l.porTrozos(octetos)
 	if err != nil || len(leido) != octetos {
 		t.Fatalf("visto %d octetos, %v", len(leido), err)
 	}
