@@ -8,8 +8,8 @@ responde.
 **Estado: completa.** HTTP/1.1 y HTTP/2, en claro y sobre TLS, ruteo y despacho, sesiones,
 seguridad transversal, observabilidad, estáticos, subidas y gzip, WebSocket y eventos del servidor,
 y una capa de datos sobre PDO.
-**23 de 23 vectores del banco**, 21 de 21 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
-TLS, 469 pruebas propias y 189 requisitos citados en ellas, todos los aplicables. El framework
+**27 de 27 vectores del banco**, 21 de 21 ataques, h2spec 145 de 146 en claro y 146 de 146 sobre
+TLS, 470 pruebas propias y 190 requisitos citados en ellas, todos los aplicables. El framework
 son 27 archivos y 6 382 líneas en `cero/`; las pruebas, 24 archivos y 7 184 líneas en
 `pruebas/` (`wc -l cero/*.php pruebas/*.php`).
 

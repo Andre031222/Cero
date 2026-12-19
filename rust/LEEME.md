@@ -25,10 +25,10 @@ dedicado a h2c y no aplica aquí.
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
 | 13 | Plazos, topes y HTTP/2 Bomb | **188 de 188** · 21 de 21 en `ataques.py` · 13 pruebas |
 
-**Los 188 requisitos que le aplican**, de los 194 del contrato. Los seis que no le aplican,
+**Los 189 requisitos que le aplican**, de los 195 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
-conocimiento previo. Los primeros 23 de HTTP/1.1 los comprueban los vectores del banco y los otros 165,
-una prueba que los cita. Las pruebas citan 167 en total, porque dos de esos 23 también tienen la suya; los de plazos, topes, arranque y parada, además, por `spec/banco/ataques.py`. Se cuentan así:
+conocimiento previo. Los primeros 23 de HTTP/1.1 los comprueban los vectores del banco y los otros 166,
+una prueba que los cita. Las pruebas citan 168 en total, porque dos de esos 23 también tienen la suya; los de plazos, topes, arranque y parada, además, por `spec/banco/ataques.py`. Se cuentan así:
 
 ```bash
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' cero-http/tests cero-data/tests \

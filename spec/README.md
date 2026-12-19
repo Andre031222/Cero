@@ -1,7 +1,7 @@
 # spec — el contrato de Cero
 
-**Estado: 0.2. Manda en lo que cubre.** 195 requisitos numerados. Java los pasa todos, y
-Rust, C++, PHP y Python, todos los que les aplican. En las áreas que
+**Estado: 0.2. Manda en lo que cubre.** 195 requisitos numerados. Rust, C++ y PHP pasan todos
+los que les aplican; Java y Python, todos menos `RUT-038`. En las áreas que
 este directorio todavía no describe —forma de la petición y la respuesta, autenticación, trazado— la referencia sigue siendo `java/`, y eso está dicho más abajo.
 
 El cambio de regla no es una declaración: es lo que pasó. La implementación en Rust se escribió
@@ -73,10 +73,10 @@ que sí:
 spec/                 el contrato — manda en lo que cubre
 spec/banco/           el juez: bytes sobre un socket, sin lenguaje
 java/                 primera implementación · referencia en lo que el contrato aún no cubre
-rust/                 segunda implementación · 188 de 188 aplicables
-c++/                  tercera implementación · los 186 aplicables
-python/               cuarta implementación · 188 de 188 aplicables
-php/                  quinta implementación · los 189 aplicables
+rust/                 segunda implementación · 189 de 189 aplicables
+c++/                  tercera implementación · los 187 aplicables
+python/               cuarta implementación · 188 de 189 aplicables
+php/                  quinta implementación · los 190 aplicables
 go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
 csharp/               séptima implementación · en marcha, hito 1, sin HTTP/2
 typescript/           octava implementación · en marcha, hito 1, sin HTTP/2
@@ -92,25 +92,28 @@ igual de ciego.
 
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
-| `java/` | 23 de 23 | 21 de 21 | 145 de 146 | los 194 |
-| `rust/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
-| `c++/` | 23 de 23 | 21 de 21 | 145 de 146 | los 186 aplicables |
-| `python/` | 23 de 23 | 21 de 21 | 145 de 146 | los 188 aplicables |
-| `php/` | 23 de 23 | 21 de 21 | 145 de 146 | los 189 aplicables |
-| `go/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 48 citados en pruebas |
-| `csharp/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
-| `typescript/` | 23 de 23 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 52 citados en pruebas |
+| `java/` | 25 de 27 | 21 de 21 | 145 de 146 | 194 de 195 |
+| `rust/` | 27 de 27 | 21 de 21 | 145 de 146 | los 189 aplicables |
+| `c++/` | 27 de 27 | 21 de 21 | 145 de 146 | los 187 aplicables |
+| `python/` | 25 de 27 | 21 de 21 | 145 de 146 | 188 de 189 aplicables |
+| `php/` | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
+| `go/` | 25 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 48 citados en pruebas |
+| `csharp/` | 25 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 53 citados en pruebas |
+| `typescript/` | 25 de 27 | 13 de 13, los de HTTP/1.1 | no aplica: sin HTTP/2 | 52 citados en pruebas |
 
 El fallo que les queda a las cinco que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
 
-Los 186 de C++ son los 194 menos siete que se retiran por no poderse observar desde fuera:
+Los 187 de C++ son los 195 menos siete que se retiran por no poderse observar desde fuera:
 `RUT-032` a `RUT-034`, `RUT-036` y `RUT-037` (la forma del API del contenedor de dependencias),
 `SES-011` y `SES-013`. `RUT-035`, el ciclo de dependencias, se queda. Java y Rust los cumplen
 también. Tampoco le aplica `H2-059`, el cambio a h2c sobre TLS, porque C++ no termina TLS él mismo.
-Los 189 de PHP son los 194 menos los cinco de `RUT-`.
+Los 190 de PHP son los 195 menos los cinco de `RUT-`.
 
-Los 188 de Rust son los 194 menos `H2-056` a `H2-061`: Rust habla h2c por conocimiento previo,
+Los dos vectores que fallan Java, Python, Go, C# y TypeScript son los de `RUT-038`: `GET //eco` y
+`GET http://x//eco` reciben 200 (404 en C#) en vez de 400.
+
+Los 189 de Rust son los 195 menos `H2-056` a `H2-061`: Rust habla h2c por conocimiento previo,
 pero no tiene el cambio por `Upgrade: h2c`, y esos seis dicen cómo se hace y cuándo no.
 
 `HTTP-027` llegó de una revisión. Java reservaba el `Content-Length` anunciado (64 conexiones de

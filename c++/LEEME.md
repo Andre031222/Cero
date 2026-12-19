@@ -7,9 +7,9 @@ conformidad, que son bytes sobre un socket y no saben en qué lenguaje está esc
 **Estado: hito 13, y el contrato está cubierto entero.** El framework sobre HTTP/1.1 y HTTP/2 en
 claro (h2c) por prefacio y por `Upgrade: h2c` en el mismo puerto, con control de flujo de salida,
 las defensas de HTTP/2 Bomb, middleware, manejo de fallos, contenedor de dependencias, validación y
-sesiones en disco. **23 de 23 vectores del banco**, **21 de 21 en los ataques**, **los 32 del
+sesiones en disco. **27 de 27 vectores del banco**, **21 de 21 en los ataques**, **los 32 del
 apéndice C del RFC 7541**, **145 de 146 en h2spec** —el que falta es el mismo que en Java y en
-Rust— y **los 186 requisitos aplicables**: 185 citados por una prueba y `HTTP-027`, que cubre
+Rust— y **los 187 requisitos aplicables**: 186 citados por una prueba y `HTTP-027`, que cubre
 `ataques.py`.
 
 | Hito | Qué cubre | Estado |
@@ -89,10 +89,10 @@ sin socket.
 
 ## Cuántos requisitos citan las pruebas
 
-La cuenta que hace la integración continua, desde `c++/`: **185** requisitos distintos, que son
+La cuenta que hace la integración continua, desde `c++/`: **186** requisitos distintos, que son
 todos los aplicables salvo `HTTP-027`, que no lo cita ninguna prueba y lo cubre `ataques.py`.
 
-El contrato tiene 194. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
+El contrato tiene 195. `H2-059`, el cambio a h2c sobre TLS, no aplica porque C++ no termina TLS
 él mismo. Otros siete se retiran por no poderse observar desde fuera, y aquí no se citan:
 `RUT-032`, `RUT-033`, `RUT-034`, `RUT-036` y `RUT-037` hablan de la forma del API del contenedor
 de dependencias; `SES-011`, de que consultar la cookie pendiente la marque como emitida; `SES-013`,

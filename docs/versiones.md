@@ -211,6 +211,14 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`regenerateId()` descarta el token CSRF**, también en servlet: quien lo vio antes de entrar no lo
   puede usar después. Tras el inicio de sesión hay que pedirlo otra vez con `Csrf.token(context)`.
 
+### `RUT-038`: `//admin` no esquiva un guardia sobre `/admin`
+
+Requisito nuevo en [`spec/ruteo.md`](../spec/ruteo.md): un camino que no empieza por `/` o que tiene
+un segmento vacío es 400 antes del middleware, en HTTP/1.1 y en HTTP/2. Rust y PHP atendían
+`GET //admin` con 200 aunque un middleware cortara todo lo que empieza por `/admin`, y PHP también
+`GET http://x//admin`. Ahora los dos responden 400, como C++. El banco suma cuatro vectores, y Java, Python, Go, C# y
+TypeScript fallan dos: `GET //eco` y `GET http://x//eco` reciben 200, o 404 en C#.
+
 ### `HTTP-027`: el cuerpo ocupa lo que llega, no lo que se anuncia
 
 Requisito nuevo en [`spec/conformidad.md`](../spec/conformidad.md), de una revisión: un

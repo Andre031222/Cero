@@ -628,7 +628,7 @@ PRUEBA(los_cuerpos_a_medias_de_una_conexion_comparten_presupuesto) {
 }
 
 
-PRUEBA(un_camino_con_barras_de_mas_no_esquiva_un_guardia) {
+PRUEBA(rut_038_un_camino_con_barras_de_mas_no_esquiva_un_guardia) {
     const auto puerto = static_cast<unsigned short>(base() + 15'001);
     thread{[puerto] {
         (void)Servidor{}
