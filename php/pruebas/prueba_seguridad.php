@@ -394,7 +394,7 @@ function prueba_seg_022_cambiar_de_ruta_no_da_cupo_nuevo(): void
     for ($i = 0; $i < 3; $i++) {
         pedir($servidor, 'GET', '/', cliente: '10.0.0.1');
     }
-    foreach (['/otra/1', '/otra/2', '/nada', '/OTRA', '//'] as $camino) {
+    foreach (['/otra/1', '/otra/2', '/nada', '/OTRA', '/otra/'] as $camino) {
         igual(429, pedir($servidor, 'GET', $camino, cliente: '10.0.0.1')->estado, $camino);
     }
     igual(200, pedir($servidor, 'GET', '/', cliente: '10.0.0.2')->estado, 'otro cliente sí');

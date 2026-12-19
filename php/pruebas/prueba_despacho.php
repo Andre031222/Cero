@@ -134,3 +134,20 @@ function prueba_rut_025_el_500_del_serializador_tambien_nombra_la_ruta(): void
     [$salida] = conversar("GET /x HTTP/1.1\r\nHost: x\r\n\r\n", callado()->get('/x', fn() => new Respuesta(200, [['X-A', "a\tb"]])));
     igual([200], estados($salida), 'el tabulador vale');
 }
+
+function prueba_rut_038_un_camino_con_barras_de_mas_no_esquiva_un_guardia(): void
+{
+    $servidor = callado()
+        ->get('/admin', fn() => 'secreto')
+        ->get('/libre', fn() => 'hola')
+        ->usar(fn(Peticion $p, callable $sigue) => str_starts_with($p->camino, '/admin') ? new Respuesta(403) : $sigue($p));
+    $casos = ['/admin' => 403, '/admin/' => 403, '//admin' => 400, 'admin' => 400, '/admin//' => 400,
+        'http://x//admin' => 400, '/libre/' => 200, '/libre?a=//b' => 200];
+    foreach ($casos as $camino => $espera) {
+        igual($espera, estado("GET $camino HTTP/1.1\r\nHost: x\r\n\r\n", $servidor), "HTTP/1.1 $camino");
+        $par = new Par($servidor);
+        $par->mandar(cab(1, bloque($camino)));
+        igual($espera, $par->respuesta(1)['estado'], "HTTP/2 $camino");
+    }
+    igual(200, estado("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n", $servidor), 'OPTIONS *');
+}

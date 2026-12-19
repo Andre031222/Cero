@@ -107,7 +107,11 @@ function destino(string $verbo, string $destino): array
     if ($destino[0] !== '/') {
         throw new Rechazo(400, 'destino mal formado');
     }
-    return array_pad(explode('?', explode('#', $destino, 2)[0], 2), 2, '');
+    [$camino, $consulta] = array_pad(explode('?', explode('#', $destino, 2)[0], 2), 2, '');
+    if (str_contains($camino, '//')) {
+        throw new Rechazo(400, 'camino con un segmento vacío');
+    }
+    return [$camino, $consulta];
 }
 
 function longitud(array $valores): ?string

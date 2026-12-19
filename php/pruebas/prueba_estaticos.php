@@ -37,7 +37,7 @@ function prueba_estaticos_no_se_sale_de_la_carpeta(): void
     $ataques = [
         '/s/../sitio-secreto.txt', '/s/..%2fsitio-secreto.txt', '/s/%2e%2e/sitio-secreto.txt', '/s/%2e%2e%2fsitio-secreto.txt',
         '/s/%2E%2E%2F%2E%2E%2Fetc%2Fpasswd', '/s/..%5csitio-secreto.txt', '/s/sub/..%2f..%2fsitio-secreto.txt',
-        '/s/enlace/secreto.txt', '/s/secreto.txt', '/s/diez.txt%00.css', '/s/%00', '/s/%2fetc%2fpasswd', '/s//etc/passwd',
+        '/s/enlace/secreto.txt', '/s/secreto.txt', '/s/diez.txt%00.css', '/s/%00', '/s/%2fetc%2fpasswd',
         '/s/.env', '/s/%2eenv', '/s/sub/%2e', '/s/pista.txt', '/s/tubo.txt', '/s/noleer.bin', '/s/' . str_repeat('a/', 3000) . 'x',
     ];
     foreach ($ataques as $ataque) {
@@ -47,6 +47,7 @@ function prueba_estaticos_no_se_sale_de_la_carpeta(): void
     }
     igual('<h1>inicio</h1>', pedir(con_estaticos(true), 'GET', '/s/..%2f..%2fsitio-secreto.txt', [['Accept', 'text/html']])->cuerpo, 'con spa responde la página, no el secreto');
     igual(404, pedir(con_estaticos(), 'GET', '/s/%252e%252e/sitio-secreto.txt')->estado);
+    igual(400, estado("GET /s//etc/passwd HTTP/1.1\r\nHost: x\r\n\r\n", con_estaticos()), 'RUT-038: una barra doble no llega a los estáticos');
     igual('0123456789', pedir(con_estaticos(), 'GET', '/s/dentro.txt')->cuerpo, 'un enlace que queda dentro se sirve');
     igual('puntos', pedir(con_estaticos(), 'GET', '/s/a..b.txt')->cuerpo, 'dos puntos dentro de un nombre no son un salto');
 }
