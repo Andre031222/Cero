@@ -67,6 +67,10 @@ fn prueba_con(firma: Firma, almacen: Option<Arc<dyn Operaciones>>) -> Prueba {
             Ok(Respuesta::json(json!({"cobro": n})).cabecera("Set-Cookie", "otra=1").cabecera("X-Cobro", "si"))
         })
         .get("/cobro", |_| "lista")
+        .usar(|c, siguiente| match c.cabecera("x-bloquear") {
+            Some(_) => Respuesta::texto("bloqueada").estado(403),
+            None => siguiente(c),
+        })
         .csrf(&["/cobro"]);
     let s = match almacen {
         Some(a) => s.idempotente_en(a),
@@ -402,13 +406,24 @@ fn pag_023_la_clave_vale_dentro_de_la_identidad() {
 }
 
 #[test]
-fn pag_024_un_5xx_libera_la_clave_y_un_rechazo_no_la_gasta() {
+fn pag_024_un_5xx_libera_la_clave_lo_demas_de_la_accion_se_guarda_y_un_rechazo_previo_no_la_gasta() {
     let p = prueba();
     assert_eq!(p.cobrar(Some("k-24"), r#"{"falla":true}"#, "a").estado, 500, "PAG-024");
     assert_eq!(p.cobrar(Some("k-24"), r#"{"falla":true}"#, "a").estado, 500, "PAG-024");
     assert_eq!(p.cobros(), 2, "PAG-024");
     assert_eq!(p.cobrar(Some("k-24b"), "{roto", "a").estado, 400, "PAG-024");
-    assert_eq!(p.cobrar(Some("k-24b"), "{}", "a").estado, 200, "PAG-024: el 400 no gastó la clave");
+    let otra_vez = p.cobrar(Some("k-24b"), "{roto", "a");
+    assert_eq!((otra_vez.estado, cabecera(&otra_vez, "Idempotent-Replayed")), (400, Some("true")),
+               "PAG-024: el 400 de la acción se guarda");
+    let antes = p.cobros();
+    let bloqueada = p.s.responder(
+        &peticion("POST", "/cobro", &[("Authorization", "a"), ("Idempotency-Key", "k-24c"), ("X-Bloquear", "1")], b"{}"),
+        "x",
+    );
+    assert_eq!((bloqueada.estado, p.cobros()), (403, antes), "PAG-024");
+    let despues = p.cobrar(Some("k-24c"), "{}", "a");
+    assert_eq!((despues.estado, p.cobros()), (200, antes + 1), "PAG-024: el rechazo antes de la acción no gastó la clave");
+    assert!(cabecera(&despues, "Idempotent-Replayed").is_none(), "PAG-024");
 }
 
 #[test]

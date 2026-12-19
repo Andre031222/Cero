@@ -294,8 +294,6 @@ impl Drop for Pendiente<'_> {
     }
 }
 
-const NO_GASTAN: [u16; 5] = [400, 401, 403, 413, 429];
-
 pub(crate) fn idempotente(
     almacen: &dyn Operaciones,
     p: &Peticion,
@@ -333,7 +331,7 @@ pub(crate) fn idempotente(
     }
     let mut pendiente = Pendiente { almacen, llave: &llave, hecha: false };
     let r = correr();
-    let desenlace = if r.estado >= 500 || NO_GASTAN.contains(&r.estado) {
+    let desenlace = if r.estado >= 500 {
         Desenlace::Libre
     } else if r.cuerpo.len() > TOPE_GUARDADA {
         log.escribir(Nivel::Aviso, "una respuesta de {} octetos a {} {} no se guarda: pasa de 1 MiB",
