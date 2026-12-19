@@ -74,7 +74,7 @@ sealed class Aviso
             return Respuesta.Texto("el mismo aviso sigue en curso", 409);
         try
         {
-            var respuesta = await Ejecutar(peticion);
+            var (respuesta, _) = await Servidor.Ejecutar(peticion, accion);
             if (respuesta.Estado is >= 200 and < 300 && !vistos.ContainsKey(clave))
                 vistos[clave] = t + tolerancia;
             return respuesta;
@@ -82,29 +82,6 @@ sealed class Aviso
         finally
         {
             enCurso.TryRemove(clave, out _);
-        }
-    }
-
-    async Task<Respuesta> Ejecutar(Peticion peticion)
-    {
-        try
-        {
-            var tarea = accion(peticion);
-            var valor = tarea is null ? null : await tarea;
-            if (valor is Task)
-                throw new InvalidOperationException("la acción devolvió una Task sin esperarla: escríbela con async y await");
-            var respuesta = Respuesta.De(valor);
-            respuesta.Cabeza(null);
-            return respuesta;
-        }
-        catch (Rechazo rechazo)
-        {
-            return Respuesta.Texto(rechazo.Message, rechazo.Estado);
-        }
-        catch (Exception fallo)
-        {
-            Console.Error.WriteLine($"cero: aviso {peticion.Ruta} falló: {fallo}");
-            return Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500);
         }
     }
 

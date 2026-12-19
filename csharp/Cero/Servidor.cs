@@ -120,16 +120,16 @@ public sealed class Servidor : IDisposable
         peticion.Variables = resuelto.Variables;
         peticion.Ruta = resuelto.Patron;
         if (idempotencia is not null && !avisos.Contains(resuelto.Patron) && Idempotencia.Aplica(peticion))
-            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto));
-        return (await Ejecutar(peticion, resuelto)).Respuesta;
+            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
+        return (await Ejecutar(peticion, resuelto.Accion)).Respuesta;
     }
 
-    static async Task<(Respuesta Respuesta, bool Formada)> Ejecutar(Peticion peticion, Resuelto resuelto)
+    internal static async Task<(Respuesta Respuesta, bool Formada)> Ejecutar(Peticion peticion, Func<Peticion, Task<object?>?> accion)
     {
         object? valor;
         try
         {
-            var tarea = resuelto.Accion(peticion);
+            var tarea = accion(peticion);
             valor = tarea is null ? null : await tarea;
             if (valor is Task)
                 throw new InvalidOperationException("la acción devolvió una Task sin esperarla: escríbela con async y await");
@@ -140,7 +140,7 @@ public sealed class Servidor : IDisposable
         }
         catch (Exception fallo)
         {
-            Console.Error.WriteLine($"cero: {peticion.Verbo} {resuelto.Patron} falló: {fallo}");
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta} falló: {fallo}");
             return (Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500), true);
         }
         try
@@ -151,7 +151,7 @@ public sealed class Servidor : IDisposable
         }
         catch (Exception fallo)
         {
-            Console.Error.WriteLine($"cero: {peticion.Verbo} {resuelto.Patron}: respuesta imposible de formar: {fallo.Message}");
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta imposible de formar: {fallo.Message}");
             return (Respuesta.Texto("error interno", 500), false);
         }
     }
@@ -355,7 +355,7 @@ public sealed class Servidor : IDisposable
             peticion = await Http1.Cabecera(conexion);
             if (peticion is null)
                 return false;
-            var limite = Limite(peticion);
+            var limite = LimiteDe(peticion);
             var forma = Http1.Encuadre(peticion, limite);
             conexion.Plazo(plazoCuerpo);
             var expect = peticion.Cabecera("expect");
@@ -399,7 +399,7 @@ public sealed class Servidor : IDisposable
         return seguir;
     }
 
-    long Limite(Peticion peticion) =>
+    internal long LimiteDe(Peticion peticion) =>
         router.Resolver(peticion.Verbo, peticion.Camino) is Resuelto resuelto && avisos.Contains(resuelto.Patron)
             ? Math.Min(limiteCuerpo, Cero.Aviso.Tope)
             : limiteCuerpo;
