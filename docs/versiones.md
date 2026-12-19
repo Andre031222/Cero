@@ -234,9 +234,16 @@ vectores de FIPS 180-4 y RFC 4231 en las pruebas. CSRF usa ahora esa misma compa
 `python3 spec/banco/pagos.py` da 33 de 33 contra `conforme`, que activa CSRF con `/eco` y
 `/pagos/cobro` exentas, y las pruebas citan de `PAG-001` a `PAG-033`.
 
-Las acciones corren en hilos, así que reservar una clave es insertar si no existe bajo un candado;
-la marca «en curso» vence sola (plazo de inactividad más el de parada) y lo vencido se purga como
-mucho cada 5 s. El tope del aviso vale por patrón de ruta antes de leer el cuerpo, con
+Las acciones corren en hilos, así que reservar una clave es insertar si no existe bajo un candado.
+`Claves::reservar` devuelve `Nueva{ficha}`, y `cerrar` y `soltar` reciben esa ficha: solo tocan la
+reserva propia, y una acción que termina tarde no borra ni pisa la de otra petición. En
+`ClavesEnMemoria` la marca «en curso» no vence mientras la acción corre; un almacén compartido
+declara `arriendo()` y Cero llama a `renovar` cada medio arriendo mientras la acción sigue. Por
+omisión, 100 000 claves y 256 MiB, y cada clave en curso aparta 1 MiB; los octetos cuentan cuerpo,
+tipo y cabeceras. Lo vencido se purga como mucho cada 5 s. Si el almacén falla al reservar, 503 con
+`Retry-After`; si falla al guardar, la respuesta se entrega igual y el fallo va al log. Un estado
+fuera de 100 a 599 es una respuesta que no se pudo formar: 500 y la clave queda usada. El 400 de
+`variable_como` (`SinEnlace`) es anterior a la acción y deja la clave libre. El tope del aviso vale por patrón de ruta antes de leer el cuerpo, con
 `Content-Length`, con trozos y, en HTTP/2, con el `content-length` anunciado y los DATA.
 
 Cambios que se ven fuera de pagos:

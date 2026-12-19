@@ -436,7 +436,10 @@ El cuarto argumento, `Firmado{"Stripe-Signature", 300s, 1 << 20}`, cambia el nom
 cabecera, la tolerancia y el tope. Un secreto de menos de 16 octetos o una cabecera que no es un
 nombre de campo hacen que `escuchar()` no arranque. El almacén de claves es cualquier `Claves`:
 `reservar` tiene que ser una sola operación de insertar si no existe, porque las acciones corren en
-hilos. Las pruebas de `pruebas/pagos.cpp` citan de `PAG-001` a `PAG-033`, y `pruebas/cripto.cpp`
+hilos, y devuelve una ficha; `cerrar` y `soltar` solo actúan si la reserva sigue siendo la de esa
+ficha. Un almacén compartido declara `arriendo()` y Cero lo renueva mientras la acción corre; el de
+memoria no vence lo que está en curso. El 400 de `variable_como` deja la clave libre, como los
+rechazos anteriores a la acción. Las pruebas de `pruebas/pagos.cpp` citan de `PAG-001` a `PAG-033`, y `pruebas/cripto.cpp`
 trae los vectores de FIPS 180-4 y RFC 4231. C++ no tiene autenticador propio, así que la identidad
 es `Authorization` más la cookie de sesión.
 
