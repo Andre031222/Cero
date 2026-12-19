@@ -185,8 +185,7 @@ public final class Cero {
     }
 
     public Handler handler() {
-        return new Dispatcher(router, registry, middleware, authenticator, messages, fallback, idempotencia,
-                options.handlerTimeoutMillis());
+        return new Dispatcher(router, registry, middleware, authenticator, messages, fallback, idempotencia);
     }
 
     public void listen() {

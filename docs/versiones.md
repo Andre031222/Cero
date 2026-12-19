@@ -224,8 +224,6 @@ recibe la repetición. Una primera versión corría cada acción en una `Fiber` 
 proceso, y costaba entre un 12 y un 15 % de caudal en cada petición; se quitó. `conforme.php`
 enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas.
 
-### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
-
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `Cero` suma `aviso(camino, secreto, accion)`, `aviso(camino, Firma, accion)`, `idempotente()` e
@@ -235,14 +233,20 @@ pruebas de `cero-core` citan de `PAG-001` a `PAG-033`.
 
 Tras una revisión independiente: la clave se decide por lo que llega al cliente (un `@OnError`
 que da 402 la gasta), el principal resuelto entra en la identidad, `@RequireAuth` y el enlace de
-argumentos van antes de reservar, una clave en curso aparta 1 MiB y vence con
-`handlerTimeoutMillis` (`Idempotencia.reservar` recibe ese plazo), la huella separa camino y
+argumentos van antes de reservar, una clave en curso aparta 1 MiB, la huella separa camino y
 consulta, y una respuesta escrita por la acción, una redirección o un JSON de más de 256 niveles
 dejan la clave usada con 409. `Json.write` rechaza más de 256 niveles, y `Request.body()` vuelve a
 dar el cuerpo después de `bodyBytes()`.
 
 Cambia un comportamiento de `cero-http`: una respuesta 413 dada sin leer todo el cuerpo lleva
 `Connection: close` y cierra la conexión, en vez de quedarse a leer un cuerpo que se rechazó.
+
+En la tercera ronda, la marca en curso dejó de vencer con `handlerTimeoutMillis`: en memoria vive
+hasta que la acción termina, y en un almacén compartido Cero la renueva. `Idempotencia` lleva una
+`ficha` por reserva, y solo su dueño la guarda o la libera. Una acción que escribió un 201 y después
+lanzó, o que dio un estado fuera de 100 a 599, gasta la clave; un 5xx escrito por la acción la
+libera. Un almacén caído es 503 antes de la acción y no estorba la respuesta después. El de memoria
+admite 256 MiB por omisión.
 
 ### `RUT-038`: `//admin` no esquiva un guardia sobre `/admin`
 

@@ -7,7 +7,7 @@ import java.util.Map;
 
 final class IdempotenciaEnMemoria implements Idempotencia {
 
-    private record Entrada(Guardada guardada, long vence) {
+    private record Entrada(Guardada guardada, String ficha, long vence) {
     }
 
     private final int maxEntradas;
@@ -27,7 +27,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
     }
 
     @Override
-    public synchronized Guardada reservar(String clave, String huella, long plazoMillis) {
+    public synchronized Guardada reservar(String clave, String huella, String ficha) {
         long ahora = System.currentTimeMillis();
         Entrada previa = entradas.get(clave);
         if (previa != null && previa.vence() > ahora) {
@@ -43,22 +43,36 @@ final class IdempotenciaEnMemoria implements Idempotencia {
         if (entradas.size() >= maxEntradas || octetos + peso(clave, enCurso) > maxOctetos) {
             throw new HttpException(503, "el almacén de idempotencia está lleno");
         }
-        poner(clave, new Entrada(enCurso, ahora + plazoMillis));
+        poner(clave, new Entrada(enCurso, ficha, Long.MAX_VALUE));
         return null;
     }
 
     @Override
-    public synchronized void guardar(String clave, Guardada respuesta) {
+    public void renovar(String clave, String ficha) {
+    }
+
+    @Override
+    public synchronized void guardar(String clave, String ficha, Guardada respuesta) {
+        if (!enCurso(clave, ficha)) {
+            return;
+        }
         quitar(clave);
         if (octetos + peso(clave, respuesta) > maxOctetos) {
             respuesta = new Guardada(respuesta.huella(), Guardada.NO_CUPO, null, null);
         }
-        poner(clave, new Entrada(respuesta, System.currentTimeMillis() + retencionMillis));
+        poner(clave, new Entrada(respuesta, ficha, System.currentTimeMillis() + retencionMillis));
     }
 
     @Override
-    public synchronized void liberar(String clave) {
-        quitar(clave);
+    public synchronized void liberar(String clave, String ficha) {
+        if (enCurso(clave, ficha)) {
+            quitar(clave);
+        }
+    }
+
+    private boolean enCurso(String clave, String ficha) {
+        Entrada actual = entradas.get(clave);
+        return actual != null && actual.guardada().estado() == Guardada.EN_CURSO && actual.ficha().equals(ficha);
     }
 
     private void poner(String clave, Entrada entrada) {
