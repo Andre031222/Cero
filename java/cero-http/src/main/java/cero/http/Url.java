@@ -12,6 +12,10 @@ public final class Url {
     private Url() {
     }
 
+    public static boolean caminoValido(String path) {
+        return path.equals("*") || path.startsWith("/") && !path.contains("//");
+    }
+
     public static String decodePath(String path) {
         if (path.indexOf('%') < 0) {
             return path;

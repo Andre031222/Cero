@@ -56,10 +56,19 @@ public final class Server implements AutoCloseable {
         this.connections = Executors.newVirtualThreadPerTaskExecutor();
         this.sessions = new Sessions(options.sessionTimeoutMillis(), options.sessionStore(),
                 options.sessionMaxLifetimeMillis());
-        this.context = new ServerContext(options, handler, reporter, watchdog, sessions, () -> running,
+        this.context = new ServerContext(options, validado(handler), reporter, watchdog, sessions, () -> running,
                 new Reserva(options.readBufferBytes(), BUFERES_LIBRES),
                 new Reserva(BUFER_ESCRITURA, BUFERES_LIBRES));
         this.acceptor = Thread.ofPlatform().name("cero-accept").daemon(false).start(this::acceptLoop);
+    }
+
+    private static Handler validado(Handler handler) {
+        return (request, response) -> {
+            if (!Url.caminoValido(request.path())) {
+                throw new HttpException(400, "camino mal formado");
+            }
+            handler.handle(request, response);
+        };
     }
 
     public int port() {

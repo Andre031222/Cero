@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import cero.core.Cero;
 import cero.http.Handler;
+import cero.http.Url;
 
 import java.io.IOException;
 
@@ -27,6 +28,10 @@ public class CeroServlet extends HttpServlet {
             throws IOException {
         var entrada = new RequestOverServlet(peticion);
         var salida = new ResponseOverServlet(respuesta);
+        if (!Url.caminoValido(entrada.path())) {
+            salida.status(400).text("camino mal formado");
+            return;
+        }
         try {
             handler.handle(entrada, salida);
         } catch (IOException fallo) {

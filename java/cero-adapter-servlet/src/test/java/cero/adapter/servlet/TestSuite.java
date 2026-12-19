@@ -123,6 +123,7 @@ final class TestSuite {
         respuestas(servlet);
         errores(servlet);
         contextPath(servlet);
+        caminos();
 
         System.out.println();
         System.out.println("──────────────────────────────────────────────────");
@@ -248,6 +249,24 @@ final class TestSuite {
         Doble.Peticion raiz = peticion("GET", "/miapp");
         raiz.contextPath = "/miapp";
         check("y la raíz del contexto queda en /", llamar(servlet, raiz).estado == 404);
+    }
+
+    private static void caminos() throws Exception {
+        var servlet = new CeroServlet(Cero.app()
+                .quiet()
+                .reporter(ErrorReporter.silent())
+                .get("/admin", contexto -> "secreto")
+                .get("/libre", contexto -> "libre")
+                .use((contexto, cadena) -> contexto.path().startsWith("/admin")
+                        ? Result.status(403, "prohibido")
+                        : cadena.proceed(contexto)));
+        check("RUT-038 el guardia cubre /admin", llamar(servlet, peticion("GET", "/admin")).estado == 403);
+        check("RUT-038 //admin es 400 y no esquiva al guardia",
+                llamar(servlet, peticion("GET", "//admin")).estado == 400);
+        check("RUT-038 admin sin barra es 400", llamar(servlet, peticion("GET", "admin")).estado == 400);
+        Doble.Peticion conConsulta = peticion("GET", "/libre");
+        conConsulta.consulta = "x=//y";
+        check("RUT-038 la consulta no cuenta", llamar(servlet, conConsulta).estado == 200);
     }
 
     private static Doble.Peticion peticion(String metodo, String uri) {

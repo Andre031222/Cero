@@ -55,6 +55,8 @@ final class Http2Tests {
 
         rechazadoSinDescolocar();
 
+        caminosMalFormados();
+
         Check.group("HTTP/2 · las tres puertas");
         porUpgrade();
         upgradeEnUnaEscritura();
@@ -366,6 +368,40 @@ final class Http2Tests {
                 (byte) (flujo >>> 24), (byte) (flujo >>> 16), (byte) (flujo >>> 8), (byte) flujo });
         socket.getOutputStream().write(carga);
         socket.getOutputStream().flush();
+    }
+
+    private static void caminosMalFormados() throws Exception {
+        Check.group("RUT-038 · camino mal formado en HTTP/1.1 y HTTP/2");
+        ServerOptions opciones = ServerOptions.builder().host("127.0.0.1").port(0).build();
+        Handler guardia = (peticion, respuesta) -> {
+            if (peticion.path().startsWith("/admin")) {
+                respuesta.status(403).text("prohibido");
+            } else {
+                respuesta.text(peticion.path() + "?" + peticion.rawQuery());
+            }
+        };
+        String[][] casos = { { "GET", "/admin", "403" }, { "GET", "/admin/", "403" },
+                             { "GET", "//admin", "400" }, { "GET", "admin", "400" },
+                             { "GET", "/x//admin", "400" }, { "GET", "http://x//admin", "400" },
+                             { "GET", "/libre?x=//y", "200" }, { "OPTIONS", "*", "200" } };
+        try (Server s = Server.start(opciones, guardia, ErrorReporter.silent())) {
+            for (String[] caso : casos) {
+                try (var socket = new Socket("127.0.0.1", s.port())) {
+                    socket.getOutputStream().write((caso[0] + " " + caso[1]
+                            + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                            .getBytes(StandardCharsets.ISO_8859_1));
+                    String linea = new String(socket.getInputStream().readNBytes(12), StandardCharsets.ISO_8859_1);
+                    Check.equal("RUT-038 HTTP/1.1 " + caso[0] + " " + caso[1], linea, "HTTP/1.1 " + caso[2]);
+                }
+                if (caso[1].startsWith("http:")) {
+                    continue;
+                }
+                try (var c = new Http2Cliente(s.port()).saludar()) {
+                    Check.equal("RUT-038 HTTP/2 " + caso[0] + " " + caso[1],
+                            c.respuestaDe(c.pedir(caso[0], caso[1])).estado(), Integer.parseInt(caso[2]));
+                }
+            }
+        }
     }
 
     private static void rutas(Request peticion, Response respuesta) throws Exception {

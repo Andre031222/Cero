@@ -4,7 +4,9 @@ import cero.http.ErrorReporter;
 import cero.http.HttpException;
 import cero.http.Server;
 
+import java.net.Socket;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -228,6 +230,32 @@ final class DispatcherTests {
         }
 
         fallback();
+        caminos();
+    }
+
+    private static void caminos() throws Exception {
+        Server server = Cero.app()
+                .host("127.0.0.1").port(0)
+                .quiet()
+                .reporter(ErrorReporter.silent())
+                .get("/admin", ctx -> "secreto")
+                .use((context, chain) -> context.path().startsWith("/admin")
+                        ? Result.status(403, "prohibido")
+                        : chain.proceed(context))
+                .start();
+        try {
+            for (String[] caso : new String[][] { { "/admin", "403" }, { "//admin", "400" }, { "admin", "400" } }) {
+                try (var socket = new Socket("127.0.0.1", server.port())) {
+                    socket.getOutputStream().write(("GET " + caso[0] + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                            .getBytes(StandardCharsets.ISO_8859_1));
+                    Check.equal("RUT-038 el guardia de /admin ante " + caso[0],
+                            new String(socket.getInputStream().readNBytes(12), StandardCharsets.ISO_8859_1),
+                            "HTTP/1.1 " + caso[1]);
+                }
+            }
+        } finally {
+            server.stop();
+        }
     }
 
     private static void enrutado(String base) throws Exception {
