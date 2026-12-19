@@ -183,7 +183,7 @@ PRUEBA(el_preflight_ajeno_corta_y_el_permitido_responde_204) {
 }
 
 PRUEBA(al_pasarse_del_limite_sale_un_429_con_retry_after) {
-    const auto s = montado().limite(2, 60s);
+    const auto s = montado().limitador(2, 60s);
     (void)s.responder(peticion("GET", "/a"), "1.2.3.4");
     (void)s.responder(peticion("GET", "/a"), "1.2.3.4");
     const auto r = s.responder(peticion("GET", "/a"), "1.2.3.4");
@@ -195,7 +195,7 @@ PRUEBA(al_pasarse_del_limite_sale_un_429_con_retry_after) {
 PRUEBA(la_salud_se_atiende_antes_que_todo_lo_demas) {
     auto estado = make_shared<Salud>();
     estado->comprobacion("base", [] { return Comprobado::va(); });
-    const auto s = montado().salud(estado).limite(1, 60s);
+    const auto s = montado().salud(estado).limitador(1, 60s);
     (void)s.responder(peticion("GET", "/a"), "1.2.3.4");
     (void)s.responder(peticion("GET", "/a"), "1.2.3.4");
     COMPRUEBA(s.responder(peticion("GET", "/cero/vivo"), "1.2.3.4").estado == 200, "OBS-001");

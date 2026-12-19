@@ -171,7 +171,7 @@ Servidor&& Servidor::cors(Cors c) && {
     return std::move(*this);
 }
 
-Servidor&& Servidor::limite(unsigned cupo, chrono::seconds ventana) && {
+Servidor&& Servidor::limitador(unsigned cupo, chrono::seconds ventana) && {
     limitador_ = make_shared<Limitador>(cupo, ventana);
     return std::move(*this);
 }

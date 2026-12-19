@@ -140,7 +140,7 @@ public:
     Servidor&& al_fallar(AlFallar f) &&;
     Servidor&& proteccion(Proteccion p) &&;
     Servidor&& cors(Cors c) &&;
-    Servidor&& limite(unsigned cupo, std::chrono::seconds ventana) &&;
+    Servidor&& limitador(unsigned cupo, std::chrono::seconds ventana) &&;
     Servidor&& csrf(Textos exenciones) &&;
     Servidor&& salud(std::shared_ptr<Salud> s) &&;
     Servidor&& sesiones(std::shared_ptr<Sesiones> s) &&;

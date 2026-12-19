@@ -560,6 +560,7 @@ La API de C++ no se había publicado, pero quien la use desde el código tiene q
 - **Fuera la forma larga**: `Servidor(Router)` y `.accion(nombre, …)` ya no son públicos. Las rutas
   se registran solo con `get`, `post`, `put`, `delete_` y `patch`. `Router` sigue, como pieza de
   ruteo.
+- **`.limite(cupo, ventana)` pasa a ser `.limitador(cupo, ventana)`**, como en Rust y PHP.
 - **`Objeto` y `Lista` viven en `cero`**, no dentro de `Json`, y sale `Json::objeto(...)`: se
   escribe `Objeto{{"hola", "mundo"}}`. `Json::como_objeto()` pasa a ser `Json::objeto()`.
 - **Una acción que devuelve algo que es `Json`** —un `Objeto`, una `Lista`, un número— responde
