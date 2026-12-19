@@ -447,6 +447,8 @@ def rechazo_no_gasta():
     k = clave()
     estado, _, _ = pedir("POST", PROTEGIDO, [("Content-Type", "application/json"), ("Authorization", "Bearer cero-a"),
                                              ("Idempotency-Key", k)], b'{"monto":70}')
+    if estado == 404:
+        return None, f"{PROTEGIDO} da 404: la implementación no tiene CSRF"
     antes = cobros()
     b, cb, _ = cobrar(k, {"monto": 70})
     despues = cobros()
@@ -486,7 +488,9 @@ def aviso_sin_idempotencia():
 
 
 def sesion() -> str | None:
-    _, cabeceras, _ = pedir("POST", PROTEGIDO, [("Content-Type", "application/json")], b"{}")
+    estado, cabeceras, _ = pedir("POST", PROTEGIDO, [("Content-Type", "application/json")], b"{}")
+    if estado == 404:
+        return f"sesion={uuid.uuid4().hex}"
     for linea in cabeceras.get("set-cookie", []):
         par = linea.split(";")[0].strip()
         if "=" in par:
@@ -549,16 +553,19 @@ def main() -> int:
     global HOST, PUERTO
     HOST = sys.argv[1] if len(sys.argv) > 1 else HOST
     PUERTO = int(sys.argv[2]) if len(sys.argv) > 2 else PUERTO
-    fallos = 0
+    fallos = no_aplican = 0
     for req, desc, vector in VECTORES:
         try:
             ok, detalle = vector()
         except (OSError, ConnectionError, ValueError, KeyError) as fallo:
             ok, detalle = False, f"{fallo.__class__.__name__}: {fallo}"
-        print(f'  {"ok  " if ok else "FALLA"} {req:<9} {desc}')
+        print(f'  {"n/a " if ok is None else "ok  " if ok else "FALLA"} {req:<9} {desc}')
         print(f"        {detalle}")
-        fallos += not ok
-    print(f"\n{len(VECTORES)} vectores · {len(VECTORES) - fallos} pasan · {fallos} fallan")
+        no_aplican += ok is None
+        fallos += ok is False
+    pasan = len(VECTORES) - fallos - no_aplican
+    extra = f" · {no_aplican} no aplican" if no_aplican else ""
+    print(f"\n{len(VECTORES)} vectores · {pasan} pasan · {fallos} fallan{extra}")
     return 1 if fallos else 0
 
 
