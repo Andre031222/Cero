@@ -381,7 +381,8 @@ de 146 y 185 requisitos citados, todos los aplicables, en 462 pruebas. Se usa co
 `cero new mi-api --lenguaje php`, un solo `cero.phar` con `php -d phar.readonly=0
 php/empaquetar.php`, `Prueba` para probar una aplicación sin socket, y su trabajo en la integración
 continua y en `./cero verificar`. La aplicación se arma con funciones del espacio `Cero`, sin
-`::`: `servidor()->get(...)`, `json(...)`, `prueba($servidor)`.
+`::`: `servidor()->get(...)`, `json(...)`, `prueba($servidor)`. `ruta($verbo, …)` deja de ser pública: las rutas se registran con `get`, `post`, `put`,
+`delete` y `patch`.
 
 ### PHP cumple de `HTTP-029` a `HTTP-032`
 

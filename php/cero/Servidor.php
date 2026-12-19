@@ -75,7 +75,7 @@ final class Servidor
         return $this->ruta('PATCH', $patron, $accion);
     }
 
-    public function ruta(string $verbo, string $patron, callable $accion): self
+    private function ruta(string $verbo, string $patron, callable $accion): self
     {
         $this->router->agregar($verbo, $patron, $accion);
         return $this;

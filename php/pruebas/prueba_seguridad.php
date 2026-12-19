@@ -206,10 +206,9 @@ function con_csrf(array $exentas = ['/api/publico']): Servidor
         ->post('/entrar', function (Sesion $s) {
             $s->rotar();
             return token_csrf($s);
-        });
-    foreach (['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as $verbo) {
-        $servidor->ruta($verbo, '/api', $escribir);
-    }
+        })
+        ->get('/api', $escribir)->post('/api', $escribir)->put('/api', $escribir)
+        ->patch('/api', $escribir)->delete('/api', $escribir);
     foreach (['/api/publico', '/api/publico/{x}', '/api/publicoSECRETO'] as $camino) {
         $servidor->post($camino, $escribir);
     }

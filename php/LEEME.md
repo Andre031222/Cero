@@ -69,10 +69,9 @@ Lo que arma la aplicación son funciones del espacio `Cero`, no métodos estáti
 `difundir()`. Se traen con `use function Cero\{...}`, y las clases que se escriben como tipo,
 `Peticion` o `Sesion`, con `use`.
 
-`get`, `post`, `put`, `delete` y `patch` registran la ruta en una línea; `ruta($verbo, $patron,
-$accion)` sirve para cualquier otro verbo. Un patrón mal escrito lanza `InvalidArgumentException`
-al registrarlo, no al resolver (`RUT-006`, `RUT-007`). El ejemplo completo, con su prueba de punta a
-punta y la memoria medida, está en [`ejemplos/php`](../ejemplos/php).
+`get`, `post`, `put`, `delete` y `patch` registran la ruta en una línea. Un patrón mal escrito
+lanza `InvalidArgumentException` al registrarlo, no al resolver (`RUT-006`, `RUT-007`). El ejemplo
+completo, con su prueba de punta a punta y la memoria medida, está en [`ejemplos/php`](../ejemplos/php).
 
 Una acción pide lo que necesita por el nombre y el tipo de sus parámetros: `fn(string $nombre)`
 recibe la variable `{nombre}` de la ruta, y `fn(Peticion $p)`, la petición entera (ver
