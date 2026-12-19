@@ -203,6 +203,11 @@ class Idempotencia:
             return self._repetir(huella, *previa)
         try:
             valor = accion(peticion)
+        except Rechazo as rechazo:
+            if rechazo.estado >= 500:
+                self.almacen.liberar(llave)
+                raise
+            valor = texto(rechazo.estado, rechazo.motivo)
         except BaseException:
             self.almacen.liberar(llave)
             raise

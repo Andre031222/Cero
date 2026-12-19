@@ -283,8 +283,13 @@ class Idempotencia(Base):
         self.assertEqual(self.caja.cobros, 2)
         roto = self.app.responder(peticion("POST", "/cobro", ("Authorization", "Bearer a"),
                                            ("Idempotency-Key", "j"), cuerpo=b"{no"))
-        self.assertEqual(roto.estado, 400)
-        self.assertEqual(self.cobrar("j", {"monto": 5}).estado, 200)
+        otra_vez = self.app.responder(peticion("POST", "/cobro", ("Authorization", "Bearer a"),
+                                               ("Idempotency-Key", "j"), cuerpo=b"{no"))
+        self.assertEqual((roto.estado, otra_vez.estado, cabeceras(otra_vez)["idempotent-replayed"]), (400, 400, "true"))
+        self.assertEqual(self.cobrar("j", {"monto": 5}).estado, 422)
+        csrf = self.app.responder(peticion("POST", "/protegida", ("Authorization", "Bearer a"), ("Idempotency-Key", "p"), cuerpo=b"{}"))
+        self.assertEqual(csrf.estado, 403)
+        self.assertEqual(self.cobrar("p", {"monto": 5}).estado, 200)
         sin_csrf = Servidor(csrf=Csrf()).idempotente().post("/x", lambda p: "x")
         self.assertEqual(sin_csrf.responder(peticion("POST", "/x", ("Idempotency-Key", "z"))).estado, 403)
 
@@ -355,7 +360,7 @@ class Idempotencia(Base):
 
 class Revision(Base):
 
-    def test_pag_024_una_respuesta_imposible_tras_la_accion_no_libera_la_clave(self):
+    def test_pag_031_una_respuesta_imposible_tras_la_accion_no_libera_la_clave(self):
         cobros = []
         app = Servidor(registro=Registro(self.lineas.append)).idempotente() \
             .post("/x", lambda p: cobros.append(1) or {"monto": float("nan")})
@@ -387,14 +392,14 @@ class Revision(Base):
         self.assertEqual(primera[0].estado, 500)
         self.assertEqual(pedir_aviso().estado, 500)
 
-    def test_pag_014_un_aviso_no_pasa_por_la_idempotencia(self):
+    def test_pag_032_un_aviso_no_pasa_por_la_idempotencia(self):
         cuerpo = evento()
         clave = ("Idempotency-Key", "k")
         malo = self.app.responder(peticion("POST", "/aviso", ("Firma", "t=1,v1=" + "0" * 64), clave, cuerpo=cuerpo))
         bueno = self.app.responder(peticion("POST", "/aviso", ("Firma", firmar(cuerpo)), clave, cuerpo=cuerpo))
         self.assertEqual((malo.estado, bueno.estado), (401, 200))
 
-    def test_pag_020_la_repeticion_no_lleva_set_cookie(self):
+    def test_pag_033_la_repeticion_no_lleva_set_cookie(self):
         app = Servidor().idempotente().post("/x", lambda p: Respuesta(200, [("Set-Cookie", "a=1")], b"x"))
         primera = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
         segunda = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))

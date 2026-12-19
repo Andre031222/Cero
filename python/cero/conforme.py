@@ -53,6 +53,7 @@ class Caja:
         evento = peticion.json()
         if evento.get("tipo") == "falla":
             raise RuntimeError("el aviso de prueba falla a propósito")
+        time.sleep(min(int(evento.get("espera", 0)), 10_000) / 1000)
         with self.cerrojo:
             self.avisos += 1
         return {"id": evento.get("id")}
@@ -65,10 +66,18 @@ class Caja:
         time.sleep(min(int(datos.get("espera", 0)), 10_000) / 1000)
         if datos.get("falla"):
             raise RuntimeError("el cobro de prueba falla a propósito")
+        if datos.get("irrepresentable"):
+            return {"monto": float("nan")}
         return {"cobro": numero, "monto": datos.get("monto")}
 
     def cuenta(self, peticion):
         return {"avisos": self.avisos, "cobros": self.cobros}
+
+
+def con_sesion(peticion, siguiente):
+    if peticion.camino == "/pagos/protegido":
+        peticion.abrir_sesion()
+    return siguiente(peticion)
 
 
 def main():
@@ -103,6 +112,7 @@ def main():
     app.idempotente() \
         .aviso("/pagos/aviso", SECRETO_PAGOS, caja.avisar) \
         .post("/pagos/cobro", caja.cobrar) \
+        .post("/pagos/protegido", caja.cobrar) \
         .get("/pagos/cuenta", caja.cuenta) \
         .get("/", lambda peticion: "cero, conforme\n") \
         .get("/eco", eco) \
@@ -121,6 +131,7 @@ def main():
         .get("/metricas", metricas.exponer) \
         .get("/registrar", registrar) \
         .get("/registrar/interpolar", interpolado)
+    app.usar(con_sesion)
     app.escuchar(*map(int, sys.argv[1:2]))
 
 

@@ -6,9 +6,9 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 7.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal,
-observabilidad y pagos. **27 de 27 vectores del banco**, **28 de 28 de pagos**, **21 de 21 ataques**,
-**h2spec 145 de 146**, 496 pruebas propias y 189 requisitos citados de los 189 que le aplican, más
-los 30 de pagos.
+observabilidad y pagos. **27 de 27 vectores del banco**, **33 de 33 de pagos**, **21 de 21 ataques**,
+**h2spec 145 de 146**, 502 pruebas propias y 189 requisitos citados de los 189 que le aplican, más
+los 33 de pagos.
 Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
 
@@ -22,7 +22,7 @@ Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --t
 | 4 bis | Plazos y topes | 4 de 4 · `HTTP-024`–`HTTP-027` · 13 de 13 ataques de HTTP/1.1 · 12 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
 | 6 | HTTP/2 | 60 de 60 · `H2-001`–`H2-061` sin `H2-059`, que es de TLS · h2spec 145 de 146 · 8 de 8 ataques de h2 · 106 pruebas |
-| 7 | Pagos | 28 de 28 en `spec/banco/pagos.py` · `PAG-001`–`PAG-030` · 32 pruebas, dos sobre un socket y una sobre h2 |
+| 7 | Pagos | 33 de 33 en `spec/banco/pagos.py` · `PAG-001`–`PAG-033` · 38 pruebas, dos sobre un socket y una sobre h2 |
 
 ## Empezar en Python
 
@@ -933,7 +933,8 @@ servidor() \
   CSRF ni abre sesión, y no pasa por `idempotente()`: tiene su propia memoria de repeticiones.
 - **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, alrededor de la acción: lo que
   rechazan antes los medios, CSRF, el limitador o el tope no gasta la clave, y tampoco una acción
-  que lanza (un JSON roto es un 400 que no se guarda). Si la acción terminó pero su resultado no se
+  que lanza un error. Cualquier respuesta de la acción por debajo de 500 se guarda, también el 400
+  de un JSON roto que la acción leyó con `p.json()`; un 5xx libera la clave. Si la acción terminó pero su resultado no se
   puede convertir en respuesta (un `NaN`, un tipo que no es JSON), es 500 y la clave queda usada:
   la repetición es 409, nunca un segundo cobro. La clave vale dentro de `Authorization` y la
   cookie de sesión, que se lee igual en una cabecera `Cookie` o en varias; quien no manda ninguna
@@ -949,7 +950,7 @@ servidor() \
   curso» si no existe en una sola operación atómica y si existe devuelve `(huella, respuesta)`, con
   `None` en curso; `guardar(clave, huella, respuesta)`, que devuelve si cupo; y `liberar(clave)`.
 
-`PAG-007`, `PAG-010`, `PAG-015`, `PAG-025` a `PAG-030` no los ve el banco; los prueba
+`PAG-007`, `PAG-010`, `PAG-015`, `PAG-025` a `PAG-030` y `PAG-033` no los ve el banco; los prueba
 `pruebas/test_pagos.py`.
 
 ## Lo que trae la biblioteca estándar de Python
@@ -1028,5 +1029,5 @@ grep -rhoiE --include='*.py' 'SEG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u 
 grep -rhoiE --include='*.py' 'OBS[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 23
 grep -rhoiE --include='*.py' 'HTTP[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l  # 32
 grep -rhoiE --include='*.py' 'H2[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l    # 60
-grep -rhoiE --include='*.py' 'PAG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 30
+grep -rhoiE --include='*.py' 'PAG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 33
 ```
