@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const SECRETO_MINIMO: usize = 16;
 pub const TOPE_GUARDADA: usize = 1 << 20;
 pub const TOPE_AVISO: usize = 1 << 20;
+const PURGA: Duration = Duration::from_secs(1);
 const RETENCION: Duration = Duration::from_secs(24 * 3600);
 const RECHAZADA: &str = "firma inválida";
 
@@ -204,10 +205,10 @@ impl Entrada {
     }
 }
 
-#[derive(Default)]
 struct Estado {
     entradas: HashMap<String, Entrada>,
     octetos: usize,
+    purgado: Instant,
 }
 
 impl Estado {
@@ -227,7 +228,8 @@ pub struct Memoria {
 
 impl Memoria {
     pub fn nueva(max_entradas: usize, max_octetos: usize, retencion: Duration) -> Memoria {
-        Memoria { estado: Mutex::new(Estado::default()), max_entradas, max_octetos, retencion }
+        let estado = Estado { entradas: HashMap::new(), octetos: 0, purgado: Instant::now() };
+        Memoria { estado: Mutex::new(estado), max_entradas, max_octetos, retencion }
     }
 
     fn vencida(&self, e: &Entrada) -> bool {
@@ -259,15 +261,16 @@ impl Operaciones for Memoria {
                 None => Reserva::EnCurso,
             };
         }
-        if self.lleno(&estado) {
+        if self.lleno(&estado) && estado.purgado.elapsed() >= PURGA {
+            estado.purgado = Instant::now();
             let vencidas: Vec<String> =
                 estado.entradas.iter().filter(|(_, e)| self.vencida(e)).map(|(k, _)| k.clone()).collect();
             for k in vencidas {
                 estado.quitar(&k);
             }
-            if self.lleno(&estado) {
-                return Reserva::Lleno;
-            }
+        }
+        if self.lleno(&estado) {
+            return Reserva::Lleno;
         }
         estado.entradas.insert(llave.into(), Entrada { huella: huella.into(), hecha: None });
         Reserva::Nueva

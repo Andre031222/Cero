@@ -551,3 +551,15 @@ fn pag_009_el_mismo_aviso_mientras_el_primero_corre_es_409() {
     assert_eq!(p.avisar(cuerpo, &firma).estado, 204, "PAG-009: visto solo después del 2xx");
     assert_eq!(p.avisos(), 1, "PAG-009");
 }
+
+#[test]
+fn pag_027_lleno_purga_lo_vencido_como_mucho_una_vez_por_segundo() {
+    let m = Memoria::nueva(1, 1 << 20, Duration::from_millis(50));
+    let g = Guardada { estado: 200, tipo: "t".into(), cuerpo: Vec::new(), extra: Vec::new() };
+    m.reservar("a", "h");
+    m.terminar("a", Desenlace::Guardada(g));
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(m.reservar("b", "h"), Reserva::Lleno, "PAG-027: no recorre el almacén en cada petición");
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(m.reservar("b", "h"), Reserva::Nueva, "PAG-027: pasado el segundo, lo vencido se purga");
+}
