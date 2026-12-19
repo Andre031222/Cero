@@ -117,11 +117,11 @@ function NuevoDesdeEjemplo([string] $lenguaje, [string] $destino) {
 }
 
 $Implementaciones = @(
-    'java|java|mvn java|mvn -B install||java::-cp cero-http/target/classes;cero-http/target/test-classes cero.http.Conforme|||h2'
-    'rust|rust|cargo|cargo test --all ;; cargo clippy --all-targets -- -D warnings|cargo build --release --bin conforme|target\release\conforme.exe::|cero-http\tests cero-data\tests|168|h2'
+    'java|java|mvn java|mvn -B install||java::-cp cero-http/target/classes;cero-http/target/test-classes cero.http.Conforme|||h2|java::-cp cero-http/target/classes;cero-core/target/classes;cero-core/target/test-classes cero.core.Conforme'
+    'rust|rust|cargo|cargo test --all ;; cargo clippy --all-targets -- -D warnings|cargo build --release --bin conforme|target\release\conforme.exe::|cero-http\tests cero-data\tests|201|h2|pagos'
     'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|186|h2'
-    'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|189|h2'
-    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|190|h2'
+    'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|222|h2|pagos'
+    'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|223|h2|pagos'
     'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|49|'
     'csharp|csharp|dotnet|dotnet build -c Release -nologo -v q ;; dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet::Conforme/bin/Release/net10.0/Conforme.dll|Pruebas|54|'
     'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::conforme.ts|pruebas|53|'
@@ -158,6 +158,8 @@ $TextoEs = @{
     'ver-sin-motores'   = 'motores reales sin probar (CI lo exige)'
     'ver-omitido'       = 'omitido a pedido'
     'ver-sin-h2'        = 'no aplica: todavía no habla HTTP/2'
+    'ver-pagos'         = 'pagos'
+    'ver-sin-pagos'     = 'no aplica: todavía no tiene pagos'
     'ver-h2-na'         = 'h2 n/a'
     'ver-no-ci'         = 'lo demás está bien, pero esta corrida NO equivale a CI: motores reales omitidos a pedido'
     'ver-sin-vectores'  = 'sin resumen del banco'
@@ -194,6 +196,8 @@ $TextoEn = @{
     'ver-sin-motores'   = 'real engines untested (CI requires them)'
     'ver-omitido'       = 'skipped on request'
     'ver-sin-h2'        = 'not applicable: no HTTP/2 yet'
+    'ver-pagos'         = 'payments'
+    'ver-sin-pagos'     = 'not applicable: no payments yet'
     'ver-h2-na'         = 'h2 n/a'
     'ver-no-ci'         = 'the rest is fine, but this run is NOT equivalent to CI: real engines skipped on request'
     'ver-sin-vectores'  = 'no bench summary'
@@ -496,6 +500,28 @@ function PasoH2spec {
     }
 }
 
+function PasoPagos {
+    foreach ($linea in $Implementaciones) {
+        $p = $linea.Split('|')
+        $nombre = $p[0]
+        $etiqueta = "$(T 'ver-pagos') · $nombre"
+        if (-not $p[9]) { Anotar $etiqueta (T 'ver-sin-pagos') 'na'; continue }
+        $servidor = if ($p[9] -eq 'pagos') { $p[5] } else { $p[9] }
+        Azul (T 'ver-comprobando' @($etiqueta))
+        $f = Faltan (@('python3') + ($p[2] -split ' '))
+        if ($f) { Anotar $etiqueta (T 'ver-falta' @($f)) $false; continue }
+        $env:OBJ = Join-Path $V.Tmp "obj-$nombre"
+        $dir = Join-Path $Aqui $p[1]
+        $registro = Join-Path $V.Tmp "$nombre-pagos.log"
+        if (ConServidor $etiqueta $dir $servidor (Join-Path $V.Tmp "$nombre-servidor-pagos.log")) {
+            New-Item -ItemType File -Path $registro -Force | Out-Null
+            $ok = ((Ejecutar $dir @(, @($V.Py, (Join-Path $Aqui 'spec\banco\pagos.py'), '127.0.0.1', [string]$V.Puerto)) $registro) -eq 0)
+            Anotar $etiqueta (CifraVectores $registro) $ok $(if ($ok) { '' } else { $registro })
+            PararServidor
+        }
+    }
+}
+
 $Fuentes = @{
     'rust' = '.rs'; 'c++' = '.cpp', '.hpp'; 'python' = '.py'; 'php' = '.php'
     'go' = '.go'; 'csharp' = '.cs'; 'typescript' = '.ts'
@@ -507,7 +533,9 @@ function PasoRequisitos {
         if (-not $p[7]) { continue }
         Azul (T 'ver-comprobando' @("$(T 'ver-requisitos') $($p[0])"))
         $archivos = foreach ($d in ($p[6] -split ' ')) { Get-ChildItem (Join-Path (Join-Path $Aqui $p[1]) $d) -Recurse -File | Where-Object { $_.Extension -in $Fuentes[$p[0]] } }
-        $n = ($archivos | Select-String -Pattern '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' -AllMatches |
+        $ids = 'HTTP|OBS|RUT|SEG|SES|H2'
+        if ($p[9]) { $ids += '|PAG' }
+        $n = ($archivos | Select-String -Pattern "($ids)[-_][0-9]{3}" -AllMatches |
               ForEach-Object { $_.Matches.Value.ToUpper().Replace('_', '-') } | Sort-Object -Unique | Measure-Object).Count
         Anotar "$(T 'ver-requisitos') · $($p[0])" (T 'ver-de-minimo' @($n, $p[7])) ($n -ge [int]$p[7])
     }
@@ -579,6 +607,7 @@ function Verificar([bool] $sinMotores) {
         PasoPruebas
         PasoBanco
         PasoH2spec
+        PasoPagos
         PasoRequisitos
         PasoEjemplos
         return [int](Tabla)
