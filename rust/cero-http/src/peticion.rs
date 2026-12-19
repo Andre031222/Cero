@@ -155,12 +155,14 @@ fn leer_cabeceras<R: BufRead>(lector: &mut R) -> Result<HashMap<String, String>,
                     return Err(repetida);
                 }
             }
-            Some(previo) => {
-                previo.push_str(", ");
-                previo.push_str(valor);
-            }
+            Some(previo) => juntar(previo, &clave, valor),
         }
     }
+}
+
+pub(crate) fn juntar(previo: &mut String, nombre: &str, valor: &str) {
+    previo.push_str(if nombre == "cookie" { "; " } else { ", " });
+    previo.push_str(valor);
 }
 
 fn es_token(b: u8) -> bool {

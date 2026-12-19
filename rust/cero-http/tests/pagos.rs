@@ -501,3 +501,21 @@ fn pag_030_una_respuesta_que_no_cabe_se_entrega_y_la_clave_queda_usada() {
     let log = p.s.log().lineas().join("\n");
     assert!(log.contains("no se guarda") && !log.contains("k-30"), "PAG-030: aviso en el log, sin la clave");
 }
+
+#[test]
+fn pag_023_dos_campos_cookie_no_borran_la_sesion_de_la_identidad() {
+    let p = prueba();
+    let pedir = |sid: &str| {
+        let crudo = format!(
+            "POST /cobro HTTP/1.1\r\nHost: x\r\nCookie: tema=oscuro\r\nCookie: cero_sid={sid}\r\nIdempotency-Key: k-23c\r\nContent-Length: 2\r\n\r\n{{}}"
+        );
+        let leida = peticion::leer(&mut BufReader::new(Cursor::new(crudo.into_bytes())), 1 << 20).unwrap();
+        assert_eq!(leida.cabecera("cookie"), Some(format!("tema=oscuro; cero_sid={sid}").as_str()), "PAG-023");
+        p.s.responder(&leida, "x")
+    };
+    let a = pedir("de-ana");
+    let b = pedir("de-beto");
+    assert_ne!(a.cuerpo, b.cuerpo, "PAG-023: otra sesión es otra identidad");
+    assert!(cabecera(&b, "Idempotent-Replayed").is_none(), "PAG-023");
+    assert_eq!(p.cobros(), 2, "PAG-023");
+}

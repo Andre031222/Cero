@@ -12,7 +12,7 @@ use super::flujo::{cabeceras_de_respuesta, Accion, Sesion};
 use super::trama::*;
 use crate::contexto::Respuesta;
 use crate::parada::{self, EnMarcha};
-use crate::peticion::Peticion;
+use crate::peticion::{juntar, Peticion};
 use crate::socket::{mandar_todo, Limites, Plazos};
 
 const LATIDO: Duration = Duration::from_millis(100);
@@ -454,14 +454,12 @@ fn armar(cabeceras: Vec<(String, String)>, cuerpo: Vec<u8>) -> Peticion {
                 mapa.insert("host".into(), valor);
             }
             ":scheme" => {}
-            _ => {
-                mapa.entry(nombre)
-                    .and_modify(|v: &mut String| {
-                        v.push_str(", ");
-                        v.push_str(&valor);
-                    })
-                    .or_insert(valor);
-            }
+            _ => match mapa.get_mut(&nombre) {
+                Some(previo) => juntar(previo, &nombre, &valor),
+                None => {
+                    mapa.insert(nombre, valor);
+                }
+            },
         }
     }
     Peticion { metodo, destino, version: "HTTP/2".into(), cabeceras: mapa, cuerpo }
@@ -491,6 +489,16 @@ mod pruebas {
     use std::thread::sleep;
 
     const GET_RAIZ: [u8; 3] = [0x82, 0x86, 0x84];
+
+    #[test]
+    fn dos_campos_cookie_se_juntan_con_punto_y_coma() {
+        let p = armar(
+            vec![(":method".into(), "GET".into()), ("cookie".into(), "a=1".into()), ("cookie".into(), "cero_sid=s".into())],
+            Vec::new(),
+        );
+        assert_eq!(p.cabecera("cookie"), Some("a=1; cero_sid=s"));
+        assert_eq!(crate::sesion::id_de_cookie(p.cabecera("cookie")), Some("s"), "SES-001 y PAG-023");
+    }
 
     fn conexion() -> Conexion<impl Fn(Peticion) -> Respuesta + Send + Sync + 'static> {
         con(|_: Peticion| Respuesta::texto("ok"))
