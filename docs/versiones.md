@@ -214,6 +214,14 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`regenerateId()` descarta el token CSRF**, también en servlet: quien lo vio antes de entrar no lo
   puede usar después. Tras el inicio de sesión hay que pedirlo otra vez con `Csrf.token(context)`.
 
+### TypeScript: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
+
+`servidor().aviso(camino, secreto, accion, opciones?)` y `.idempotente(almacen?)`, en
+`typescript/cero/pagos.ts`, con `node:crypto` y nada más. `Memoria` es el almacén por omisión y la
+interfaz `Almacen` permite otro. Nada de lo que había cambia de firma. `python3 spec/banco/pagos.py`
+da 31 de 33 contra `conforme.ts`, tres veces seguidas sobre el mismo proceso; los dos que faltan
+necesitan CSRF y sesiones, que TypeScript no tiene.
+
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `servidor()->aviso($camino, $secreto, $accion)` y `->idempotente()`, en `php/cero/Pagos.php`, con

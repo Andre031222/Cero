@@ -189,17 +189,53 @@ un operador, `(`, `,`, `=`, `return` y parecidos, `/` abre una expresión regula
 clave detrás de un punto es una propiedad (`o.delete / 2`), `++` y `--` cierran un operando, y el
 `)` que cierra la condición de un `if`, `while`, `for` o `with` deja empezar una expresión regular.
 
+## Pagos
+
+`servidor().aviso(camino, secreto, accion)` declara una ruta `POST` de avisos firmados y
+`.idempotente()` enciende `Idempotency-Key` en todo el servidor, como pide
+[`spec/pagos.md`](../spec/pagos.md). Están en `cero/pagos.ts` y solo usan `node:crypto`
+(`createHmac`, `createHash` y `timingSafeEqual`).
+
+```ts
+servidor()
+  .idempotente()
+  .aviso("/pagos/aviso", process.env["SECRETO_PAGOS"] ?? "", (p) => ({ visto: p.json() }))
+  .post("/pagos/cobro", (p) => cobrar(p.json()))
+  .escuchar()
+```
+
+`aviso` acepta un cuarto argumento, `{ cabecera, tolerancia, tope }`: el nombre de la cabecera de
+firma (un token; `Firma` por omisión), la tolerancia en segundos (300) y el tope del cuerpo (1 MiB).
+El tope vale para el patrón de la ruta y se aplica antes de leer el cuerpo, así que un
+`Content-Length` mayor es 413 sin esperar los datos. Las rutas de avisos no pasan por
+`idempotente()`.
+
+`idempotente()` usa `Memoria` (100 000 claves, 64 MiB, 24 h); `idempotente(almacen)` toma cualquier
+objeto con la interfaz `Almacen` (`reservar`, `guardar`, `liberar`). Node atiende todo en un solo
+hilo, pero una acción asíncrona deja pasar a otra petición en cada `await`: la reserva de la clave
+se hace antes del primer `await`, y la segunda petición con la misma clave ve «en curso» y recibe
+409. La reserva vence con el plazo de la acción, así que una acción colgada no bloquea la clave 24 h.
+Lo que la acción produce por debajo de 500 se guarda, también un `Rechazo` 4xx; un 5xx libera la
+clave; si la acción terminó y su valor no se puede convertir en respuesta (un ciclo, por ejemplo),
+la clave queda gastada y el reintento recibe 409. La identidad es `Authorization` más todas las
+`Cookie` unidas con `"; "`: sin sesiones, ninguna cookie se descarta.
+
+`python3 ../spec/banco/pagos.py` da 31 de 33 contra `conforme.ts`. Los dos que faltan, uno de
+`PAG-023` y uno de `PAG-024`, piden `/pagos/protegido`, una ruta con CSRF y sesión, y esta
+implementación todavía no tiene ninguna de las dos.
+
 ## Pruebas
 
 ```bash
 node --test "pruebas/*.test.ts"
 python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts
 node conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
+python3 ../spec/banco/pagos.py 127.0.0.1 8777
 ```
 
 `conforme.ts` es el servidor del banco: `/` y `/eco` como pide
 [`spec/banco/LEEME.md`](../spec/banco/LEEME.md), más `/grande` y `/descarga` para cuando haya
-HTTP/2. Con un segundo argumento, el plazo en milisegundos, usa ese plazo de espera y el doble de
+HTTP/2, y las rutas de pagos `/pagos/aviso`, `/pagos/cobro` y `/pagos/cuenta`. Con un segundo argumento, el plazo en milisegundos, usa ese plazo de espera y el doble de
 inactividad, y con 0 o un negativo sale con 2 sin escuchar. Sin argumentos llama a `escuchar()`,
 que toma el puerto de `PUERTO`.
 
@@ -210,7 +246,7 @@ grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sor
 ```
 
 Da 53: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
-`RUT-026` y `RUT-038`.
+`RUT-026` y `RUT-038`. Aparte, `pruebas/pagos.test.ts` cita de `PAG-001` a `PAG-033`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,

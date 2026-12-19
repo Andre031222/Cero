@@ -25,14 +25,14 @@ servidor
     throw new Error("SECRETO-7f3")
   })
   .aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", async (p) => {
-    const evento = JSON.parse(p.cuerpo.toString("utf8"))
+    const evento: { id?: unknown; espera?: unknown; tipo?: unknown } = JSON.parse(p.cuerpo.toString("utf8"))
     if (typeof evento.espera === "number") await dormir(evento.espera)
     if (evento.tipo === "falla") throw new Error("falla")
     cuenta.avisos++
     return json({ id: evento.id })
   })
   .post("/pagos/cobro", async (p) => {
-    let pedido
+    let pedido: { monto?: unknown; espera?: unknown; falla?: unknown; irrepresentable?: unknown }
     try {
       pedido = JSON.parse(p.cuerpo.toString("utf8"))
     } catch {
