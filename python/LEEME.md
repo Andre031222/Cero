@@ -5,9 +5,10 @@ traducción del código de otro lenguaje: la referencia son los requisitos numer
 los mismos vectores de conformidad, que son bytes sobre un socket y no saben en qué lenguaje está
 escrito quien responde.
 
-**Estado: hito 6.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal y
-observabilidad. **27 de 27 vectores del banco**, **21 de 21 ataques**, **h2spec 145 de 146**, 464
-pruebas propias y 189 requisitos citados de los 189 que le aplican.
+**Estado: hito 7.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal,
+observabilidad y pagos. **27 de 27 vectores del banco**, **28 de 28 de pagos**, **21 de 21 ataques**,
+**h2spec 145 de 146**, 496 pruebas propias y 189 requisitos citados de los 189 que le aplican, más
+los 30 de pagos.
 Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.
 
@@ -21,6 +22,7 @@ Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --t
 | 4 bis | Plazos y topes | 4 de 4 · `HTTP-024`–`HTTP-027` · 13 de 13 ataques de HTTP/1.1 · 12 pruebas |
 | 5 | Despacho y analizador | `RUT-014`–`RUT-031`, `RUT-035` · 49 pruebas · `HTTP-001`–`HTTP-023` citados · 24 pruebas |
 | 6 | HTTP/2 | 60 de 60 · `H2-001`–`H2-061` sin `H2-059`, que es de TLS · h2spec 145 de 146 · 8 de 8 ataques de h2 · 106 pruebas |
+| 7 | Pagos | 28 de 28 en `spec/banco/pagos.py` · `PAG-001`–`PAG-030` · 32 pruebas, dos sobre un socket y una sobre h2 |
 
 ## Empezar en Python
 
@@ -904,6 +906,46 @@ prueba con un valor, una plantilla y una excepción cuyo `__str__` y `__repr__` 
 prueba no puede recorrer todo lo que no lanza; un `MemoryError` sigue pudiendo salir de cualquier
 línea de Python.
 
+## Pagos
+
+Dos llamadas, las de [`spec/pagos.md`](../spec/pagos.md) y [`docs/pagos.md`](../docs/pagos.md):
+
+```python
+from cero import servidor
+import os
+
+servidor() \
+    .aviso("/pagos/aviso", os.environ["SECRETO_PAGOS"], lambda p: marcar_pagado(p.json()["id"])) \
+    .idempotente() \
+    .post("/cobros", lambda p: crear_cobro(p.json())) \
+    .escuchar()
+```
+
+- **`aviso(camino, secreto, accion)`** registra un `POST`. Antes de la acción: tope de 1 MiB (413,
+  sin esperar el cuerpo si lo anuncia `Content-Length`, también en h2), cabecera `Firma` legible
+  (400), tolerancia de 300 s y HMAC-SHA256 sobre el cuerpo crudo comparado con
+  `hmac.compare_digest` sobre los octetos (401 con `WWW-Authenticate: Firma`, el mismo cuerpo para
+  todos), repetición idéntica (200 sin acción) y JSON (400). Si la acción lanza, 500 y el aviso no
+  cuenta como visto. Para otro proveedor con la misma forma:
+  `aviso(camino, secreto, accion, cabecera="Stripe-Signature")`; `tolerancia=` y `tope=` también se
+  cambian. Un secreto de menos de 16 octetos es un `ValueError` al registrar. La ruta no pide token
+  CSRF ni abre sesión.
+- **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, alrededor de la acción: lo que
+  rechazan antes los medios, CSRF, el limitador o el tope no gasta la clave, y tampoco una acción
+  que lanza (un JSON roto es un 400 que no se guarda). La clave vale dentro de `Authorization` y la
+  cookie de sesión; la huella es el método, el camino con su consulta y el SHA-256 del cuerpo. 409
+  en curso, 422 con otra huella, 503 con `Retry-After` si el almacén está lleno, y
+  `Idempotent-Replayed: true` en la repetición. Una respuesta de más de 1 MiB se entrega, no se
+  guarda, se anota un `AVISO` en el log sin la clave ni el cuerpo, y su repetición es 409
+  (`PAG-030`).
+- **El almacén** es `Claves(retencion=24 h, maximo=100 000, octetos=64 MiB)`. Otro, compartido, se
+  pasa como `idempotente(almacen)` y tiene tres métodos: `reservar(clave, huella)`, que inserta «en
+  curso» si no existe en una sola operación atómica y si existe devuelve `(huella, respuesta)`, con
+  `None` en curso; `guardar(clave, huella, respuesta)`, que devuelve si cupo; y `liberar(clave)`.
+
+`PAG-007`, `PAG-010`, `PAG-015`, `PAG-025` a `PAG-030` no los ve el banco; los prueba
+`pruebas/test_pagos.py`.
+
 ## Lo que trae la biblioteca estándar de Python
 
 `socket` y `threading` los trae también Rust. `unittest` ahorra el corredor de pruebas propio que
@@ -980,4 +1022,5 @@ grep -rhoiE --include='*.py' 'SEG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u 
 grep -rhoiE --include='*.py' 'OBS[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 23
 grep -rhoiE --include='*.py' 'HTTP[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l  # 32
 grep -rhoiE --include='*.py' 'H2[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l    # 60
+grep -rhoiE --include='*.py' 'PAG[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l   # 30
 ```

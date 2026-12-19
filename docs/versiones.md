@@ -681,6 +681,19 @@ requisitos a 194.
 - C#: `Responder` da 400 a `//admin`, que antes llegaba a las rutas con un camino que la acción no reconocía como `/admin`.
 - TypeScript: `new Peticion` rechaza con 400 un camino con `//`, que antes casaba con la ruta sin la barra de más.
 
+### Python: pagos, `aviso()` e `idempotente()`
+
+`python/` es la primera implementación de [`spec/pagos.md`](../spec/pagos.md). `Servidor` gana dos
+métodos y nada más: `aviso(camino, secreto, accion)` registra un `POST` que solo ejecuta la acción
+si la cabecera `Firma` verifica, con `cabecera=`, `tolerancia=` y `tope=` opcionales para otro
+proveedor; `idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` repetido reciba la
+primera respuesta, con un almacén en memoria (`Claves`) que se cambia por uno compartido como el de
+sesiones. Solo la biblioteca estándar (`hmac`, `hashlib`). El servidor del banco suma
+`/pagos/aviso`, `/pagos/cobro` y `/pagos/cuenta`, y ahora tiene CSRF activo, con `/eco`,
+`/control` y `/pagos/cobro` eximidas. 28 de 28 en `spec/banco/pagos.py`, 27 de 27 en el banco,
+21 de 21 en `ataques.py` y h2spec 145 de 146, igual que antes; 496 pruebas, que citan `PAG-001` a
+`PAG-030`.
+
 ---
 
 ## 0.8.0 · 25 de septiembre de 2026
