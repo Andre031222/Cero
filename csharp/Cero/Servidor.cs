@@ -16,6 +16,7 @@ public sealed class Servidor : IDisposable
 
     readonly Router router = new();
     readonly HashSet<string> avisos = [];
+    Idempotencia? idempotencia;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -63,6 +64,12 @@ public sealed class Servidor : IDisposable
 
     public Servidor Aviso(string camino, string secreto, Func<Peticion, object?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null) =>
         Aviso(camino, secreto, p => Task.FromResult(accion(p)), cabecera, tolerancia);
+
+    public Servidor Idempotente(IAlmacenIdempotente? almacen = null)
+    {
+        idempotencia = new Idempotencia(almacen ?? new AlmacenIdempotenteEnMemoria(), espera + plazoCuerpo);
+        return this;
+    }
 
     public Servidor Direccion(string ip)
     {
@@ -112,22 +119,40 @@ public sealed class Servidor : IDisposable
         var resuelto = (Resuelto)resultado;
         peticion.Variables = resuelto.Variables;
         peticion.Ruta = resuelto.Patron;
+        if (idempotencia is not null && !avisos.Contains(resuelto.Patron) && Idempotencia.Aplica(peticion))
+            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto));
+        return (await Ejecutar(peticion, resuelto)).Respuesta;
+    }
+
+    static async Task<(Respuesta Respuesta, bool Formada)> Ejecutar(Peticion peticion, Resuelto resuelto)
+    {
+        object? valor;
         try
         {
             var tarea = resuelto.Accion(peticion);
-            var valor = tarea is null ? null : await tarea;
+            valor = tarea is null ? null : await tarea;
             if (valor is Task)
                 throw new InvalidOperationException("la acción devolvió una Task sin esperarla: escríbela con async y await");
-            return Respuesta.De(valor);
         }
         catch (Rechazo rechazo)
         {
-            return Respuesta.Texto(rechazo.Message, rechazo.Estado);
+            return (Respuesta.Texto(rechazo.Message, rechazo.Estado), true);
         }
         catch (Exception fallo)
         {
             Console.Error.WriteLine($"cero: {peticion.Verbo} {resuelto.Patron} falló: {fallo}");
-            return Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500);
+            return (Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500), true);
+        }
+        try
+        {
+            var respuesta = Respuesta.De(valor);
+            respuesta.Cabeza(null);
+            return (respuesta, true);
+        }
+        catch (Exception fallo)
+        {
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {resuelto.Patron}: respuesta imposible de formar: {fallo.Message}");
+            return (Respuesta.Texto("error interno", 500), false);
         }
     }
 
