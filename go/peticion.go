@@ -125,9 +125,9 @@ func (l *lectura) peticion() (*Peticion, error) {
 	if strings.ContainsAny(host, " \t/\\?#@,") {
 		return nil, mal("Host inválido")
 	}
-	l.tope = l.maxCuerpo
+	l.tope = 0
 	if l.topeDe != nil {
-		l.tope = min(l.tope, l.topeDe(p))
+		l.tope = l.topeDe(p)
 	}
 	if p.Cuerpo, err = l.cuerpo(p); err != nil {
 		return nil, err
@@ -278,7 +278,7 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if largo > uint64(l.tope) {
+	if largo > uint64(l.limite()) {
 		return nil, &rechazo{413, "el cuerpo pasa del tope"}
 	}
 	if largo == 0 {
@@ -312,6 +312,13 @@ func (l *lectura) copiar(cuerpo *bytes.Buffer, octetos uint64) error {
 	return nil
 }
 
+func (l *lectura) limite() int {
+	if l.tope > 0 {
+		return min(l.tope, l.maxCuerpo)
+	}
+	return l.maxCuerpo
+}
+
 func (l *lectura) seguir(p *Peticion) error {
 	if l.antes == nil {
 		return nil
@@ -336,7 +343,7 @@ func (l *lectura) porTrozos() ([]byte, error) {
 		if !ok {
 			return nil, mal("tamaño de trozo inválido")
 		}
-		if n > uint64(l.tope-cuerpo.Len()) {
+		if n > uint64(l.limite()-cuerpo.Len()) {
 			return nil, &rechazo{413, "el cuerpo pasa del tope"}
 		}
 		if n == 0 {
