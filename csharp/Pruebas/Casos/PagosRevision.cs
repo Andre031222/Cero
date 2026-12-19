@@ -198,4 +198,24 @@ public static class PagosRevision
         justo.Guardar("a", propia, new Guardada("h", EstadoClave.Guardada, 200, [("X", new string('x', 1500))], []), TimeSpan.FromHours(1));
         Afirmar.Verdad(justo.Reservar("b", "h") is Reserva.Llena, "PAG-027 las cabeceras guardadas ocupan");
     }
+
+    public static void Pag_027_cada_clave_en_curso_aparta_un_mebiocteto_de_256()
+    {
+        var almacen = new AlmacenIdempotenteEnMemoria();
+        var caben = Enumerable.Range(0, 1000).TakeWhile(i => almacen.Reservar($"k{i}", "h") is Reserva.Hecha).Count();
+        Afirmar.Igual(255, caben, "PAG-027 255 en curso y sus claves llenan 256 MiB");
+    }
+
+    public static async Task Pag_010_la_purga_no_olvida_un_aviso_en_curso()
+    {
+        var sigue = new TaskCompletionSource<object?>();
+        var aviso = new Aviso(Secreto, _ => sigue.Task, "Firma", TimeSpan.FromSeconds(300));
+        var t = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var primero = aviso.Atender(Aviso("{}", t));
+        aviso.Purgar(t + 1000);
+        var repetido = aviso.Atender(Aviso("{}", t));
+        sigue.SetResult("ok");
+        Afirmar.Igual(409, ((Respuesta)(await repetido)!).Estado, "PAG-009 PAG-010");
+        Afirmar.Igual(200, ((Respuesta)(await primero)!).Estado, "PAG-009");
+    }
 }
