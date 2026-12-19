@@ -93,3 +93,54 @@ conexiones, y mucho más que lo que cuesta atenderlas. En Windows no hay `ps`, y
 | `HTTP-030` | `GET /descarga` leído a 512 KiB/s durante 5 s, y después deprisa | la conexión se cierra, pasado al menos un plazo, sin que lleguen los 32 MiB; una respuesta parada con la conexión abierta no vale |
 | `HTTP-031` | arrancar sin argumentos con `PUERTO` a `abc`, `0`, `65536`, `-1`, vacío y un puerto libre con `+` delante, con un espacio delante, con uno detrás y en dígitos árabes; y con ese puerto bien escrito | los nueve terminan con error y un mensaje que nombra `PUERTO`; el bueno escucha en `127.0.0.1` |
 | `HTTP-032` | con un plazo de 10 s, un `GET /` y, por la misma conexión, la mitad de un cuerpo a `/eco`; `SIGTERM` y, cuando deja de aceptar o a los 5 s, la otra mitad | la conexión nueva se rechaza, el eco vuelve entero y el proceso sale con 0 |
+
+## Los pagos: `pagos.py`
+
+28 vectores para [`spec/pagos.md`](../pagos.md): avisos firmados (`PAG-001` a `PAG-016`) e
+idempotencia (`PAG-017` a `PAG-024`). Se conecta a un servidor que ya corre, como `correr.py`:
+
+```bash
+python3 spec/banco/pagos.py 127.0.0.1 8777
+```
+
+**Todavía no ha juzgado a ninguna implementación,** porque ninguna tiene pagos. `./cero verificar`
+lo muestra como «n/a». El juez se escribió con el contrato y se probó contra un servidor simulado
+de unas cien líneas que no está en el repositorio: con él dio 28 de 28, y con tres defectos puestos
+a propósito —tolerancia sin límite, sin memoria de avisos vistos y sin 409— dio 23 de 28.
+
+El servidor de conformidad tiene que ofrecer, además de lo de arriba, estas rutas, con CSRF activo
+y `/pagos/cobro` eximida de él:
+
+| Ruta | Verbo | Qué tiene que hacer |
+|---|---|---|
+| `/pagos/aviso` | POST | aviso con el secreto `cero-conformidad-pagos-no-es-un-secreto` y la tolerancia y el tope por defecto. La acción lee el JSON; si `tipo` es `falla`, falla; si no, suma uno a `avisos` y devuelve `{"id": <id del evento>}` |
+| `/pagos/cobro` | POST | con `idempotente()` activo en el servidor. Lee `{"monto", "espera", "falla"}`, suma uno a `cobros`, espera `espera` ms si viene, falla si `falla` es verdadero y si no devuelve `{"cobro": <cobros>, "monto": <monto>}` |
+| `/pagos/cuenta` | GET | `{"avisos": <n>, "cobros": <n>}` |
+
+El secreto es público a propósito: solo firma avisos de prueba. Las claves y los eventos llevan un
+UUID nuevo en cada corrida, así que el juez puede repetirse contra el mismo proceso sin chocar con
+lo que guardó la anterior.
+
+| Vector | Lo que se manda | Lo que se espera |
+|---|---|---|
+| `PAG-001` | un aviso firmado ahora | 200 con su `id`, y `avisos` sube uno |
+| `PAG-002` | JSON con espacios, tabuladores, otro orden y escapes `\u`, firmado tal cual | 200 |
+| `PAG-003` | el aviso en dos trozos | 200 |
+| `PAG-004` | sin `Firma`; `basura`, sin `t`, sin `v1`, solo `v0`, `t` con letras o con `+`, dos cabeceras | 400, y `avisos` no cambia |
+| `PAG-005` | firma al azar, con otro secreto, con otra `t`, y un octeto del cuerpo cambiado | 401 con `WWW-Authenticate: Firma` |
+| `PAG-006` | un `v1` malo, un `v0` y un `v1` bueno | 200 |
+| `PAG-008` | `t` de hace 600 s y de dentro de 600 s, bien firmadas; y a ±240 s | 401 las dos primeras, 200 las otras |
+| `PAG-009` | el mismo aviso dos veces | 2xx las dos, y `avisos` sube uno |
+| `PAG-011` | 1 MiB y algo de cuerpo; y solo un `Content-Length` de 1 MiB + 1 | 413, el segundo en menos de 4 s |
+| `PAG-012` | un cuerpo que no es JSON, bien firmado | 400 |
+| `PAG-013` | un aviso cuya acción falla, dos veces | 500 las dos: el fallo no queda como visto |
+| `PAG-014` | un aviso sin token CSRF | 200 y ningún `Set-Cookie` |
+| `PAG-016` | dos 401, por firma y por tiempo | ninguno contiene la firma esperada ni el secreto, y dicen lo mismo |
+| `PAG-017` | `GET /pagos/cuenta` con una clave inválida | 200 |
+| `PAG-018` | dos cobros sin clave | 200 y `cobros` sube dos |
+| `PAG-019` | clave vacía, de 256, con espacio, con `ñ`, con `/` y dos cabeceras; y una de 255 | 400 las seis, 200 la última; entre comillas y sin ellas, la misma |
+| `PAG-020` | la misma clave y el mismo cuerpo | el mismo estado y cuerpo, `Idempotent-Replayed: true` solo en la segunda, y `cobros` sube uno |
+| `PAG-021` | la misma clave con otro monto, y otra vez con el original | 422, y después la respuesta original |
+| `PAG-022` | un cobro que espera 1,5 s y, a los 0,4 s, otro con la misma clave | 409 el de en medio; al terminar, la repetición |
+| `PAG-023` | la misma clave con otro `Authorization` | otra operación: `cobros` sube dos |
+| `PAG-024` | un cobro que falla, dos veces con la misma clave; y un JSON roto antes de uno bueno | 500 y 500 con la acción dos veces; 400 y después 200 |

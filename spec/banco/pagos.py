@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import socket
+import sys
+import threading
+import time
+import uuid
+
+SECRETO = b"cero-conformidad-pagos-no-es-un-secreto"
+TOLERANCIA = 300
+TOPE_AVISO = 1 << 20
+AVISO = "/pagos/aviso"
+COBRO = "/pagos/cobro"
+CUENTA = "/pagos/cuenta"
+
+HOST = "127.0.0.1"
+PUERTO = 8777
+
+
+def leer_todo(s: socket.socket) -> bytes:
+    datos = b""
+    while True:
+        try:
+            trozo = s.recv(65536)
+        except socket.timeout:
+            break
+        except OSError:
+            break
+        if not trozo:
+            break
+        datos += trozo
+    return datos
+
+
+def sin_trozos(cuerpo: bytes) -> bytes:
+    salida = b""
+    while cuerpo:
+        linea, _, resto = cuerpo.partition(b"\r\n")
+        largo = int(linea.split(b";")[0] or b"0", 16)
+        if largo == 0:
+            break
+        salida += resto[:largo]
+        cuerpo = resto[largo + 2:]
+    return salida
+
+
+def pedir(metodo: str, camino: str, cabeceras: list[tuple[str, str]] = (), cuerpo: bytes = b"",
+          trozos: bool = False, plazo: float = 10):
+    cabeza = f"{metodo} {camino} HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n"
+    for nombre, valor in cabeceras:
+        cabeza += f"{nombre}: {valor}\r\n"
+    if trozos:
+        cabeza += "Transfer-Encoding: chunked\r\n\r\n"
+        mitad = len(cuerpo) // 2
+        envio = b"".join(f"{len(p):x}\r\n".encode() + p + b"\r\n" for p in (cuerpo[:mitad], cuerpo[mitad:]) if p)
+        envio += b"0\r\n\r\n"
+    elif metodo in ("POST", "PATCH", "PUT") or cuerpo:
+        cabeza += f"Content-Length: {len(cuerpo)}\r\n\r\n"
+        envio = cuerpo
+    else:
+        cabeza += "\r\n"
+        envio = b""
+    with socket.create_connection((HOST, PUERTO), timeout=plazo) as s:
+        try:
+            s.sendall(cabeza.encode("latin-1") + envio)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return respuesta(leer_todo(s))
+
+
+def respuesta(datos: bytes):
+    cabeza, _, cuerpo = datos.partition(b"\r\n\r\n")
+    lineas = cabeza.decode("latin-1").split("\r\n")
+    partes = lineas[0].split(" ")
+    estado = int(partes[1]) if len(partes) > 1 and partes[1].isdigit() else 0
+    vistas: dict[str, list[str]] = {}
+    for linea in lineas[1:]:
+        nombre, _, valor = linea.partition(":")
+        vistas.setdefault(nombre.strip().lower(), []).append(valor.strip())
+    if "chunked" in ",".join(vistas.get("transfer-encoding", [])).lower():
+        cuerpo = sin_trozos(cuerpo)
+    return estado, vistas, cuerpo
+
+
+def firma(t: int, cuerpo: bytes, secreto: bytes = SECRETO) -> str:
+    return hmac.new(secreto, str(t).encode() + b"." + cuerpo, hashlib.sha256).hexdigest()
+
+
+def evento(tipo: str = "pago.aprobado") -> bytes:
+    return json.dumps({"id": "evt_" + uuid.uuid4().hex, "tipo": tipo}).encode()
+
+
+def avisar(cuerpo: bytes, cabecera: str | None = None, t: int | None = None, trozos: bool = False,
+           extra: list[tuple[str, str]] = ()):
+    t = int(time.time()) if t is None else t
+    valor = f"t={t},v1={firma(t, cuerpo)}" if cabecera is None else cabecera
+    cabeceras = [("Content-Type", "application/json"), ("Firma", valor), *extra]
+    return pedir("POST", AVISO, cabeceras, cuerpo, trozos)
+
+
+def cuenta() -> tuple[int, int]:
+    estado, _, cuerpo = pedir("GET", CUENTA)
+    if estado != 200:
+        raise ConnectionError(f"GET {CUENTA} dio {estado}")
+    datos = json.loads(cuerpo)
+    return datos["avisos"], datos["cobros"]
+
+
+def avisos() -> int:
+    return cuenta()[0]
+
+
+def cobros() -> int:
+    return cuenta()[1]
+
+
+def id_de(cuerpo: bytes) -> str:
+    return json.loads(cuerpo)["id"]
+
+
+def aviso_legitimo():
+    cuerpo = evento()
+    antes = avisos()
+    estado, _, vuelta = avisar(cuerpo)
+    despues = avisos()
+    ok = estado == 200 and json.loads(vuelta or b"{}").get("id") == id_de(cuerpo) and despues == antes + 1
+    return ok, f"estado {estado}, avisos {antes} → {despues}"
+
+
+def cuerpo_crudo():
+    marca = "evt_" + uuid.uuid4().hex
+    cuerpo = ('{\n  "tipo" : "pago.aprobado",\n\t"nota":"cami\\u00f3n \\/ caf\\u00e9",   "id":"' + marca + '"  }\n').encode()
+    estado, _, vuelta = avisar(cuerpo)
+    return estado == 200 and json.loads(vuelta or b"{}").get("id") == marca, f"estado {estado}"
+
+
+def por_trozos():
+    cuerpo = evento()
+    estado, _, _ = avisar(cuerpo, trozos=True)
+    return estado == 200, f"estado {estado}"
+
+
+def rechazos(casos: list[tuple[str, tuple]], esperado: int):
+    antes = avisos()
+    vistos = []
+    for nombre, (cuerpo, cabecera, t) in casos:
+        estado, _, _ = avisar(cuerpo, cabecera, t)
+        vistos.append(f"{nombre} {estado}")
+    despues = avisos()
+    ok = all(v.endswith(f" {esperado}") for v in vistos) and despues == antes
+    return ok, ", ".join(vistos) + f"; avisos {antes} → {despues}"
+
+
+def firma_ausente():
+    cuerpo = evento()
+    antes = avisos()
+    estado, _, _ = pedir("POST", AVISO, [("Content-Type", "application/json")], cuerpo)
+    despues = avisos()
+    return estado == 400 and despues == antes, f"estado {estado}, avisos {antes} → {despues}"
+
+
+def firma_ilegible():
+    cuerpo = evento()
+    t = int(time.time())
+    buena = firma(t, cuerpo)
+    casos = [
+        ("basura", (cuerpo, "basura", None)),
+        ("sin t", (cuerpo, f"v1={buena}", None)),
+        ("sin v1", (cuerpo, f"t={t}", None)),
+        ("solo v0", (cuerpo, f"t={t},v0={buena}", None)),
+        ("t con letras", (cuerpo, f"t={t}a,v1={buena}", None)),
+        ("t con signo", (cuerpo, f"t=+{t},v1={buena}", None)),
+    ]
+    ok, detalle = rechazos(casos, 400)
+    antes = avisos()
+    valor = f"t={t},v1={buena}"
+    estado, _, _ = pedir("POST", AVISO, [("Content-Type", "application/json"), ("Firma", valor), ("Firma", valor)], cuerpo)
+    despues = avisos()
+    return ok and estado == 400 and despues == antes, detalle + f"; dos cabeceras {estado}"
+
+
+def firma_mala():
+    cuerpo = evento()
+    t = int(time.time())
+    estado, cabeceras, _ = avisar(cuerpo, f"t={t},v1={uuid.uuid4().hex * 2}")
+    reto = cabeceras.get("www-authenticate", [""])[0]
+    ok, detalle = rechazos([("otro secreto", (cuerpo, f"t={t},v1={firma(t, cuerpo, b'otro-secreto-de-16-octetos')}", None)),
+                            ("otra t", (cuerpo, f"t={t},v1={firma(t - 1, cuerpo)}", None))], 401)
+    return ok and estado == 401 and reto.split(" ")[0].lower() == "firma", f"al azar {estado}, WWW-Authenticate {reto!r}; {detalle}"
+
+
+def cuerpo_alterado():
+    cuerpo = evento()
+    t = int(time.time())
+    valor = f"t={t},v1={firma(t, cuerpo)}"
+    alterado = cuerpo.replace(b"aprobado", b"aprobadO")
+    return rechazos([("un octeto", (alterado, valor, None))], 401)
+
+
+def varias_firmas():
+    cuerpo = evento()
+    t = int(time.time())
+    valor = f"t={t},v1={'0' * 64},v0={firma(t, cuerpo)},v1={firma(t, cuerpo)}"
+    estado, _, _ = avisar(cuerpo, valor)
+    return estado == 200, f"estado {estado}"
+
+
+def vieja():
+    cuerpo = evento()
+    t = int(time.time()) - 2 * TOLERANCIA
+    return rechazos([("hace 600 s", (cuerpo, f"t={t},v1={firma(t, cuerpo)}", None))], 401)
+
+
+def futura():
+    cuerpo = evento()
+    t = int(time.time()) + 2 * TOLERANCIA
+    return rechazos([("dentro de 600 s", (cuerpo, f"t={t},v1={firma(t, cuerpo)}", None))], 401)
+
+
+def dentro_de_tolerancia():
+    vistos = []
+    for desvio in (-(TOLERANCIA - 60), TOLERANCIA - 60):
+        cuerpo = evento()
+        estado, _, _ = avisar(cuerpo, t=int(time.time()) + desvio)
+        vistos.append(estado)
+    return vistos == [200, 200], f"−240 s {vistos[0]}, +240 s {vistos[1]}"
+
+
+def repeticion():
+    cuerpo = evento()
+    t = int(time.time())
+    antes = avisos()
+    primero, _, _ = avisar(cuerpo, t=t)
+    segundo, _, _ = avisar(cuerpo, t=t)
+    despues = avisos()
+    ok = primero == 200 and 200 <= segundo < 300 and despues == antes + 1
+    return ok, f"{primero} y {segundo}, avisos {antes} → {despues}"
+
+
+def cuerpo_grande():
+    relleno = b'{"id":"evt_grande","tipo":"pago.aprobado","relleno":"' + b"a" * TOPE_AVISO + b'"}'
+    estado, _, _ = avisar(relleno)
+    return estado == 413, f"{len(relleno)} octetos: estado {estado}"
+
+
+def anunciado_grande():
+    t = int(time.time())
+    cabeza = (f"POST {AVISO} HTTP/1.1\r\nHost: {HOST}\r\nContent-Type: application/json\r\n"
+              f"Firma: t={t},v1={'0' * 64}\r\nContent-Length: {TOPE_AVISO + 1}\r\n\r\n")
+    inicio = time.monotonic()
+    with socket.create_connection((HOST, PUERTO), timeout=5) as s:
+        s.sendall(cabeza.encode())
+        estado, _, _ = respuesta(leer_todo(s))
+    tardo = time.monotonic() - inicio
+    return estado == 413 and tardo < 4, f"estado {estado} en {tardo:.1f} s, sin mandar el cuerpo"
+
+
+def firmado_no_json():
+    return rechazos([("no es JSON", (b"tipo=pago.aprobado&id=1", None, None))], 400)
+
+
+def fallo_y_reintento():
+    cuerpo = evento("falla")
+    t = int(time.time())
+    primero, _, _ = avisar(cuerpo, t=t)
+    segundo, _, _ = avisar(cuerpo, t=t)
+    return primero == 500 and segundo == 500, f"{primero} y, al reintentar, {segundo}"
+
+
+def sin_csrf():
+    estado, cabeceras, _ = avisar(evento())
+    galletas = cabeceras.get("set-cookie", [])
+    return estado == 200 and not galletas, f"estado {estado}, Set-Cookie {galletas or 'ninguna'}"
+
+
+def sin_pistas():
+    cuerpo = evento()
+    t = int(time.time())
+    esperada = firma(t, cuerpo)
+    cuerpos = []
+    for valor in (f"t={t},v1={'0' * 64}", f"t={t - 2 * TOLERANCIA},v1={firma(t - 2 * TOLERANCIA, cuerpo)}"):
+        estado, cabeceras, vuelta = avisar(cuerpo, valor)
+        todo = vuelta + json.dumps(cabeceras).encode()
+        if estado != 401 or esperada.encode() in todo or SECRETO in todo:
+            return False, f"estado {estado}, cuerpo {vuelta[:80]!r}"
+        cuerpos.append(vuelta)
+    return cuerpos[0] == cuerpos[1], f"los dos 401 dicen {cuerpos[0][:60]!r}" + ("" if cuerpos[0] == cuerpos[1] else f" y {cuerpos[1][:60]!r}")
+
+
+def cobrar(clave: str | None, cuerpo: dict | bytes, identidad: str = "Bearer cero-a", metodo: str = "POST"):
+    cabeceras = [("Content-Type", "application/json"), ("Authorization", identidad)]
+    if clave is not None:
+        cabeceras.append(("Idempotency-Key", clave))
+    datos = cuerpo if isinstance(cuerpo, bytes) else json.dumps(cuerpo).encode()
+    return pedir(metodo, COBRO, cabeceras, datos)
+
+
+def clave() -> str:
+    return "cero-" + uuid.uuid4().hex
+
+
+def metodo_seguro():
+    estado, _, _ = pedir("GET", CUENTA, [("Idempotency-Key", "no vale: tiene espacios")])
+    return estado == 200, f"GET con una clave inválida: {estado}"
+
+
+def sin_clave():
+    antes = cobros()
+    a, _, _ = cobrar(None, {"monto": 10})
+    b, _, _ = cobrar(None, {"monto": 10})
+    despues = cobros()
+    return a == 200 and b == 200 and despues == antes + 2, f"{a} y {b}, cobros {antes} → {despues}"
+
+
+def clave_mala():
+    antes = cobros()
+    vistos = []
+    for nombre, valor in (("vacía", ""), ("256 caracteres", "a" * 256), ("con espacio", "a b"),
+                          ("con ñ", "añ".encode().decode("latin-1")), ("con barra", "a/b")):
+        estado, _, _ = cobrar(valor, {"monto": 10})
+        vistos.append(f"{nombre} {estado}")
+    estado, _, _ = pedir("POST", COBRO, [("Content-Type", "application/json"), ("Idempotency-Key", clave()),
+                                         ("Idempotency-Key", clave())], b'{"monto":10}')
+    vistos.append(f"dos cabeceras {estado}")
+    largo, _, _ = cobrar("b" * 255, {"monto": 10, "nota": uuid.uuid4().hex})
+    despues = cobros()
+    ok = all(v.endswith(" 400") for v in vistos) and largo == 200 and despues == antes + 1
+    return ok, ", ".join(vistos) + f", 255 caracteres {largo}; cobros {antes} → {despues}"
+
+
+def clave_entre_comillas():
+    k = clave()
+    cuerpo = {"monto": 15}
+    a, _, primera = cobrar(f'"{k}"', cuerpo)
+    b, cabeceras, segunda = cobrar(k, cuerpo)
+    repetida = cabeceras.get("idempotent-replayed", [""])[0]
+    return a == 200 and b == 200 and primera == segunda and repetida == "true", f"{a} y {b}, Idempotent-Replayed {repetida!r}"
+
+
+def repeticion_idempotente():
+    k = clave()
+    cuerpo = {"monto": 20}
+    antes = cobros()
+    a, ca, primera = cobrar(k, cuerpo)
+    b, cb, segunda = cobrar(k, cuerpo)
+    despues = cobros()
+    ok = (a == b == 200 and primera == segunda and ca.get("content-type") == cb.get("content-type")
+          and "idempotent-replayed" not in ca and cb.get("idempotent-replayed") == ["true"] and despues == antes + 1)
+    return ok, f"{a} y {b}, cuerpos {'iguales' if primera == segunda else 'distintos'}, cobros {antes} → {despues}"
+
+
+def otro_cuerpo():
+    k = clave()
+    a, _, primera = cobrar(k, {"monto": 30})
+    antes = cobros()
+    b, _, _ = cobrar(k, {"monto": 31})
+    c, _, tercera = cobrar(k, {"monto": 30})
+    despues = cobros()
+    ok = a == 200 and b == 422 and c == 200 and tercera == primera and despues == antes
+    return ok, f"original {a}, otro cuerpo {b}, original otra vez {c}; cobros {antes} → {despues}"
+
+
+def concurrente():
+    k = clave()
+    cuerpo = {"monto": 40, "espera": 1500}
+    primera = {}
+    hilo = threading.Thread(target=lambda: primera.setdefault("r", cobrar(k, cuerpo)))
+    hilo.start()
+    time.sleep(0.4)
+    durante, _, _ = cobrar(k, cuerpo)
+    hilo.join(10)
+    a, _, cuerpo_a = primera.get("r", (0, {}, b""))
+    despues, cabeceras, cuerpo_b = cobrar(k, cuerpo)
+    ok = a == 200 and durante == 409 and despues == 200 and cuerpo_a == cuerpo_b and cabeceras.get("idempotent-replayed") == ["true"]
+    return ok, f"primera {a}, durante {durante}, después {despues}"
+
+
+def otra_identidad():
+    k = clave()
+    cuerpo = {"monto": 50}
+    antes = cobros()
+    a, _, primera = cobrar(k, cuerpo, "Bearer cero-a")
+    b, cb, segunda = cobrar(k, cuerpo, "Bearer cero-b")
+    despues = cobros()
+    ok = a == b == 200 and primera != segunda and "idempotent-replayed" not in cb and despues == antes + 2
+    return ok, f"{a} y {b}, cobros {antes} → {despues}"
+
+
+def falla_libera():
+    k = clave()
+    cuerpo = {"monto": 60, "falla": True}
+    antes = cobros()
+    a, _, _ = cobrar(k, cuerpo)
+    b, _, _ = cobrar(k, cuerpo)
+    despues = cobros()
+    return a == 500 and b == 500 and despues == antes + 2, f"{a} y {b}, cobros {antes} → {despues}"
+
+
+def rechazo_no_gasta():
+    k = clave()
+    a, _, _ = cobrar(k, b"{no es json")
+    antes = cobros()
+    b, _, _ = cobrar(k, {"monto": 70})
+    despues = cobros()
+    return a == 400 and b == 200 and despues == antes + 1, f"JSON roto {a}, después {b}; cobros {antes} → {despues}"
+
+
+VECTORES = [
+    ("PAG-001", "un aviso firmado y vigente ejecuta la acción una vez", aviso_legitimo),
+    ("PAG-002", "la firma es sobre el cuerpo crudo, no sobre el JSON reescrito", cuerpo_crudo),
+    ("PAG-003", "un aviso en trozos verifica igual", por_trozos),
+    ("PAG-004", "sin cabecera de firma: 400", firma_ausente),
+    ("PAG-004", "cabecera ilegible o repetida: 400", firma_ilegible),
+    ("PAG-005", "firma que no coincide: 401 con WWW-Authenticate", firma_mala),
+    ("PAG-005", "un octeto cambiado en el cuerpo: 401", cuerpo_alterado),
+    ("PAG-006", "varios v1: basta uno; v0 no cuenta", varias_firmas),
+    ("PAG-008", "marca de tiempo vieja: 401", vieja),
+    ("PAG-008", "marca de tiempo futura: 401", futura),
+    ("PAG-008", "dentro de la tolerancia pasa", dentro_de_tolerancia),
+    ("PAG-009", "el mismo aviso dos veces: 2xx y la acción una sola vez", repeticion),
+    ("PAG-011", "cuerpo de más de 1 MiB: 413", cuerpo_grande),
+    ("PAG-011", "Content-Length de más de 1 MiB: 413 sin esperar el cuerpo", anunciado_grande),
+    ("PAG-012", "firmado pero no JSON: 400", firmado_no_json),
+    ("PAG-013", "la acción falla: 500, y el reintento vuelve a ejecutarla", fallo_y_reintento),
+    ("PAG-014", "sin token CSRF y sin Set-Cookie", sin_csrf),
+    ("PAG-016", "los 401 no dan pistas y dicen lo mismo", sin_pistas),
+    ("PAG-017", "en GET la clave se ignora", metodo_seguro),
+    ("PAG-018", "sin clave, la acción corre cada vez", sin_clave),
+    ("PAG-019", "clave vacía, larga, con otros caracteres o repetida: 400", clave_mala),
+    ("PAG-019", "entre comillas es la misma clave", clave_entre_comillas),
+    ("PAG-020", "misma clave y mismo cuerpo: la respuesta guardada", repeticion_idempotente),
+    ("PAG-021", "misma clave y otro cuerpo: 422 sin tocar lo guardado", otro_cuerpo),
+    ("PAG-022", "misma clave en curso: 409", concurrente),
+    ("PAG-023", "misma clave desde otra identidad: otra operación", otra_identidad),
+    ("PAG-024", "un 500 libera la clave", falla_libera),
+    ("PAG-024", "un rechazo antes de la acción no gasta la clave", rechazo_no_gasta),
+]
+
+
+def main() -> int:
+    global HOST, PUERTO
+    HOST = sys.argv[1] if len(sys.argv) > 1 else HOST
+    PUERTO = int(sys.argv[2]) if len(sys.argv) > 2 else PUERTO
+    fallos = 0
+    for req, desc, vector in VECTORES:
+        try:
+            ok, detalle = vector()
+        except (OSError, ConnectionError, ValueError, KeyError) as fallo:
+            ok, detalle = False, f"{fallo.__class__.__name__}: {fallo}"
+        print(f'  {"ok  " if ok else "FALLA"} {req:<9} {desc}')
+        print(f"        {detalle}")
+        fallos += not ok
+    print(f"\n{len(VECTORES)} vectores · {len(VECTORES) - fallos} pasan · {fallos} fallan")
+    return 1 if fallos else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
