@@ -90,6 +90,8 @@ public sealed class Servidor : IDisposable
     {
         if (peticion.Destino == "*")
             return Respuesta.Vacia(200).Con("Allow", string.Join(", ", Http1.Metodos));
+        if (!peticion.Camino.StartsWith('/') || peticion.Camino.Contains("//"))
+            return Respuesta.Texto("camino mal formado", 400);
         var resultado = router.Resolver(peticion.Verbo, peticion.Camino);
         if (resultado is NoEncontrado)
             return Respuesta.Texto("no encontrado", 404);

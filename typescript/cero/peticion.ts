@@ -31,7 +31,9 @@ function partir(verbo: string, destino: string): [string, string] {
   if (!destino.startsWith("/")) throw new Rechazo(400, "destino mal formado")
   const [sinFragmento = ""] = destino.split("#")
   const corte = sinFragmento.indexOf("?")
-  return corte < 0 ? [sinFragmento, ""] : [sinFragmento.slice(0, corte), sinFragmento.slice(corte + 1)]
+  const camino = corte < 0 ? sinFragmento : sinFragmento.slice(0, corte)
+  if (camino.includes("//")) throw new Rechazo(400, "camino mal formado")
+  return [camino, corte < 0 ? "" : sinFragmento.slice(corte + 1)]
 }
 
 export class Peticion {

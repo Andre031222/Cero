@@ -337,3 +337,17 @@ test("HTTP-030 con Connection: close la última porción llega aunque el cliente
     assert.deepEqual(faltan.filter((n) => n), [])
   }, { espera: 10_000 })
 })
+
+test("RUT-038 un camino con barras de más no esquiva un guardia", async () => {
+  const guardia = (p: Peticion) => (p.camino.startsWith("/admin") ? texto("prohibido", 403) : "hola")
+  await conServidor((s) => s.get("/*", guardia), async (p) => {
+    for (const [linea, estado] of [
+      ["GET /admin", 403], ["GET /admin/", 403], ["GET //admin", 400], ["GET /libre//admin", 400],
+      ["GET admin", 400], ["GET http://x//admin", 400], ["GET /libre/", 200], ["GET /libre?a=//b", 200],
+      ["OPTIONS *", 200],
+    ] as const) {
+      assert.equal((await pedir(p, `${linea} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)).estado, estado, linea)
+    }
+  })
+  assert.throws(() => new Peticion("GET", "//admin"), { estado: 400 })
+})

@@ -716,3 +716,31 @@ func TestUnEstadoFueraDeRangoDa500(t *testing.T) {
 		t.Fatalf("599: visto %d", v.estado)
 	}
 }
+
+func TestRUT_038_UnCaminoConBarrasDeMasNoEsquivaUnGuardia(t *testing.T) {
+	direccion := arrancar(t, Servidor().Get("/*", func(p *Peticion) any {
+		if strings.HasPrefix(p.Camino(), "/admin") {
+			return Falla(403, "prohibido")
+		}
+		return "hola"
+	}))
+	casos := []struct {
+		linea  string
+		estado int
+	}{
+		{"GET /admin", 403},
+		{"GET /admin/", 403},
+		{"GET //admin", 400},
+		{"GET /libre//admin", 400},
+		{"GET admin", 400},
+		{"GET http://x//admin", 400},
+		{"GET /libre/", 200},
+		{"GET /libre?a=//b", 200},
+		{"OPTIONS *", 200},
+	}
+	for _, c := range casos {
+		if v := pedir(t, direccion, c.linea+" HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); v.estado != c.estado {
+			t.Errorf("%s: visto %d, se esperaba %d", c.linea, v.estado, c.estado)
+		}
+	}
+}

@@ -25,6 +25,22 @@ public static class Protocolo
         await Estado(400, "GET * HTTP/1.1\r\nHost: x\r\n\r\n");
     }
 
+    public static async Task Rut_038_un_camino_con_barras_de_mas_no_esquiva_un_guardia()
+    {
+        using var guardado = Banco.Nuevo(s => s.Get("/*", p => p.Camino.StartsWith("/admin") ? throw new Rechazo(403, "prohibido") : "hola"));
+        foreach (var (linea, esperado) in new[]
+                 {
+                     ("GET /admin", 403), ("GET /admin/", 403), ("GET //admin", 400), ("GET /libre//admin", 400),
+                     ("GET admin", 400), ("GET http://x//admin", 400), ("GET /libre/", 200), ("GET /libre?a=//b", 200),
+                     ("OPTIONS *", 200),
+                 })
+        {
+            var visto = await Cliente.Pedir(guardado.Puerto, $"{linea} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            Afirmar.Igual(esperado, visto.Estado, linea);
+        }
+        Afirmar.Igual(400, (await guardado.Responder(new Peticion("GET", "//admin"))).Estado, "Responder con //admin:");
+    }
+
     public static Task Http_004_sin_version() => Estado(400, "GET /eco\r\nHost: x\r\n\r\n");
 
     public static async Task Http_005_version_que_no_existe()
@@ -201,8 +217,6 @@ public static class Protocolo
     }
 
     public static Task Fragmento_en_el_destino_da_400() => Estado(400, "GET /eco#f HTTP/1.1\r\nHost: x\r\n\r\n");
-
-    public static Task Doble_barra_no_es_la_misma_ruta() => Estado(404, "GET //eco HTTP/1.1\r\nHost: x\r\n\r\n");
 
     public static async Task Cabeceras_de_respuesta_invalidas_dan_500()
     {

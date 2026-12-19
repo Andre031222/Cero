@@ -368,7 +368,11 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 		}
 		return Estado(400, "el destino * solo vale para OPTIONS")
 	}
-	resolucion := s.rutas.resolver(p.Metodo, p.Camino())
+	camino := p.Camino()
+	if !strings.HasPrefix(camino, "/") || strings.Contains(camino, "//") {
+		return Estado(400, "camino mal formado")
+	}
+	resolucion := s.rutas.resolver(p.Metodo, camino)
 	if resolucion.accion == nil {
 		if len(resolucion.permitidos) > 0 {
 			return Estado(405, "método no admitido").Con("Allow", strings.Join(resolucion.permitidos, ", "))
