@@ -15,6 +15,7 @@ public sealed class Servidor : IDisposable
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
     readonly Router router = new();
+    readonly HashSet<string> avisos = [];
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -51,6 +52,17 @@ public sealed class Servidor : IDisposable
     public Servidor Put(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("PUT", patron, accion);
     public Servidor Delete(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("DELETE", patron, accion);
     public Servidor Patch(string patron, Func<Peticion, Task<object?>?> accion) => Ruta("PATCH", patron, accion);
+
+    public Servidor Aviso(string camino, string secreto, Func<Peticion, Task<object?>?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null)
+    {
+        var aviso = new Aviso(secreto, accion, cabecera, tolerancia ?? TimeSpan.FromSeconds(300));
+        Ruta("POST", camino, aviso.Atender);
+        avisos.Add(camino);
+        return this;
+    }
+
+    public Servidor Aviso(string camino, string secreto, Func<Peticion, object?> accion, string cabecera = "Firma", TimeSpan? tolerancia = null) =>
+        Aviso(camino, secreto, p => Task.FromResult(accion(p)), cabecera, tolerancia);
 
     public Servidor Direccion(string ip)
     {
@@ -318,7 +330,8 @@ public sealed class Servidor : IDisposable
             peticion = await Http1.Cabecera(conexion);
             if (peticion is null)
                 return false;
-            var forma = Http1.Encuadre(peticion, limiteCuerpo);
+            var limite = Limite(peticion);
+            var forma = Http1.Encuadre(peticion, limite);
             conexion.Plazo(plazoCuerpo);
             var expect = peticion.Cabecera("expect");
             if (expect is not null)
@@ -328,7 +341,7 @@ public sealed class Servidor : IDisposable
                 if (peticion.Version == "HTTP/1.1" && forma != 0)
                     await conexion.Enviar(Continuar);
             }
-            peticion.Cuerpo = await Http1.Cuerpo(conexion, forma, limiteCuerpo);
+            peticion.Cuerpo = await Http1.Cuerpo(conexion, forma, limite);
         }
         catch (Rechazo rechazo)
         {
@@ -360,6 +373,11 @@ public sealed class Servidor : IDisposable
         await conexion.Enviar(cabeza, respuesta.LlevaCuerpo && !sinCuerpo ? respuesta.Cuerpo : default);
         return seguir;
     }
+
+    long Limite(Peticion peticion) =>
+        router.Resolver(peticion.Verbo, peticion.Camino) is Resuelto resuelto && avisos.Contains(resuelto.Patron)
+            ? Math.Min(limiteCuerpo, Cero.Aviso.Tope)
+            : limiteCuerpo;
 
     static bool Persistente(Peticion peticion)
     {
