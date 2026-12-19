@@ -24,6 +24,7 @@ son 27 archivos y 6 382 líneas en `cero/`; las pruebas, 24 archivos y 7 184 lí
 | h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-061` |
 | tls | HTTPS con TLS 1.2 y 1.3, h2 por ALPN y certificado que se cambia sin reiniciar | h2spec 146 de 146 sobre TLS · `SES-009` y `SEG-005` por el socket |
 | 6 | Estáticos con rangos y validadores, subidas `multipart/form-data` y gzip, en los dos protocolos | 31 pruebas · sin requisitos numerados todavía: ver [Estáticos, subidas y gzip](#estáticos-subidas-y-gzip) |
+| pagos | Avisos firmados con HMAC-SHA256 e idempotencia con `Idempotency-Key`, en memoria o en SQLite | 28 de 28 vectores de `pagos.py` · `PAG-001`–`PAG-030` |
 | 7 | WebSocket (RFC 6455), también sobre TLS, y eventos del servidor por HTTP/1.1 y HTTP/2, con una sola cola de salida | 182 de 182 casos al estilo Autobahn · sin requisitos numerados todavía |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*, y
@@ -335,6 +336,11 @@ ningún otro flujo ni ninguna otra conexión. Medido con `curl --http2-prior-kno
 acción que hace `sleep(1)` y un `GET /` por la misma conexión: el `GET /` tarda **1,00 s**.
 `H2-029` se cumple en el transporte —las respuestas salen entrelazadas por turnos, y una de 1 MiB no
 hace esperar a una de dos octetos pedida después—, no en la ejecución.
+
+La excepción es `esperar($segundos)`: cada acción corre en una `Fiber`, y `esperar` la suspende y
+devuelve el bucle a las demás conexiones y flujos hasta que pasa el tiempo. Fuera de una petición,
+por ejemplo en una prueba que llama a `$servidor->responder`, duerme sin más. `sleep`, una consulta
+o una llamada HTTP siguen bloqueando el bucle entero.
 
 ### Control de flujo
 
@@ -1177,6 +1183,50 @@ cuatro rondas:
 8,0 µs por petición sin cabeceras (`->cabeceras(null)`), 9,4 µs con las de por omisión y 11,2 µs con
 cabeceras, CORS y limitador.
 
+## Pagos
+
+`PAG-001`–`PAG-030`, en `pruebas/prueba_pagos.php`. El código está en `cero/Pagos.php`; el contrato,
+en [`spec/pagos.md`](../spec/pagos.md), y la guía, en [`docs/pagos.md`](../docs/pagos.md).
+
+```php
+servidor()
+    ->idempotente()
+    ->aviso('/pagos/aviso', (string) getenv('SECRETO_AVISOS'), function (Peticion $p) {
+        $evento = $p->json();
+        return ['id' => $evento->id];
+    })
+    ->post('/cobros', fn(Peticion $p) => cobrar($p->json()));
+```
+
+**`aviso($camino, $secreto, $accion)`** registra un `POST` que solo llega a la acción si la cabecera
+`Firma: t=<segundos>,v1=<hex>` trae un HMAC-SHA256 del secreto sobre `<t>.<cuerpo crudo>`, calculado
+con `hash_hmac` y comparado con `hash_equals` sobre los octetos. El orden es: tope (413, con 1 MiB por
+omisión y antes de leer el cuerpo si lo anuncia `Content-Length`), cabecera (400), tolerancia y firma
+(401 con `WWW-Authenticate: Firma` y el mismo cuerpo siempre), repetición (200 sin acción), JSON (400)
+y acción (2xx, o 500 si lanza o devuelve 5xx; el aviso no cuenta como visto). Un secreto de menos de
+16 octetos falla al registrar. La ruta queda fuera de `Csrf` sin nombrarla. Para otro proveedor con
+el mismo formato: `aviso('/stripe', $secreto, $accion, cabecera: 'Stripe-Signature', tolerancia: 300,
+tope: 1 << 20)`. Los avisos vistos se olvidan al salir de la tolerancia.
+
+**`idempotente($claves = new MemoriaDeClaves())`** vale para todo `POST` y `PATCH` que traiga
+`Idempotency-Key`. La clave se guarda por identidad (`Authorization` y la cookie de sesión) con la
+huella de la petición (método, camino con consulta y SHA-256 del cuerpo). La misma clave y huella
+recibe la primera respuesta con `Idempotent-Replayed: true`; otra huella, 422; en curso, 409. Se
+guarda toda respuesta menor que 500 durante 24 h; un 5xx o una excepción liberan la clave, y lo que
+se rechaza con `Rechazo` (JSON roto, validación, CSRF, límite) tampoco la gasta. Una respuesta de
+más de 1 MiB se entrega sin guardarse, se anota un `AVISO` en el registro sin la clave y la
+repetición recibe 409.
+
+| Almacén | Para qué |
+|---|---|
+| `MemoriaDeClaves(maximo: 100000, tope: 64 << 20)` | un proceso; lleno, 503 con `Retry-After`, sin olvidar claves vivas |
+| `TablaDeClaves($archivo, tabla: 'idempotencia')` | SQLite compartido entre procesos; «en curso» es un `INSERT OR IGNORE` dentro de `BEGIN IMMEDIATE` |
+
+El 409 de «en curso» funciona dentro del proceso porque la acción corre en una `Fiber`: mientras
+una acción espera con `esperar()`, otra conexión o otro flujo HTTP/2 con la misma clave recibe 409.
+`conforme.php` tiene CSRF encendido, con `/eco`, `/control` y `/pagos/cobro` exentas, y las rutas
+`/pagos/aviso`, `/pagos/cobro` y `/pagos/cuenta` que pide `spec/banco/pagos.py`: 28 de 28.
+
 ## Observabilidad
 
 `spec/observabilidad.md` pide salud, un log con niveles, métricas y un log de acceso
@@ -1714,9 +1764,10 @@ aparecen en `pruebas/`. `correr.php` trae también lo que comparten los archivos
 
 ```bash
 cd php
-php pruebas/correr.php                       # las 469 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
+php pruebas/correr.php                       # las 500 pruebas propias: unos 20 s, más con PostgreSQL y MySQL
 php conforme.php 8777 &                      # el servidor del banco
 python3 ../spec/banco/correr.py 127.0.0.1 8777
+python3 ../spec/banco/pagos.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py php conforme.php
 h2spec -h 127.0.0.1 -p 8777 --timeout 5
 ```

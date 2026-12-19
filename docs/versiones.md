@@ -214,6 +214,17 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 - **`regenerateId()` descarta el token CSRF**, también en servlet: quien lo vio antes de entrar no lo
   puede usar después. Tras el inicio de sesión hay que pedirlo otra vez con `Csrf.token(context)`.
 
+### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
+
+`servidor()->aviso($camino, $secreto, $accion)` y `->idempotente()`, en `php/cero/Pagos.php`, con
+el contrato de [`spec/pagos.md`](../spec/pagos.md). El almacén de claves es `MemoriaDeClaves` por
+omisión o `TablaDeClaves` sobre SQLite, como las sesiones. Cada acción corre ahora en una `Fiber`, y
+la función nueva `esperar($segundos)` suspende la acción sin parar el bucle: así una segunda
+petición con la misma clave, por otra conexión o por otro flujo HTTP/2, recibe 409 mientras la
+primera sigue. `conforme.php` enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas. Medido:
+`pagos.py` 28 de 28, `correr.py` 27 de 27, `ataques.py` 21 de 21, h2spec 145 de 146 como antes, y
+500 pruebas propias que citan los 30 `PAG`.
+
 ### `RUT-038`: `//admin` no esquiva un guardia sobre `/admin`
 
 Requisito nuevo en [`spec/ruteo.md`](../spec/ruteo.md): un camino que no empieza por `/` o que tiene
