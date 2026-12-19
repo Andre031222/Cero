@@ -212,7 +212,7 @@ final class IncomingRequest implements Request {
 
     @Override
     public InputStream body() {
-        return body;
+        return cachedBody == null ? body : new ByteArrayInputStream(cachedBody);
     }
 
     @Override

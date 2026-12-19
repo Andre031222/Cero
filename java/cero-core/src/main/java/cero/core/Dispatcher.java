@@ -35,8 +35,8 @@ final class Dispatcher implements Handler {
 
     Dispatcher(Router router, Registry registry, List<Middleware> middleware,
                Authenticator authenticator, Messages messages,
-               Handler fallback, Idempotencia idempotencia) {
-        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia);
+               Handler fallback, Idempotencia idempotencia, long plazoMillis) {
+        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia, plazoMillis, this::recuperado);
         this.messages = messages;
         this.fallback = fallback;
         this.router = router;
@@ -82,8 +82,8 @@ final class Dispatcher implements Handler {
                 fallback.handle(ctx.request(), ctx.response());
                 return null;
             }
-            Object outcome = idempotente == null ? invoke(ctx.route(), ctx)
-                    : idempotente.atender(ctx, contexto -> invoke(contexto.route(), contexto));
+            Endpoint accion = preparar(ctx.route(), ctx);
+            Object outcome = idempotente == null ? accion.handle(ctx) : idempotente.atender(ctx, accion);
             render(outcome, ctx);
             return outcome;
         };
@@ -96,21 +96,24 @@ final class Dispatcher implements Handler {
         return built;
     }
 
-    private Object invoke(RouteEntry route, Context context) throws Exception {
+    private Endpoint preparar(RouteEntry route, Context context) {
         if (route.isLambda()) {
-            return route.endpoint().handle(context);
+            return route.endpoint();
         }
         authorize(route, context);
         Object controller = controllers.computeIfAbsent(route.controller(), registry::create);
-        try {
-            return route.action().invoke(controller, Binder.argumentos(route.plan(), context));
-        } catch (InvocationTargetException wrapped) {
-            Throwable cause = wrapped.getCause();
-            if (cause instanceof Exception failure) {
-                throw failure;
+        Object[] argumentos = Binder.argumentos(route.plan(), context);
+        return contexto -> {
+            try {
+                return route.action().invoke(controller, argumentos);
+            } catch (InvocationTargetException wrapped) {
+                Throwable cause = wrapped.getCause();
+                if (cause instanceof Exception failure) {
+                    throw failure;
+                }
+                throw new IllegalStateException(cause);
             }
-            throw new IllegalStateException(cause);
-        }
+        };
     }
 
     private void authorize(RouteEntry route, Context context) {
@@ -166,16 +169,14 @@ final class Dispatcher implements Handler {
         if (context.response().committed()) {
             return;
         }
-        for (Recovery recovery : recoveries) {
-            if (recovery.type().isInstance(failure)) {
-                try {
-                    Object controller = controllers.computeIfAbsent(recovery.controller(), registry::create);
-                    recovery.action().setAccessible(true);
-                    render(recovery.action().invoke(controller, recoveryArguments(recovery, failure, context)),
-                            context);
+        Result recuperado = recuperado(failure, context);
+        if (recuperado != null) {
+            try {
+                render(recuperado, context);
+                return;
+            } catch (Exception ignored) {
+                if (context.response().committed()) {
                     return;
-                } catch (Exception ignored) {
-                    break;
                 }
             }
         }
@@ -185,6 +186,21 @@ final class Dispatcher implements Handler {
             context.response().send(error(failure, status, context.path()));
         } catch (RuntimeException ignored) {
         }
+    }
+
+    Result recuperado(Throwable failure, Context context) {
+        for (Recovery recovery : recoveries) {
+            if (recovery.type().isInstance(failure)) {
+                try {
+                    Object controller = controllers.computeIfAbsent(recovery.controller(), registry::create);
+                    recovery.action().setAccessible(true);
+                    return asResult(recovery.action().invoke(controller, recoveryArguments(recovery, failure, context)));
+                } catch (Exception ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     static String error(Throwable failure, int status, String path) {

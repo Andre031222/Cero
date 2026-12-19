@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.function.BiFunction;
 
 final class Idempotente {
 
@@ -17,12 +18,16 @@ final class Idempotente {
     private static final Log LOG = Log.of(Idempotente.class);
 
     private final Idempotencia almacen;
+    private final long plazoMillis;
+    private final BiFunction<Throwable, Context, Result> recuperar;
 
-    Idempotente(Idempotencia almacen) {
+    Idempotente(Idempotencia almacen, long plazoMillis, BiFunction<Throwable, Context, Result> recuperar) {
         if (almacen == null) {
             throw new IllegalArgumentException("idempotente() necesita un almacén");
         }
         this.almacen = almacen;
+        this.plazoMillis = plazoMillis;
+        this.recuperar = recuperar;
     }
 
     Object atender(Context contexto, Endpoint accion) throws Exception {
@@ -40,14 +45,15 @@ final class Idempotente {
             throw new HttpException(400, "Idempotency-Key no válida");
         }
         String cola = contexto.request().rawQuery();
-        String huella = metodo + " " + contexto.path() + (cola == null || cola.isEmpty() ? "" : "?" + cola)
+        String huella = metodo + " " + sha256(contexto.path()) + " " + sha256(cola == null ? "" : cola)
                 + " " + sha256(contexto.bodyBytes());
-        String id = sha256((texto(contexto.header("Authorization")) + "\n"
-                + texto(contexto.cookie("CEROSESSION")) + "\n" + clave).getBytes(StandardCharsets.UTF_8));
+        Principal principal = contexto.principal();
+        String id = sha256(sha256(texto(contexto.header("Authorization"))) + sha256(texto(contexto.cookie("CEROSESSION")))
+                + sha256(principal == null ? "" : texto(principal.id())) + clave);
 
         Idempotencia.Guardada previa;
         try {
-            previa = almacen.reservar(id, huella);
+            previa = almacen.reservar(id, huella, plazoMillis);
         } catch (HttpException lleno) {
             if (lleno.status() == 503) {
                 contexto.response().header("Retry-After", "60");
@@ -61,39 +67,54 @@ final class Idempotente {
         Object salida;
         try {
             salida = accion.handle(contexto);
-        } catch (HttpException rechazo) {
-            if (rechazo.status() >= 500) {
-                almacen.liberar(id);
-                throw rechazo;
-            }
-            byte[] cuerpo = Dispatcher.error(rechazo, rechazo.status(), contexto.path()).getBytes(StandardCharsets.UTF_8);
-            guardar(id, huella, rechazo.status(), "application/json", cuerpo);
-            throw rechazo;
         } catch (Throwable fallo) {
-            almacen.liberar(id);
+            Result recuperado = recuperar.apply(fallo, contexto);
+            if (recuperado != null) {
+                return terminar(id, huella, contexto, recuperado);
+            }
+            if (fallo instanceof HttpException rechazo && rechazo.status() < 500) {
+                byte[] cuerpo = Dispatcher.error(rechazo, rechazo.status(), contexto.path()).getBytes(StandardCharsets.UTF_8);
+                guardar(id, huella, rechazo.status(), "application/json", cuerpo);
+            } else {
+                almacen.liberar(id);
+            }
             throw fallo;
+        }
+        return terminar(id, huella, contexto, salida);
+    }
+
+    private Object terminar(String id, String huella, Context contexto, Object salida) {
+        if (contexto.response().committed()) {
+            usada(id, huella);
+            return salida;
         }
         Result resultado;
         byte[] cuerpo;
         try {
             resultado = Dispatcher.asResult(salida);
             cuerpo = cuerpo(resultado);
-        } catch (RuntimeException sinForma) {
-            almacen.guardar(id, new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO, null, null));
-            throw sinForma;
+        } catch (Throwable sinForma) {
+            usada(id, huella);
+            throw new HttpException(500, "no se pudo formar la respuesta", sinForma);
         }
-        if (resultado.statusCode() >= 500 || cuerpo == null) {
+        if (resultado.statusCode() >= 500) {
             almacen.liberar(id);
+        } else if (cuerpo == null) {
+            usada(id, huella);
         } else {
             guardar(id, huella, resultado.statusCode(), tipo(resultado), cuerpo);
         }
         return resultado;
     }
 
+    private void usada(String id, String huella) {
+        almacen.guardar(id, new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO, null, null));
+    }
+
     private void guardar(String id, String huella, int estado, String tipo, byte[] cuerpo) {
         if (cuerpo.length > TOPE_RESPUESTA) {
             LOG.warn("respuesta de idempotente() de más de 1 MiB: se entrega sin guardar y la clave queda usada");
-            almacen.guardar(id, new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO, null, null));
+            usada(id, huella);
         } else {
             almacen.guardar(id, new Idempotencia.Guardada(huella, estado, tipo, cuerpo));
         }
@@ -151,6 +172,10 @@ final class Idempotente {
 
     private static String texto(String valor) {
         return valor == null ? "" : valor;
+    }
+
+    private static String sha256(String texto) {
+        return sha256(texto.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String sha256(byte[] datos) {

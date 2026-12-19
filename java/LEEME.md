@@ -37,26 +37,30 @@ Cero.app()
   cabecera `Firma: t=…,v1=…` (400), la tolerancia de 300 s y el HMAC-SHA256 de `<t>.<cuerpo crudo>`
   comparado con `MessageDigest.isEqual` sobre los octetos (401 con `WWW-Authenticate: Firma`), la
   repetición (204 sin acción, o 409 si la primera sigue en curso) y el JSON (400). Un aviso cuenta
-  como visto solo si la acción respondió 2xx; si lanza, es 500 y el reintento la vuelve a
+  como visto solo si lo que llegó al proveedor fue 2xx, también cuando la acción escribe la
+  respuesta ella misma; si lanza, es 500 y el reintento la vuelve a
   ejecutar. La ruta queda fuera de `Csrf` y de `idempotente()`, y no abre sesión. Un secreto de
   menos de 16 octetos lanza `IllegalArgumentException` al registrar (`PAG-015`).
 - **Otro proveedor:** `aviso(camino, Firma.de(secreto).cabecera("Stripe-Signature")
   .tolerancia(Duration.ofMinutes(10)), accion)`. Cambia el nombre de la cabecera y la tolerancia;
   el formato y el contenido firmado son los mismos.
-- **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, después del middleware y justo
-  alrededor de la acción. La clave vale dentro de `Authorization` y la cookie de sesión. Guarda
-  24 h toda respuesta de la acción con estado menor que 500, también un 4xx que la acción lanza
-  como `HttpException` (el 400 de un JSON roto incluido). Un 5xx o cualquier otra excepción de la
-  acción libera la clave. Lo rechazado por el middleware (`Csrf`, `RateLimit`, guardias) y una
-  clave mal formada no la tocan. Si la acción terminó y Cero no puede formar la respuesta (un
-  ciclo en el JSON), es 500 y la clave queda usada (`PAG-031`). Una respuesta de más de 1 MiB se
-  entrega sin guardarse, se anota en el log sin la clave, y repetirla da 409 (`PAG-030`). Se
-  guardan el estado, `Content-Type` y el cuerpo; nunca `Set-Cookie` (`PAG-033`). Las redirecciones
-  no se guardan.
-- **El almacén** es `Idempotencia`: `reservar` (insertar si no existe, atómico), `guardar` y
+- **`idempotente()`** mira `Idempotency-Key` en `POST` y `PATCH`, después del middleware, de
+  `@RequireAuth` y del enlace de argumentos, justo alrededor de la acción: un 401, 403 o 400 de
+  esos pasos no gasta la clave. La identidad es `Authorization`, la cookie de sesión y el `id()`
+  del principal que resolvió el autenticador. La huella es el método y el SHA-256 del camino, de
+  la consulta y del cuerpo crudo, cada uno por separado; la acción puede volver a leer el cuerpo
+  con `request().body()`. Se guarda 24 h lo que llega al cliente desde la acción con estado menor
+  que 500: lo que devuelve, un 4xx que lanza como `HttpException` (el 400 de un JSON roto
+  incluido) y lo que un `@OnError` hace con su excepción. Un 5xx libera la clave. Si la acción
+  escribe la respuesta ella misma, si devuelve una redirección, si Cero no puede formar la
+  respuesta (un ciclo o más de 256 niveles en el JSON) o si pasa de 1 MiB, la clave queda usada
+  sin respuesta y repetirla da 409 (`PAG-030`, `PAG-031`). Nunca se guarda `Set-Cookie`
+  (`PAG-033`).
+- **El almacén** es `Idempotencia`: `reservar(clave, huella, plazoMillis)` (insertar si no existe, atómico), `guardar` y
   `liberar`. `idempotente(almacen)` pone uno compartido. El de memoria, `Idempotencia.enMemoria()`,
-  admite 100 000 claves y 64 MiB; lleno, una clave nueva es 503 con `Retry-After: 60`, y nunca
-  olvida una clave que todavía vale.
+  admite 100 000 claves y 64 MiB. Cada clave en curso aparta 1 MiB, que `guardar` y `liberar`
+  devuelven, y vence con `handlerTimeoutMillis` si nadie la cierra. Lleno, una clave nueva es 503
+  con `Retry-After: 60` antes de la acción, y nunca olvida una clave que todavía vale.
 - **El servidor de conformidad con pagos** es `cero.core.Conforme`, en las pruebas de `cero-core`:
   las rutas de `cero.http.Conforme` más `/pagos/aviso`, `/pagos/cobro`, `/pagos/protegido` y
   `/pagos/cuenta`, con CSRF activo en `/pagos/` salvo el cobro.

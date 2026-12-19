@@ -59,6 +59,8 @@ public final class Json {
     private static final class Writer {
 
         private final StringBuilder out;
+        private static final int MAX_PROFUNDIDAD = 256;
+
         private final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 
         Writer(StringBuilder out) {
@@ -175,6 +177,9 @@ public final class Json {
         }
 
         private void enter(Object source) {
+            if (seen.size() >= MAX_PROFUNDIDAD) {
+                throw new IllegalArgumentException("más de " + MAX_PROFUNDIDAD + " niveles al serializar");
+            }
             if (!seen.add(source)) {
                 throw new IllegalArgumentException("ciclo al serializar " + source.getClass().getName());
             }

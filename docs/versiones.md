@@ -233,6 +233,14 @@ enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas.
 cambia de firma. `python3 spec/banco/pagos.py` da 33 de 33 contra `cero.core.Conforme`, y las
 pruebas de `cero-core` citan de `PAG-001` a `PAG-033`.
 
+Tras una revisión independiente: la clave se decide por lo que llega al cliente (un `@OnError`
+que da 402 la gasta), el principal resuelto entra en la identidad, `@RequireAuth` y el enlace de
+argumentos van antes de reservar, una clave en curso aparta 1 MiB y vence con
+`handlerTimeoutMillis` (`Idempotencia.reservar` recibe ese plazo), la huella separa camino y
+consulta, y una respuesta escrita por la acción, una redirección o un JSON de más de 256 niveles
+dejan la clave usada con 409. `Json.write` rechaza más de 256 niveles, y `Request.body()` vuelve a
+dar el cuerpo después de `bodyBytes()`.
+
 Cambia un comportamiento de `cero-http`: una respuesta 413 dada sin leer todo el cuerpo lleva
 `Connection: close` y cierra la conexión, en vez de quedarse a leer un cuerpo que se rechazó.
 

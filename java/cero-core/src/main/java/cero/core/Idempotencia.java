@@ -4,7 +4,7 @@ public interface Idempotencia {
 
     long RETENCION_MILLIS = 24L * 60 * 60 * 1000;
 
-    Guardada reservar(String clave, String huella);
+    Guardada reservar(String clave, String huella, long plazoMillis);
 
     void guardar(String clave, Guardada respuesta);
 

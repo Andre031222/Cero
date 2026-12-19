@@ -95,6 +95,126 @@ final class PagosTests {
             Log.destino(System.out::println);
         }
         almacen();
+        revision();
+    }
+
+    static final class Rechazo extends RuntimeException {
+        Rechazo(String mensaje) {
+            super(mensaje);
+        }
+    }
+
+    static final AtomicInteger CONTROLADOS = new AtomicInteger();
+
+    @Route("/ctl")
+    static final class Cobros {
+
+        @Post("/cobrar")
+        public Object cobrar() {
+            CONTROLADOS.incrementAndGet();
+            throw new Rechazo("sin fondos");
+        }
+
+        @Post("/privado")
+        @RequireAuth
+        public Object privado() {
+            return Map.of("n", CONTROLADOS.incrementAndGet());
+        }
+
+        @OnError(Rechazo.class)
+        public Object rechazo(Rechazo r) {
+            return Result.json(Map.of("motivo", r.getMessage())).status(402);
+        }
+    }
+
+    private static void revision() throws Exception {
+        Check.group("pagos · revisión");
+        var cobros = new AtomicInteger();
+        var avisos = new AtomicInteger();
+        Server servidor = Cero.app().port(0).quiet().reporter(ErrorReporter.silent())
+                .controllers(Cobros.class)
+                .idempotente()
+                .authenticator(c -> c.header("X-Api-Key") == null ? null : Principal.of(c.header("X-Api-Key")))
+                .post("/cobro", c -> Map.of("n", cobros.incrementAndGet(), "quien", String.valueOf(c.header("X-Api-Key"))))
+                .post("/cobro/{id}", c -> Map.of("n", cobros.incrementAndGet(), "id", c.variable("id")))
+                .post("/crudo", c -> new String(c.request().body().readAllBytes(), StandardCharsets.UTF_8))
+                .post("/profundo", c -> {
+                    cobros.incrementAndGet();
+                    List<Object> raiz = new ArrayList<>();
+                    List<Object> hoja = raiz;
+                    for (int i = 0; i < 200_000; i++) {
+                        List<Object> hija = new ArrayList<>();
+                        hoja.add(hija);
+                        hoja = hija;
+                    }
+                    return raiz;
+                })
+                .post("/directo", c -> {
+                    cobros.incrementAndGet();
+                    c.response().status(201).text("hecho");
+                    return null;
+                })
+                .aviso("/aviso", SECRETO, c -> {
+                    avisos.incrementAndGet();
+                    c.response().status(500).text("falló");
+                    return null;
+                })
+                .start();
+        puerto = servidor.port();
+        try {
+            int antes = CONTROLADOS.get();
+            var primera = pedir(con("/ctl/cobrar", "r-1", "", ""));
+            var segunda = pedir(con("/ctl/cobrar", "r-1", "", ""));
+            Check.equal("PAG-024: un @OnError que da 402 gasta la clave",
+                    primera.estado() + " " + segunda.estado() + " " + segunda.cabecera("Idempotent-Replayed") + " "
+                            + (CONTROLADOS.get() - antes), "402 402 true 1");
+
+            var alicia = pedir(con("/cobro", "r-2", "X-Api-Key: alicia\r\n", ""));
+            var bruno = pedir(con("/cobro", "r-2", "X-Api-Key: bruno\r\n", ""));
+            Check.that("PAG-023: el principal resuelto es parte de la identidad",
+                    alicia.cuerpo().contains("alicia") && bruno.cuerpo().contains("bruno")
+                            && bruno.cabecera("Idempotent-Replayed") == null);
+
+            pedir(con("/cobro/a%3Fb", "r-3", "", ""));
+            Check.equal("PAG-021: el camino y la consulta no se confunden",
+                    pedir(con("/cobro/a?b", "r-3", "", "")).estado(), 422);
+
+            antes = cobros.get();
+            var honda = pedir(con("/profundo", "r-4", "", ""));
+            var otraHonda = pedir(con("/profundo", "r-4", "", ""));
+            Check.equal("PAG-031: una respuesta demasiado honda es 500 y la clave queda usada",
+                    honda.estado() + " " + otraHonda.estado() + " " + (cobros.get() - antes), "500 409 1");
+
+            antes = cobros.get();
+            var directa = pedir(con("/directo", "r-5", "", ""));
+            var otraDirecta = pedir(con("/directo", "r-5", "", ""));
+            Check.equal("PAG-024: la acción que escribe su respuesta gasta la clave",
+                    directa.estado() + " " + otraDirecta.estado() + " " + (cobros.get() - antes), "201 409 1");
+
+            antes = CONTROLADOS.get();
+            var sinPermiso = pedir(con("/ctl/privado", "r-6", "", ""));
+            var conPermiso = pedir(con("/ctl/privado", "r-6", "", ""));
+            Check.equal("PAG-024: el 401 de @RequireAuth no gasta la clave",
+                    sinPermiso.estado() + " " + conPermiso.estado() + " " + conPermiso.cabecera("Idempotent-Replayed"),
+                    "401 401 null");
+
+            Check.equal("la acción lee el cuerpo crudo después de la huella",
+                    pedir(con("/crudo", "r-7", "", "hola")).cuerpo(), "hola");
+
+            long t = ahora();
+            String evento = "{\"id\":\"evt_r\"}";
+            String valor = "t=" + t + ",v1=" + firma(t, evento);
+            avisar("/aviso", "Firma", valor, evento);
+            avisar("/aviso", "Firma", valor, evento);
+            Check.equal("PAG-009: un 500 escrito por la acción no cuenta como visto", avisos.get(), 2);
+        } finally {
+            servidor.stop();
+        }
+    }
+
+    private static String con(String camino, String clave, String extra, String cuerpo) {
+        return "POST " + camino + " HTTP/1.1\r\nHost: x\r\nIdempotency-Key: " + clave + "\r\n" + extra
+                + "Content-Length: " + cuerpo.length() + "\r\nConnection: close\r\n\r\n" + cuerpo;
     }
 
     private static void avisos(AtomicInteger avisos, List<String> lineas, Aviso corto) throws Exception {
@@ -262,26 +382,40 @@ final class PagosTests {
 
     private static void almacen() throws Exception {
         Check.group("pagos · almacén");
-        var corto = new IdempotenciaEnMemoria(10, 1 << 20, 50);
-        corto.reservar("k", "h");
+        var corto = new IdempotenciaEnMemoria(10, 4 << 20, 50);
+        corto.reservar("k", "h", 1_000);
         corto.guardar("k", new Idempotencia.Guardada("h", 200, "text/plain", new byte[1]));
-        Check.that("PAG-025: lo guardado se repite mientras vale", corto.reservar("k", "h") != null);
+        Check.that("PAG-025: lo guardado se repite mientras vale", corto.reservar("k", "h", 1_000) != null);
         Thread.sleep(80);
-        Check.equal("PAG-025: pasada la retención, la clave es nueva", corto.reservar("k", "h"), null);
+        Check.equal("PAG-025: pasada la retención, la clave es nueva", corto.reservar("k", "h", 1_000), null);
 
-        var lleno = new IdempotenciaEnMemoria(1, 1 << 20, 60_000);
-        lleno.reservar("viva", "h");
+        var lleno = new IdempotenciaEnMemoria(1, 4 << 20, 60_000);
+        lleno.reservar("viva", "h", 60_000);
         Check.raises("PAG-027: lleno, una clave nueva es 503", cero.http.HttpException.class,
-                () -> lleno.reservar("nueva", "h"));
-        Check.that("PAG-027: y la clave viva sigue", lleno.reservar("viva", "h") != null);
+                () -> lleno.reservar("nueva", "h", 60_000));
+        Check.that("PAG-027: y la clave viva sigue", lleno.reservar("viva", "h", 60_000) != null);
+
+        var chico = new IdempotenciaEnMemoria(10, 2_000, 60_000);
+        Check.raises("PAG-027: cada clave en curso aparta 1 MiB, y sin sitio es 503 antes de la acción",
+                cero.http.HttpException.class, () -> chico.reservar("k", "h", 60_000));
+        var justo = new IdempotenciaEnMemoria(10, (1 << 20) + 1_000, 60_000);
+        justo.reservar("k1", "h", 60_000);
+        justo.guardar("k1", new Idempotencia.Guardada("h", 200, "text/plain", new byte[10]));
+        Check.equal("PAG-027: guardar devuelve lo apartado que no se usó", justo.reservar("k2", "h", 60_000), null);
+
+        var colgada = new IdempotenciaEnMemoria(10, 4 << 20, 60_000);
+        colgada.reservar("k", "h", 30);
+        Thread.sleep(60);
+        Check.equal("PAG-022: una clave en curso vence con su plazo y no queda atascada",
+                colgada.reservar("k", "h", 30), null);
 
         var reservas = new AtomicInteger();
         var memoria = Idempotencia.enMemoria();
         Idempotencia propio = new Idempotencia() {
             @Override
-            public Guardada reservar(String clave, String huella) {
+            public Guardada reservar(String clave, String huella, long plazoMillis) {
                 reservas.incrementAndGet();
-                return memoria.reservar(clave, huella);
+                return memoria.reservar(clave, huella, plazoMillis);
             }
 
             @Override

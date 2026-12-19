@@ -15,6 +15,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
     private final Map<String, Entrada> entradas = new HashMap<>();
     private final long retencionMillis;
     private long octetos;
+    private long purga;
 
     IdempotenciaEnMemoria(int maxEntradas, long maxOctetos, long retencionMillis) {
         if (maxEntradas <= 0 || maxOctetos <= 0) {
@@ -26,7 +27,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
     }
 
     @Override
-    public synchronized Guardada reservar(String clave, String huella) {
+    public synchronized Guardada reservar(String clave, String huella, long plazoMillis) {
         long ahora = System.currentTimeMillis();
         Entrada previa = entradas.get(clave);
         if (previa != null && previa.vence() > ahora) {
@@ -34,14 +35,15 @@ final class IdempotenciaEnMemoria implements Idempotencia {
         }
         quitar(clave);
         var enCurso = new Guardada(huella, Guardada.EN_CURSO, null, null);
-        if (entradas.size() >= maxEntradas || octetos + peso(clave, enCurso) > maxOctetos) {
+        if (ahora >= purga && (entradas.size() >= maxEntradas || octetos + peso(clave, enCurso) > maxOctetos)) {
+            purga = ahora + 5_000;
             entradas.values().removeIf(entrada -> entrada.vence() <= ahora);
             recontar();
         }
         if (entradas.size() >= maxEntradas || octetos + peso(clave, enCurso) > maxOctetos) {
             throw new HttpException(503, "el almacén de idempotencia está lleno");
         }
-        poner(clave, new Entrada(enCurso, Long.MAX_VALUE));
+        poner(clave, new Entrada(enCurso, ahora + plazoMillis));
         return null;
     }
 
@@ -77,6 +79,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
     }
 
     private static long peso(String clave, Guardada guardada) {
-        return clave.length() + guardada.octetos();
+        long reserva = guardada.estado() == Guardada.EN_CURSO ? Idempotente.TOPE_RESPUESTA : 0;
+        return clave.length() + guardada.octetos() + reserva;
     }
 }
