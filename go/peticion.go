@@ -98,6 +98,8 @@ func mal(motivo string) error {
 type lectura struct {
 	r         *bufio.Reader
 	maxCuerpo int
+	topeDe    func(*Peticion) int
+	tope      int
 	antes     func(*Peticion) error
 }
 
@@ -122,6 +124,10 @@ func (l *lectura) peticion() (*Peticion, error) {
 	}
 	if strings.ContainsAny(host, " \t/\\?#@,") {
 		return nil, mal("Host inválido")
+	}
+	l.tope = l.maxCuerpo
+	if l.topeDe != nil {
+		l.tope = min(l.tope, l.topeDe(p))
 	}
 	if p.Cuerpo, err = l.cuerpo(p); err != nil {
 		return nil, err
@@ -270,7 +276,7 @@ func (l *lectura) cuerpo(p *Peticion) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if largo > uint64(l.maxCuerpo) {
+	if largo > uint64(l.tope) {
 		return nil, &rechazo{413, "el cuerpo pasa del tope"}
 	}
 	if largo == 0 {
@@ -328,7 +334,7 @@ func (l *lectura) porTrozos() ([]byte, error) {
 		if !ok {
 			return nil, mal("tamaño de trozo inválido")
 		}
-		if n > uint64(l.maxCuerpo-cuerpo.Len()) {
+		if n > uint64(l.tope-cuerpo.Len()) {
 			return nil, &rechazo{413, "el cuerpo pasa del tope"}
 		}
 		if n == 0 {

@@ -46,6 +46,7 @@ type Aplicacion struct {
 	apagado    time.Duration
 	direccion  string
 	malas      []string
+	avisos     []*aviso
 	registro   *log.Logger
 }
 
@@ -290,6 +291,7 @@ func (s *Aplicacion) atender(conexion net.Conn, abiertas *enCurso) {
 	lectura := &lectura{
 		r:         bufio.NewReaderSize(l, 2*maxLinea),
 		maxCuerpo: s.maxCuerpo,
+		topeDe:    s.topeDe,
 		antes: func(p *Peticion) error {
 			l.esperar(s.plazos.SinAvance, s.plazos.Cuerpo)
 			if p.Version == "HTTP/1.1" && strings.EqualFold(p.cabeceras["expect"], "100-continue") {
