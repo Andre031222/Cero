@@ -154,6 +154,11 @@ export class Servidor {
     return this.ruta("POST", camino, atender)
   }
 
+  private patron(peticion: Peticion): string {
+    const resuelta = this.router.resolver(peticion.verbo, peticion.camino)
+    return resuelta.tipo === "resuelta" ? resuelta.patron : ""
+  }
+
   idempotente(almacen: Almacen = new Memoria()): this {
     this.almacen = almacen
     return this
@@ -173,7 +178,7 @@ export class Servidor {
     }
     peticion.variables = resuelta.variables
     try {
-      if (this.almacen && !this.topes.has(peticion.camino)) {
+      if (this.almacen && !this.topes.has(resuelta.patron)) {
         return await idempotencia(this.almacen, peticion, resuelta.accion, this.ajustes.plazoAccion, this.avisar)
       }
       return comoRespuesta(await resuelta.accion(peticion))
@@ -269,7 +274,7 @@ export class Servidor {
     try {
       peticion = await leerCabecera(lector)
       if (!peticion) return false
-      const tope = Math.min(limiteCuerpo, this.topes.get(peticion.camino) ?? limiteCuerpo)
+      const tope = Math.min(limiteCuerpo, this.topes.get(this.patron(peticion)) ?? limiteCuerpo)
       const forma = encuadre(peticion, tope)
       lector.plazo(plazoCuerpo, espera)
       const expect = peticion.cabecera("expect")

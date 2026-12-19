@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { Rechazo } from "./errores.ts"
 import type { Peticion } from "./peticion.ts"
-import { Respuesta, comoRespuesta, texto } from "./respuesta.ts"
+import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import type { Accion } from "./ruta.ts"
 
 export const TOLERANCIA = 300
@@ -195,6 +195,7 @@ export async function idempotencia(
   let respuesta: Respuesta
   try {
     respuesta = comoRespuesta(valor)
+    serializar(respuesta)
   } catch (fallo) {
     almacen.guardar(llave, huella, "no cabe")
     throw fallo

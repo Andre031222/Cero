@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { Memoria, TOPE_GUARDADA } from "../cero/pagos.ts"
 import { Peticion } from "../cero/peticion.ts"
 import { Rechazo, Respuesta, servidor } from "../cero/indice.ts"
+import { arrancar, conectar, leerRespuesta } from "./ayuda.ts"
 
 const SECRETO = "secreto-de-prueba-largo"
 const firmar = (cuerpo: string, t = Math.floor(Date.now() / 1000), secreto = SECRETO) =>
@@ -83,6 +84,19 @@ test("PAG-011 el tope del aviso es 1 MiB", async () => {
   const { app } = conAviso()
   const grande = " ".repeat((1 << 20) + 1)
   assert.equal((await avisar(app, grande, firmar(grande))).estado, 413)
+})
+
+test("PAG-011 el tope vale por patrón y corta un Content-Length grande sin esperar el cuerpo", async () => {
+  const app = servidor().aviso("/aviso/{proveedor}", SECRETO, () => "ok")
+  const puerto = await arrancar(app)
+  try {
+    const socket = await conectar(puerto)
+    socket.write(`POST /aviso/stripe HTTP/1.1\r\nHost: x\r\nContent-Length: ${(1 << 20) + 1}\r\n\r\n`)
+    assert.equal((await leerRespuesta(socket, false, 2000)).estado, 413)
+    socket.destroy()
+  } finally {
+    await app.cerrar()
+  }
 })
 
 test("PAG-012 PAG-013 no JSON es 400; si la acción falla, 500 y no queda visto", async () => {
@@ -219,7 +233,14 @@ test("PAG-031 si la respuesta no se puede formar, 500 y después 409", async () 
   assert.equal(cuenta.veces, 1)
 })
 
-test("PAG-032 un aviso no pasa por idempotente()", async () => {
+test("PAG-032 un aviso no pasa por idempotente(), tampoco con variables", async () => {
+  const app = servidor().idempotente().aviso("/aviso/{proveedor}", SECRETO, () => "ok")
+  const mala = await app.responder(pedir("POST", "/aviso/x", [["Firma", firmar("{}", undefined, "otro-secreto-largo")], clave("k")], "{}"))
+  assert.equal(mala.estado, 401)
+  assert.equal((await app.responder(pedir("POST", "/aviso/x", [["Firma", firmar("{}")], clave("k")], "{}"))).estado, 200)
+})
+
+test("PAG-032 un aviso con la misma clave que un 401 previo pasa", async () => {
   const { app } = conAviso()
   const mala = await app.responder(pedir("POST", "/aviso", [["Firma", firmar("{}", undefined, "otro-secreto-largo")], clave("k")], "{}"))
   assert.equal(mala.estado, 401)
