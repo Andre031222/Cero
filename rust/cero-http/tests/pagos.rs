@@ -563,3 +563,16 @@ fn pag_027_lleno_purga_lo_vencido_como_mucho_una_vez_por_segundo() {
     thread::sleep(Duration::from_millis(1000));
     assert_eq!(m.reservar("b", "h"), Reserva::Nueva, "PAG-027: pasado el segundo, lo vencido se purga");
 }
+
+#[test]
+fn pag_015_el_nombre_de_la_cabecera_de_firma_es_un_token() {
+    for nombre in ["", "Mi Firma", "Firma:", "Fírma", "Firma\r\nX"] {
+        let firma = Firma::nueva(SECRETO).cabecera(nombre);
+        let e = servidor().aviso("/aviso", firma, |_| "ok").puerto(47991).escuchar().unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput, "PAG-015: {nombre:?}");
+    }
+    let p = prueba_con(Firma::nueva(SECRETO).cabecera("Stripe-Signature"), None);
+    let cuerpo = br#"{"id":"evt_15","tipo":"pago.aprobado"}"#;
+    let r = p.s.responder(&peticion("POST", "/aviso", &[("Stripe-Signature", &firmar(ahora(), cuerpo))], cuerpo), "x");
+    assert_eq!(r.estado, 200, "PAG-004: el nombre se configura");
+}

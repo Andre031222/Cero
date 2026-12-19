@@ -3,7 +3,7 @@ use crate::cripto::{de_hex, hex, hmac_sha256, iguales, sha256};
 use crate::fallo::{EnRespuesta, Fallo};
 use crate::json;
 use crate::observabilidad::{Log, Nivel};
-use crate::peticion::Peticion;
+use crate::peticion::{es_token, Peticion};
 use crate::sesion;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -44,7 +44,7 @@ impl Firma {
     }
 
     pub(crate) fn valida(&self) -> bool {
-        self.secreto.len() >= SECRETO_MINIMO && !self.cabecera.is_empty()
+        self.secreto.len() >= SECRETO_MINIMO && !self.cabecera.is_empty() && self.cabecera.bytes().all(es_token)
     }
 
     pub fn firmar(&self, t: u64, cuerpo: &[u8]) -> String {

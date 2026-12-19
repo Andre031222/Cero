@@ -165,7 +165,7 @@ pub(crate) fn juntar(previo: &mut String, nombre: &str, valor: &str) {
     previo.push_str(valor);
 }
 
-fn es_token(b: u8) -> bool {
+pub(crate) fn es_token(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
