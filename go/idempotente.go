@@ -168,7 +168,7 @@ func resumen(partes ...[]byte) string {
 }
 
 func identidad(autorizacion string) string {
-	esquema, credencial, _ := strings.Cut(strings.TrimSpace(autorizacion), " ")
+	esquema, credencial, _ := strings.Cut(strings.ReplaceAll(autorizacion, "\t", " "), " ")
 	return strings.ToLower(esquema) + " " + strings.TrimSpace(credencial)
 }
 

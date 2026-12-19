@@ -395,8 +395,8 @@ func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta, fa
 		if v := recover(); v != nil {
 			r, fallo = s.fallar(p, patron, v), true
 		}
-		if r.Estado < 100 || r.Estado > 599 {
-			s.registro.Printf("%s %s dio el estado %d, que no existe", p.Metodo, patron, r.Estado)
+		if _, vale := r.cabeza(false); !vale {
+			s.registro.Printf("%s %s dio una respuesta inválida: estado %d o cabeceras que no se pueden mandar", p.Metodo, patron, r.Estado)
 			r, fallo = interno(patron), false
 		}
 		fallo = fallo && r.Estado >= 500

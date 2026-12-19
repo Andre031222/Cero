@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -76,7 +77,8 @@ func TestPAG_023_SoloAuthorizationCuentaYSeNormalizaElEsquema(t *testing.T) {
 		{"Authorization", "Bearer abc", "Cookie", "sesion=1; _ga=2"},
 		{"Authorization", "Bearer abc", "Cookie", "_ga=2;sesion=1"},
 		{"Authorization", "bearer abc"},
-		{"Authorization", "BEARER   abc "},
+		{"Authorization", "BEARER   abc"},
+		{"Authorization", "Bearer\tabc"},
 	} {
 		if r := cobrar(s, "k", "{}", extra...); !replayed(r) {
 			t.Fatalf("%v se tomó por otra identidad: %d", extra, r.Estado)
@@ -121,6 +123,36 @@ func TestPAG_031_UnEstadoQueNoExisteGastaLaClave(t *testing.T) {
 	}
 	if !strings.Contains(string(cobrar(s, "k", "{}").Cuerpo), "no se pudo guardar") {
 		t.Fatal("el 409 no dice por qué")
+	}
+}
+
+func TestPAG_031_UnaCabeceraQueNoSePuedeMandarGastaLaClave(t *testing.T) {
+	var veces atomic.Int64
+	s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
+		veces.Add(1)
+		return Estado(200, "ok").Con("X-Mala", "a\r\nb")
+	}))
+	if r := cobrar(s, "k", "{}"); r.Estado != 500 {
+		t.Fatalf("cabecera con un salto de línea: %d", r.Estado)
+	}
+	if r := cobrar(s, "k", "{}"); r.Estado != 409 || veces.Load() != 1 {
+		t.Fatalf("el reintento dio %d y la acción corrió %d veces", r.Estado, veces.Load())
+	}
+}
+
+func TestPAG_032_OtroVerboEnElCaminoDelAvisoSigueSiendoIdempotente(t *testing.T) {
+	var veces atomic.Int64
+	s := silencio(Servidor().Idempotente().
+		Aviso("/pagos", secretoPrueba, func(*Peticion) any { return nil }).
+		Patch("/pagos", func(*Peticion) any { return veces.Add(1) }))
+	if s.topeDe(peticion("PATCH", "/pagos", "", nil)) != s.maxCuerpo {
+		t.Fatal("el PATCH tomó el tope de avisos")
+	}
+	for range 2 {
+		s.Responder(peticion("PATCH", "/pagos", "{}", map[string]string{"Idempotency-Key": "k"}))
+	}
+	if veces.Load() != 1 {
+		t.Fatalf("la acción corrió %d veces", veces.Load())
 	}
 }
 
@@ -222,4 +254,67 @@ func TestPAG_027_LosOctetosCuentanCabecerasYLaReservaApartaUnMiB(t *testing.T) {
 	if _, _, err := m.Reservar("otra", Entrada{Ficha: "b"}); err != ErrAlmacenLleno {
 		t.Fatal("sin sitio para 1 MiB tiene que estar lleno")
 	}
+}
+
+type almacenConArriendo struct {
+	Almacen
+	mu          sync.Mutex
+	vence       time.Time
+	renovadas   int
+	seLibero    bool
+	fichaPropia string
+}
+
+func (a *almacenConArriendo) Reservar(clave string, e Entrada) (Entrada, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fichaPropia != "" && time.Now().Before(a.vence) {
+		return Entrada{Huella: e.Huella, Fase: EnCurso}, false, nil
+	}
+	a.fichaPropia, a.vence = e.Ficha, e.Vence
+	return e, true, nil
+}
+
+func (a *almacenConArriendo) Renovar(_, ficha string, vence time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ficha == a.fichaPropia {
+		a.vence = vence
+		a.renovadas++
+	}
+	return nil
+}
+
+func (a *almacenConArriendo) Liberar(_, ficha string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.seLibero = ficha == a.fichaPropia
+	return nil
+}
+
+func TestPAG_026_ElArriendoSeRenuevaMientrasLaAccionCorre(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var veces atomic.Int64
+		a := &almacenConArriendo{}
+		s := silencio(Servidor().IdempotenteEn(a).Post("/cobro", func(*Peticion) any {
+			veces.Add(1)
+			time.Sleep(10 * time.Minute)
+			return Estado(500, "falla")
+		}))
+		var wg sync.WaitGroup
+		wg.Go(func() { cobrar(s, "k", "{}") })
+		for range 9 {
+			time.Sleep(time.Minute)
+			if r := cobrar(s, "k", "{}"); r.Estado != 409 {
+				t.Errorf("el reintento dio %d", r.Estado)
+			}
+		}
+		wg.Wait()
+		synctest.Wait()
+		renovadas := a.renovadas
+		time.Sleep(5 * time.Minute)
+		if veces.Load() != 1 || !a.seLibero || renovadas < 39 || a.renovadas != renovadas {
+			t.Errorf("veces %d, liberada %v, renovada %d y después %d", veces.Load(), a.seLibero, renovadas, a.renovadas)
+		}
+	})
 }
