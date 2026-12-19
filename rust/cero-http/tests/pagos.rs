@@ -621,7 +621,7 @@ fn pag_004_dos_campos_de_firma_son_400_aunque_se_junten() {
 #[test]
 fn pag_011_en_http2_el_tope_del_aviso_vale_para_el_content_length_anunciado() {
     let puerto = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    thread::spawn(move || servidor().aviso("/aviso", SECRETO, |_| "ok").post("/otra", |_| "ok").puerto(puerto).escuchar());
+    thread::spawn(move || servidor().aviso("/aviso", SECRETO, |_| "ok").patch("/aviso", |_| "ok").post("/otra", |_| "ok").puerto(puerto).escuchar());
     let mut c = (0..100)
         .find_map(|_| TcpStream::connect(("127.0.0.1", puerto)).ok().or_else(|| {
             thread::sleep(Duration::from_millis(50));
@@ -632,8 +632,10 @@ fn pag_011_en_http2_el_tope_del_aviso_vale_para_el_content_length_anunciado() {
     c.write_all(PREAMBULO).unwrap();
     Trama { tipo: SETTINGS, banderas: 0, flujo: 0, carga: Vec::new() }.escribir(&mut c).unwrap();
     let mut d = Decodificador::nuevo(4096, 1 << 20);
-    for (flujo, camino, esperado) in [(1, "/aviso", Some("413")), (3, "/otra", None)] {
-        let cabeceras = [(":method", "POST"), (":scheme", "http"), (":path", camino), (":authority", "a"),
+    for (flujo, metodo, camino, esperado) in
+        [(1, "POST", "/aviso", Some("413")), (3, "POST", "/otra", None), (5, "PATCH", "/aviso", None)]
+    {
+        let cabeceras = [(":method", metodo), (":scheme", "http"), (":path", camino), (":authority", "a"),
                          ("content-length", "1048577")].map(|(n, v)| (n.to_string(), v.to_string()));
         let carga = Codificador::codificar(&cabeceras);
         Trama { tipo: HEADERS, banderas: FIN_CABECERAS, flujo, carga }.escribir(&mut c).unwrap();
@@ -647,7 +649,7 @@ fn pag_011_en_http2_el_tope_del_aviso_vale_para_el_content_length_anunciado() {
                 break;
             }
         }
-        assert_eq!(estado.as_deref(), esperado, "PAG-011: {camino} sobre HTTP/2");
+        assert_eq!(estado.as_deref(), esperado, "PAG-011: {metodo} {camino} sobre HTTP/2");
     }
 }
 
