@@ -316,8 +316,10 @@ impl Servidor {
                 drop(en_marcha);
                 let suyo = Arc::clone(&yo);
                 let de_quien = cliente.clone();
+                let medidor = Arc::clone(&suyo);
                 let atender = Arc::new(move |p: Peticion| suyo.responder(&p, &de_quien));
-                let _ = http2::conexion::servir(flujo, http2::Ajustes::default(), atender, plazos, limites);
+                let tope = Arc::new(move |p: &Peticion| medidor.tope(p));
+                let _ = http2::conexion::servir_con_tope(flujo, http2::Ajustes::default(), atender, tope, plazos, limites);
                 return;
             }
             Err(_) => return,

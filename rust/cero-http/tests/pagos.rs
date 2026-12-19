@@ -1,9 +1,13 @@
-use std::io::{BufReader, Cursor, ErrorKind};
+use std::io::{BufReader, Cursor, ErrorKind, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use cero_http::http2::hpack::{Codificador, Decodificador};
+use cero_http::http2::trama::{FIN_CABECERAS, HEADERS, SETTINGS};
+use cero_http::http2::{Trama, PREAMBULO};
 use cero_http::cripto::{de_hex, hex, hmac_sha256, iguales, sha256};
 use cero_http::pagos::{Desenlace, Guardada, Reserva};
 use cero_http::{json, peticion, servidor, Fallo, Firma, Memoria, Operaciones, Peticion, Respuesta, Servidor};
@@ -590,4 +594,37 @@ fn pag_004_dos_campos_de_firma_son_400_aunque_se_junten() {
     assert_eq!(leida.repetidas, ["firma"], "PAG-004");
     assert_eq!(p.s.responder(&leida, "x").estado, 400, "PAG-004: dos campos, aunque el segundo no traiga t");
     assert_eq!(p.avisos(), 0, "PAG-004");
+}
+
+#[test]
+fn pag_011_en_http2_el_tope_del_aviso_vale_para_el_content_length_anunciado() {
+    let puerto = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    thread::spawn(move || servidor().aviso("/aviso", SECRETO, |_| "ok").post("/otra", |_| "ok").puerto(puerto).escuchar());
+    let mut c = (0..100)
+        .find_map(|_| TcpStream::connect(("127.0.0.1", puerto)).ok().or_else(|| {
+            thread::sleep(Duration::from_millis(50));
+            None
+        }))
+        .unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(PREAMBULO).unwrap();
+    Trama { tipo: SETTINGS, banderas: 0, flujo: 0, carga: Vec::new() }.escribir(&mut c).unwrap();
+    let mut d = Decodificador::nuevo(4096, 1 << 20);
+    for (flujo, camino, esperado) in [(1, "/aviso", Some("413")), (3, "/otra", None)] {
+        let cabeceras = [(":method", "POST"), (":scheme", "http"), (":path", camino), (":authority", "a"),
+                         ("content-length", "1048577")].map(|(n, v)| (n.to_string(), v.to_string()));
+        let carga = Codificador::codificar(&cabeceras);
+        Trama { tipo: HEADERS, banderas: FIN_CABECERAS, flujo, carga }.escribir(&mut c).unwrap();
+        let mut estado = None;
+        let hasta = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < hasta {
+            c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+            let Ok(t) = Trama::leer(&mut c, 1 << 24) else { break };
+            if t.flujo == flujo && t.tipo == HEADERS {
+                estado = Some(d.decodificar(&t.carga).unwrap()[0].1.clone());
+                break;
+            }
+        }
+        assert_eq!(estado.as_deref(), esperado, "PAG-011: {camino} sobre HTTP/2");
+    }
 }

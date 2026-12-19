@@ -193,6 +193,7 @@ fn responder(comun: &Comun, flujo: u32, r: Respuesta, solo_cabeceras: bool) {
 struct EnCurso {
     cabeceras: Vec<(String, String)>,
     cuerpo: Vec<u8>,
+    tope: usize,
 }
 
 pub fn hay_datos(socket: &mut TcpStream, cuanto: Duration) -> bool {
@@ -201,6 +202,8 @@ pub fn hay_datos(socket: &mut TcpStream, cuanto: Duration) -> bool {
     }
     !matches!(socket.peek(&mut [0u8]), Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
 }
+
+pub type Tope = Arc<dyn Fn(&Peticion) -> usize + Send + Sync>;
 
 pub fn servir<F>(
     socket: TcpStream,
@@ -212,8 +215,23 @@ pub fn servir<F>(
 where
     F: Fn(Peticion) -> Respuesta + Send + Sync + 'static,
 {
+    servir_con_tope(socket, ajustes, atender, Arc::new(move |_: &Peticion| limites.cuerpo), plazos, limites)
+}
+
+pub fn servir_con_tope<F>(
+    socket: TcpStream,
+    ajustes: Ajustes,
+    atender: Arc<F>,
+    tope: Tope,
+    plazos: Plazos,
+    limites: Limites,
+) -> io::Result<()>
+where
+    F: Fn(Peticion) -> Respuesta + Send + Sync + 'static,
+{
     let mut lectura = socket.try_clone()?;
     let mut conexion = Conexion::nueva(socket, ajustes, atender, plazos, limites)?;
+    conexion.tope = tope;
     conexion.escuchar(&mut lectura);
     conexion.cerrar();
     despedirse(&mut lectura);
@@ -224,6 +242,7 @@ struct Conexion<F> {
     comun: Arc<Comun>,
     sesion: Sesion,
     atender: Arc<F>,
+    tope: Tope,
     en_curso: HashMap<u32, EnCurso>,
     en_marcha: Option<EnMarcha>,
     despedida: Option<u32>,
@@ -247,7 +266,8 @@ where
             avisa: Condvar::new(),
         });
         comun.salida.lock().unwrap().trama(&ajustes.trama())?;
-        Ok(Conexion { comun, sesion: Sesion::nueva(ajustes), atender, en_curso: HashMap::new(), en_marcha: None, despedida: None })
+        let tope: Tope = Arc::new(move |_: &Peticion| limites.cuerpo);
+        Ok(Conexion { comun, sesion: Sesion::nueva(ajustes), atender, tope, en_curso: HashMap::new(), en_marcha: None, despedida: None })
     }
 
     fn escuchar(&mut self, lectura: &mut TcpStream) {
@@ -346,12 +366,13 @@ where
                     self.sesion.desechar(flujo);
                     return comun.escribir(&Trama::rst(flujo, Error::Rechazado));
                 }
-                if anuncia_de_mas(&cabeceras, comun.limites.cuerpo) {
+                let tope = (self.tope)(&armar(cabeceras.clone(), Vec::new())).min(comun.limites.cuerpo);
+                if anuncia_de_mas(&cabeceras, tope) {
                     self.cuerpo_de_mas(flujo);
                     return true;
                 }
                 comun.credito.abrir(flujo);
-                self.en_curso.insert(flujo, EnCurso { cabeceras, cuerpo: Vec::new() });
+                self.en_curso.insert(flujo, EnCurso { cabeceras, cuerpo: Vec::new(), tope });
                 if fin {
                     self.lanzar(flujo);
                 }
@@ -359,7 +380,7 @@ where
             }
             Accion::Cuerpo { flujo, datos, fin } => {
                 let Some(c) = self.en_curso.get_mut(&flujo) else { return true };
-                if datos.len() > comun.limites.cuerpo - c.cuerpo.len() {
+                if datos.len() > c.tope - c.cuerpo.len() {
                     self.cuerpo_de_mas(flujo);
                     return true;
                 }
@@ -402,7 +423,7 @@ where
     }
 
     fn lanzar(&mut self, flujo: u32) {
-        let Some(EnCurso { cabeceras, cuerpo }) = self.en_curso.remove(&flujo) else { return };
+        let Some(EnCurso { cabeceras, cuerpo, .. }) = self.en_curso.remove(&flujo) else { return };
         let peticion = armar(cabeceras, cuerpo);
         let solo_cabeceras = peticion.metodo == "HEAD";
 
