@@ -10,7 +10,7 @@ use cero_http::http2::trama::{FIN_CABECERAS, HEADERS, SETTINGS};
 use cero_http::http2::{Trama, PREAMBULO};
 use cero_http::cripto::{de_hex, hex, hmac_sha256, iguales, sha256};
 use cero_http::pagos::{Desenlace, Guardada, Reserva};
-use cero_http::{json, peticion, servidor, Fallo, Firma, Memoria, Operaciones, Peticion, Respuesta, Servidor};
+use cero_http::{json, peticion, servidor, EnRespuesta, Fallo, Firma, Memoria, Operaciones, Peticion, Respuesta, Servidor};
 
 const SECRETO: &str = "un-secreto-de-prueba-largo";
 
@@ -68,6 +68,9 @@ fn prueba_con(firma: Firma, almacen: Option<Arc<dyn Operaciones>>) -> Prueba {
             }
             if p.get("falla").and_then(|f| f.bool()) == Some(true) {
                 return Err(Fallo::nuevo(500, "falla"));
+            }
+            if p.get("irrepresentable").and_then(|f| f.bool()) == Some(true) {
+                return json!({"cobro": n, "monto": f64::NAN}).en_respuesta();
             }
             if let Some(n) = p.get("grande").and_then(|g| g.entero()) {
                 return Ok(Respuesta::texto("x".repeat(n as usize)));
@@ -368,7 +371,7 @@ fn pag_020_la_repeticion_recibe_la_primera_respuesta() {
     assert!(cabecera(&a, "Idempotent-Replayed").is_none(), "PAG-020");
     assert_eq!(cabecera(&b, "Idempotent-Replayed"), Some("true"), "PAG-020");
     assert_eq!(cabecera(&b, "X-Cobro"), Some("si"), "PAG-020");
-    assert!(cabecera(&b, "Set-Cookie").is_none(), "PAG-020: no se repite una cookie");
+    assert!(cabecera(&b, "Set-Cookie").is_none(), "PAG-033: no se repite una cookie");
 }
 
 #[test]
@@ -627,4 +630,28 @@ fn pag_011_en_http2_el_tope_del_aviso_vale_para_el_content_length_anunciado() {
         }
         assert_eq!(estado.as_deref(), esperado, "PAG-011: {camino} sobre HTTP/2");
     }
+}
+
+#[test]
+fn pag_031_si_cero_no_puede_formar_la_respuesta_es_500_y_la_clave_queda_usada() {
+    let p = prueba();
+    let a = p.cobrar(Some("k-31"), r#"{"irrepresentable":true}"#, "a");
+    let b = p.cobrar(Some("k-31"), r#"{"irrepresentable":true}"#, "a");
+    assert_eq!((a.estado, b.estado, p.cobros()), (500, 409, 1), "PAG-031");
+    let sin_clave = p.cobrar(None, r#"{"irrepresentable":true}"#, "a");
+    assert_eq!(sin_clave.estado, 500, "PAG-031: un número que JSON no representa es 500, no null");
+}
+
+#[test]
+fn pag_032_un_aviso_no_pasa_por_idempotente() {
+    let p = prueba();
+    let cuerpo = br#"{"id":"evt_32","tipo":"pago.aprobado"}"#;
+    let t = ahora();
+    let pedir = |firma: &str| {
+        let h = [("Firma", firma), ("Idempotency-Key", "k-32")];
+        p.s.responder(&peticion("POST", "/aviso", &h, cuerpo), "x")
+    };
+    assert_eq!(pedir(&format!("t={t},v1={}", "0".repeat(64))).estado, 401, "PAG-032");
+    let buena = pedir(&firmar(t, cuerpo));
+    assert_eq!((buena.estado, cabecera(&buena, "Idempotent-Replayed")), (200, None), "PAG-032: el 401 no quedó guardado");
 }

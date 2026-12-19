@@ -66,6 +66,15 @@ impl Json {
         }
     }
 
+    pub(crate) fn representable(&self) -> bool {
+        match self {
+            Json::Numero(n) => n.is_finite(),
+            Json::Lista(l) => l.iter().all(Json::representable),
+            Json::Objeto(m) => m.values().all(Json::representable),
+            _ => true,
+        }
+    }
+
     pub fn escribir(&self) -> String {
         let mut s = String::new();
         self.volcar(&mut s);

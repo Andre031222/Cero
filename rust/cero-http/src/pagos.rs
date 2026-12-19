@@ -310,12 +310,12 @@ pub(crate) fn idempotente(
     almacen: &dyn Operaciones,
     p: &Peticion,
     log: &Log,
-    correr: impl FnOnce() -> Respuesta,
+    correr: impl FnOnce() -> (Respuesta, bool),
 ) -> Respuesta {
     if p.metodo != "POST" && p.metodo != "PATCH" {
-        return correr();
+        return correr().0;
     }
-    let Some(valor) = p.cabecera("idempotency-key") else { return correr() };
+    let Some(valor) = p.cabecera("idempotency-key") else { return correr().0 };
     let Some(clave) = clave_valida(valor) else {
         return Respuesta::texto("Idempotency-Key inválida").estado(400);
     };
@@ -342,8 +342,10 @@ pub(crate) fn idempotente(
         }
     }
     let mut pendiente = Pendiente { almacen, llave: &llave, hecha: false };
-    let r = correr();
-    let desenlace = if r.estado >= 500 {
+    let (r, sin_forma) = correr();
+    let desenlace = if sin_forma {
+        Desenlace::NoCabe
+    } else if r.estado >= 500 {
         Desenlace::Libre
     } else if r.cuerpo.len() > TOPE_GUARDADA {
         log.escribir(Nivel::Aviso, "una respuesta de {} octetos a {} {} no se guarda: pasa de 1 MiB",

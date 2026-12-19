@@ -35,6 +35,9 @@ fn main() -> io::Result<()> {
             if evento.get("tipo").and_then(|t| t.texto()) == Some("falla") {
                 return Err(Fallo::nuevo(500, "el aviso pidió fallar"));
             }
+            if let Some(ms) = evento.get("espera").and_then(|e| e.entero()) {
+                thread::sleep(Duration::from_millis(ms.clamp(0, 5000) as u64));
+            }
             a.fetch_add(1, Ordering::SeqCst);
             Ok(json!({"id": evento.get("id").and_then(|i| i.texto()).unwrap_or("")}))
         })
@@ -47,7 +50,17 @@ fn main() -> io::Result<()> {
             if pedido.get("falla").and_then(|f| f.bool()) == Some(true) {
                 return Err(Fallo::nuevo(500, "el cobro pidió fallar"));
             }
+            if pedido.get("irrepresentable").and_then(|f| f.bool()) == Some(true) {
+                return Ok(json!({"cobro": n, "monto": f64::NAN}));
+            }
             Ok(json!({"cobro": n, "monto": pedido.get("monto").and_then(|m| m.numero())}))
+        })
+        .post("/pagos/protegido", |_| "protegido")
+        .usar(|c, siguiente| {
+            if c.peticion.camino() == "/pagos/protegido" {
+                c.token_csrf();
+            }
+            siguiente(c)
         })
         .get("/pagos/cuenta", move |_| json!({"avisos": ca.load(Ordering::SeqCst), "cobros": cb.load(Ordering::SeqCst)}))
         .csrf(&["/eco", "/pagos/cobro"])

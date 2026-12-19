@@ -498,12 +498,12 @@ impl Servidor {
             return self.del_fallo(ctx, ruta, &fallo);
         };
         let correr = || match f(ctx) {
-            Ok(r) => r,
-            Err(fallo) => self.del_fallo(ctx, ruta, &fallo),
+            Ok(r) => (r, false),
+            Err(fallo) => (self.del_fallo(ctx, ruta, &fallo), fallo.sin_forma()),
         };
         match &self.idempotencia {
             Some(almacen) if !self.es_aviso(nombre) => pagos::idempotente(&**almacen, ctx.peticion, &self.log, correr),
-            _ => correr(),
+            _ => correr().0,
         }
     }
 
