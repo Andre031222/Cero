@@ -6,7 +6,7 @@ vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito qui
 
 **Estado: hito 1, más pagos.** HTTP/1.1, ruteo, plazos, avisos firmados e idempotencia. **27 de 27
 vectores del banco**, 13 de 13 ataques de HTTP/1.1, 32 de 34 en `pagos.py` (los otros dos no
-aplican: sin CSRF ni sesiones) y 114 pruebas propias, que citan 82 requisitos.
+aplican: sin CSRF ni sesiones) y 116 pruebas propias, que citan 82 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -217,7 +217,7 @@ a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 0 o negativo sale con 1 sin escuchar.
 
 Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 27 de 27 vectores, 13 de 13 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 114 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+(los ocho de HTTP/2 salen «n/a») y 116 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto

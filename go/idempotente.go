@@ -219,10 +219,12 @@ func (s *Aplicacion) idempotente(resolucion resolucion, p *Peticion) Respuesta {
 	guardada.Cabeceras = slices.DeleteFunc(slices.Clone(r.Cabeceras), func(c [2]string) bool {
 		return strings.EqualFold(c[0], "set-cookie")
 	})
-	e := Entrada{Ficha: propia, Huella: huella, Fase: Guardada, Respuesta: guardada, Vence: time.Now().Add(retencionIdempotente)}
+	e := Entrada{Ficha: propia, Huella: huella, Fase: Usada, Vence: time.Now().Add(retencionIdempotente)}
 	if octetos(guardada) > topeGuardable {
 		s.registro.Printf("idempotencia: %s %s dio una respuesta de más de 64 KiB y no se guardó", p.Metodo, resolucion.molde)
-		e.Fase, e.Respuesta = Usada, Respuesta{}
+	} else {
+		guardada.Cuerpo = slices.Clone(r.Cuerpo)
+		e.Fase, e.Respuesta = Guardada, guardada
 	}
 	if err := s.almacen.Guardar(clave, e); err != nil {
 		s.registro.Printf("idempotencia: %s %s no pudo guardar su respuesta: %v", p.Metodo, resolucion.molde, err)

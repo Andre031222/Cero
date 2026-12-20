@@ -147,7 +147,7 @@ func (a *aviso) envolver(accion Accion) Accion {
 			return v
 		}
 		r := comoRespuesta(v)
-		if r.Estado >= 200 && r.Estado < 300 {
+		if _, vale := r.cabeza(false); vale && r.Estado >= 200 && r.Estado < 300 {
 			hasta = time.Unix(t, 0).Add(a.tolerancia)
 		}
 		return r

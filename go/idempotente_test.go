@@ -112,12 +112,42 @@ func TestPAG_020_PAG_030_SeGuardaHasta64KiBConSusCabeceras(t *testing.T) {
 		if len(a.Cuerpo) != justo+sobra || veces.Load() != 1 {
 			t.Fatalf("la primera trae %d octetos y la acción corrió %d veces", len(a.Cuerpo), veces.Load())
 		}
-		if sobra == 0 && (b.Estado != 303 || b.Cabeceras[0] != [2]string{"Location", destino} || &b.Cuerpo[0] != &a.Cuerpo[0]) {
-			t.Fatalf("la redirección no se repite o su cuerpo se copió: %d %v", b.Estado, b.Cabeceras)
+		if sobra == 0 && (b.Estado != 303 || b.Cabeceras[0] != [2]string{"Location", destino}) {
+			t.Fatalf("la redirección no se repite: %d %v", b.Estado, b.Cabeceras)
 		}
 		if sobra == 1 && b.Estado != 409 {
 			t.Fatalf("un octeto de más: %d", b.Estado)
 		}
+	}
+}
+
+func TestPAG_020_LaRepeticionNoCambiaSiLaAccionReusaSuBufer(t *testing.T) {
+	bufer := make([]byte, 1)
+	s := silencio(Servidor().Idempotente().Post("/cobro", func(p *Peticion) any {
+		copy(bufer, p.Cuerpo)
+		return bufer
+	}))
+	cobrar(s, "k1", "1")
+	cobrar(s, "k2", "2")
+	for clave, cuerpo := range map[string]string{"k1": "1", "k2": "2"} {
+		if r := cobrar(s, clave, cuerpo); !replayed(r) || string(r.Cuerpo) != cuerpo {
+			t.Fatalf("%s repite %q", clave, r.Cuerpo)
+		}
+	}
+}
+
+func TestPAG_013_UnAvisoCon2xxQueNoSePuedeMandarVuelveACorrer(t *testing.T) {
+	var veces atomic.Int64
+	s := silencio(Servidor().Aviso("/aviso", secretoPrueba, func(*Peticion) any {
+		if veces.Add(1) == 1 {
+			return Estado(200, "ok").Con("X-Mala", "a\r\nb")
+		}
+		return "ok"
+	}))
+	firma := firmar(secretoPrueba, time.Now().Unix(), "{}")
+	a, b, c := avisar(s, firma, "{}"), avisar(s, firma, "{}"), avisar(s, firma, "{}")
+	if a.Estado != 500 || b.Estado != 200 || c.Estado != 200 || veces.Load() != 2 {
+		t.Fatalf("%d, %d, %d y la acción corrió %d veces", a.Estado, b.Estado, c.Estado, veces.Load())
 	}
 }
 
