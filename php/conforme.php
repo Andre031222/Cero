@@ -70,7 +70,8 @@ $servidor = servidor()
         if (!empty($cobro->falla)) {
             throw new RuntimeException('el cobro falla a propósito');
         }
-        return ['cobro' => $numero, 'monto' => $cobro->monto ?? null, 'nota' => empty($cobro->irrepresentable) ? null : NAN];
+        return ['cobro' => $numero, 'monto' => $cobro->monto ?? null, 'nota' => empty($cobro->irrepresentable) ? null : NAN]
+            + (isset($cobro->relleno) ? ['relleno' => str_repeat('a', (int) $cobro->relleno)] : []);
     })
     ->usar(function (Peticion $p, callable $siguiente) {
         if ($p->camino === '/pagos/protegido') {

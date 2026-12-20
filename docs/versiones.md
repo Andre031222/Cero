@@ -264,11 +264,13 @@ enciende CSRF con `/eco`, `/control` y `/pagos/cobro` exentas.
 
 Revisión posterior: «en curso» ya no vence a los 60 s, que dejaba cobrar dos veces desde otro proceso
 con una acción lenta, y vale mientras viva el proceso que la puso. La interfaz `Claves` cambia:
-`tomar()` devuelve la reserva, y `guardar()` y `soltar()` la reciben y solo tocan la propia. Un 4xx
-de `manejar()` y un estado que no se puede enviar gastan la clave; antes la soltaban y el reintento
-volvía a cobrar. Un `PATCH` en el camino de un `aviso()` pasa por `idempotente()` y por CSRF. Un
+`tomar()` devuelve la reserva, `guardar()` la recibe y solo toca la propia, y `soltar()` desaparece:
+si la acción empezó, la clave se gastó y su respuesta se repite con cualquier estado, también un 5xx
+o el 500 de una respuesta que no se puede formar. Se guardan hasta 64 KiB por respuesta, cabeceras
+incluidas; una mayor se entrega y la repetición recibe 409. Un `PATCH` en el camino de un `aviso()` pasa por `idempotente()` y por CSRF. Un
 almacén caído es 503 antes de la acción y no tapa la respuesta después. `MemoriaDeClaves` admite
-256 MiB y cada clave en vuelo aparta 1 MiB. La tabla de `TablaDeClaves` tiene una columna más: una
+256 MiB y cada clave en vuelo cuenta 64 KiB, unas 4000 a la vez. `python3 spec/banco/pagos.py` da
+34 de 34 contra `conforme.php`. La tabla de `TablaDeClaves` tiene una columna más: una
 creada antes hay que borrarla.
 
 ### C++: `aviso()` e `idempotente()` (`PAG-001` a `PAG-033`)

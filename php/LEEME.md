@@ -24,7 +24,7 @@ son 27 archivos y 6 382 líneas en `cero/`; las pruebas, 24 archivos y 7 184 lí
 | h2 | HTTP/2 por conocimiento previo y por `Upgrade: h2c`, HPACK y sus topes | 8 de 8 ataques · h2spec 145 de 146 · `H2-001`–`H2-061` |
 | tls | HTTPS con TLS 1.2 y 1.3, h2 por ALPN y certificado que se cambia sin reiniciar | h2spec 146 de 146 sobre TLS · `SES-009` y `SEG-005` por el socket |
 | 6 | Estáticos con rangos y validadores, subidas `multipart/form-data` y gzip, en los dos protocolos | 31 pruebas · sin requisitos numerados todavía: ver [Estáticos, subidas y gzip](#estáticos-subidas-y-gzip) |
-| pagos | Avisos firmados con HMAC-SHA256 e idempotencia con `Idempotency-Key`, en memoria o en SQLite | 28 de 28 vectores de `pagos.py` · `PAG-001`–`PAG-030` |
+| pagos | Avisos firmados con HMAC-SHA256 e idempotencia con `Idempotency-Key`, en memoria o en SQLite | 34 de 34 vectores de `pagos.py` · `PAG-001`–`PAG-033` |
 | 7 | WebSocket (RFC 6455), también sobre TLS, y eventos del servidor por HTTP/1.1 y HTTP/2, con una sola cola de salida | 182 de 182 casos al estilo Autobahn · sin requisitos numerados todavía |
 
 Solo PHP 8.5 en la línea de órdenes y lo que trae dentro (`json`, `pcre`, los *streams*, y
@@ -1209,17 +1209,17 @@ tolerancia.
 `Idempotency-Key`. La clave se guarda por identidad (`Authorization` y el valor de la cookie de sesión,
 aunque llegue en otro campo `Cookie`; las demás cookies no cuentan) con la huella de la petición (SHA-256 del método, el camino, la
 consulta y el SHA-256 del cuerpo, separados). La misma clave y huella recibe la primera respuesta con
-`Idempotent-Replayed: true`, sin `Set-Cookie`; otra huella, 422; en curso, 409. Toda respuesta de la
-acción menor que 500 gasta la clave durante 24 h, también un `Rechazo` que lanza la acción (un 402
-después de cobrar no cobra dos veces) y lo que responde un `manejar()` a su excepción. Un 5xx, o una
-excepción que nadie maneja, libera la clave; lo que se rechaza
-antes de la acción (CSRF, limitador, tope, la propia clave mal formada) no la toca. Si la acción
-terminó y lo que falla es formar la respuesta (un `NAN` en el JSON, un estado 999), o la respuesta pasa de 1 MiB, la
-clave queda usada y la repetición recibe 409; lo segundo anota un `AVISO` en el registro sin la clave.
+`Idempotent-Replayed: true`, sin `Set-Cookie`; otra huella, 422; en curso, 409. Si la acción
+empezó, la clave se gastó durante 24 h: lo que respondió, con cualquier estado y con sus cabeceras,
+se guarda y se repite, también un 5xx, un `Rechazo`, lo que responde un `manejar()` o el 500 de una
+respuesta que no se puede formar (un `NAN` en el JSON, un estado 999). Lo que se rechaza antes de la
+acción (CSRF, limitador, tope, la propia clave mal formada) no la toca. Una respuesta de más de
+64 KiB, cabeceras incluidas, se entrega pero no se guarda: la repetición recibe 409 y el registro
+anota un `AVISO` sin la clave.
 
 | Almacén | Para qué |
 |---|---|
-| `MemoriaDeClaves(maximo: 100000, tope: 256 << 20)` | un proceso; cada clave en vuelo aparta 1 MiB y las cabeceras guardadas cuentan; lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
+| `MemoriaDeClaves(maximo: 100000, tope: 256 << 20)` | un proceso; cada clave en vuelo cuenta 64 KiB, sin reservar la memoria (caben unas 4000 a la vez); lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
 | `TablaDeClaves($archivo, tabla: 'idempotencia')` | SQLite compartido entre procesos de una máquina; «en curso» se mira y se inserta dentro de un `BEGIN IMMEDIATE` |
 
 «En curso» no vence mientras viva el proceso que corre la acción, por lenta que sea. Una acción de PHP
@@ -1230,8 +1230,8 @@ bloqueo: si sigue puesto responde 409, y si no, la toma. Por eso la base tiene q
 local, y esos archivos no se borran con el servidor en marcha; una caída deja el suyo, vacío.
 
 Un almacén propio implementa `Claves`: `tomar()` devuelve la reserva (un texto) si la clave es nueva,
-o `[huella, respuesta]` si ya estaba, con `null` de respuesta mientras sigue en curso. `guardar()` y
-`soltar()` reciben esa reserva y no hacen nada si la marca ya es de otra petición. Si el almacén
+o `[huella, respuesta]` si ya estaba, con `null` de respuesta mientras sigue en curso. `guardar()`
+recibe esa reserva y no hace nada si la marca ya es de otra petición. Si el almacén
 falla antes de la acción, 503 con `Retry-After`; si falla después, la respuesta sale igual y el fallo
 queda en el registro.
 

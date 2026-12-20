@@ -377,17 +377,22 @@ final class Servidor
         if (!$firmado && $this->guardia->csrf?->admite($peticion) === false) {
             return texto('token CSRF ausente o inválido', 403);
         }
+        if ($this->idempotencia === null || $firmado) {
+            return $this->ejecutar($accion, $peticion);
+        }
+        return $this->idempotencia->correr($peticion, fn() => $this->ejecutar($accion, $peticion));
+    }
+
+    private function ejecutar(Closure $accion, Peticion $peticion): Respuesta
+    {
         try {
-            if ($this->idempotencia === null || $firmado) {
-                return respuesta($accion($peticion));
-            }
-            return $this->idempotencia->correr($peticion, fn() => $accion($peticion));
+            return respuesta($accion($peticion));
         } catch (Throwable $fallo) {
             return $this->recuperar($fallo, $peticion);
         }
     }
 
-    public function recuperar(Throwable $fallo, Peticion $peticion): Respuesta
+    private function recuperar(Throwable $fallo, Peticion $peticion): Respuesta
     {
         if ($fallo instanceof Rechazo) {
             return texto($fallo->motivo, $fallo->estado);
@@ -404,7 +409,7 @@ final class Servidor
         return $this->interno($peticion, ' falló', $fallo);
     }
 
-    private function interno(Peticion $peticion, string $que, Throwable $fallo): Respuesta
+    public function interno(Peticion $peticion, string $que, Throwable $fallo): Respuesta
     {
         $ruta = "{$peticion->verbo} {$peticion->camino}";
         $peticion->soltarSesion();
