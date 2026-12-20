@@ -62,4 +62,14 @@ servidor
     return "ok"
   })
 
+const textoCupo = process.env["CERO_CUPO"]
+if (textoCupo !== undefined) {
+  const cupo = Number(textoCupo)
+  if (!/^[0-9]+$/.test(textoCupo) || cupo <= 0) {
+    console.error("cero no arranca: CERO_CUPO tiene que ser un entero positivo")
+    process.exit(2)
+  }
+  servidor.limite(cupo, 60_000)
+}
+
 console.error(`cero escucha en 127.0.0.1:${await (puerto === undefined ? servidor.escuchar() : servidor.escuchar(Number(puerto)))}`)

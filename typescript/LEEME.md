@@ -4,13 +4,14 @@ Octava implementación del contrato de [`spec/`](../spec), escrita contra los re
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones y CSRF. Pasa los 27 vectores del banco, los 14
-ataques de HTTP/1.1 y los 34 de pagos, y sus pruebas citan 103 requisitos. Todavía no habla HTTP/2.
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF y límite de peticiones. Pasa los 27 vectores del banco, los 14
+ataques de HTTP/1.1, los 34 de pagos y los 3 de `limite.py`, y sus pruebas citan 106 requisitos. Todavía no habla HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 27 de 27 vectores · 14 de 14 ataques de HTTP/1.1 · 54 requisitos citados |
 | 2 | Sesiones y CSRF | `SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-019`, con 50 000 pasos al azar contra un modelo |
+| 3 | Límite de peticiones | `SEG-020`–`SEG-022`, con 20 000 pasos al azar contra un modelo y 3 de 3 en `limite.py` |
 
 ## Cómo se usa
 
@@ -270,11 +271,27 @@ servidor()
 - `.usar((p, siguiente) => …)` envuelve toda petición, también los 404.
 - `SES-011` y `SES-013` no aplican: el primero no se ve desde fuera y no hay tabla que nombrar.
 
+## Límite de peticiones
+
+- `.limite(cupo, ventanaMs)` activa una ventana fija por cliente (`SEG-020`–`SEG-022`). Un cupo o una
+  ventana de 0 o negativo lanzan `RangeError`.
+- Se evalúa antes que `OPTIONS *`, el camino mal formado, la sesión, los medios, el ruteo y CSRF:
+  al agotar el cupo responde 429 (`demasiadas peticiones`) sin abrir sesión ni ejecutar la acción.
+- Toda respuesta lleva `X-RateLimit-Limit` y `X-RateLimit-Remaining`, sin mutar la respuesta ni
+  pisar las que ya traiga; el 429 añade `Retry-After` en segundos (al menos 1).
+- La clave sale solo de la IP del cliente: una IPv4 mapeada en IPv6 (`::ffff:10.0.0.1`) se agrupa
+  con su IPv4, y cualquier otra IPv6 con su `/64` en forma canónica. Cambiar de ruta no da cupo.
+- La tabla guarda hasta 100 000 clientes en un `Map` por orden de llegada; cada petición saca
+  primero los vencidos y, si hace falta sitio, echa al más viejo.
+- El servidor de conformidad activa `.limite(n, 60_000)` cuando existe `CERO_CUPO=n`, y pasa
+  `spec/banco/limite.py` (3 de 3).
+
 ## Pruebas
 
 ```bash
 node --test "pruebas/*.test.ts"
 python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts
+python3 ../spec/banco/limite.py node conforme.ts
 node conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/pagos.py 127.0.0.1 8777
 ```
@@ -291,9 +308,10 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 103: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+Da 106: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
 `RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`;
-en `pruebas/sesiones.test.ts`, de `SES-001` a `SES-010`, `SES-012` y de `SEG-015` a `SEG-019`.
+en `pruebas/sesiones.test.ts`, de `SES-001` a `SES-010`, `SES-012` y de `SEG-015` a `SEG-019`;
+en `pruebas/limite.test.ts`, de `SEG-020` a `SEG-022`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,

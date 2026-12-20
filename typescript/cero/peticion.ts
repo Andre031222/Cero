@@ -47,6 +47,7 @@ export class Peticion {
   cuerpo: Buffer
   variables: Record<string, string> = {}
   segura = false
+  cliente = ""
   abierta: Sesion | undefined
 
   constructor(verbo: string, destino: string, cabeceras: Cabeceras = [], cuerpo = VACIO, version = "HTTP/1.1") {

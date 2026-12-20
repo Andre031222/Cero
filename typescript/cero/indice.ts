@@ -1,3 +1,4 @@
+export { Limitador } from "./limite.ts"
 export { Rechazo } from "./errores.ts"
 export { Peticion } from "./peticion.ts"
 export { Respuesta, json, redirigir, texto } from "./respuesta.ts"

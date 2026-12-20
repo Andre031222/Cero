@@ -5,6 +5,7 @@ import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } 
 import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
 import { Csrf, Sesion, Sesiones, idDeGalleta, type AlmacenSesiones } from "./sesion.ts"
+import { Limitador, conCabeceras } from "./limite.ts"
 import { TOPE_AVISO, aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
 export type Ajustes = {
@@ -135,6 +136,7 @@ export class Servidor {
   private almacen: Almacen | undefined
   private almacenSesiones: AlmacenSesiones = new Sesiones()
   private guardia: Csrf | undefined
+  limitador: Limitador | undefined
   private medios: Medio[] = []
   avisar = (mensaje: string) => console.error(mensaje)
 
@@ -176,6 +178,11 @@ export class Servidor {
     return this
   }
 
+  limite(cupo: number, ventanaMs: number): this {
+    this.limitador = new Limitador(cupo, ventanaMs)
+    return this
+  }
+
   usar(medio: Medio): this {
     this.medios.push(medio)
     return this
@@ -191,6 +198,13 @@ export class Servidor {
   }
 
   async responder(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
+    if (!this.limitador) return this.contestar(peticion, resuelta)
+    const { admitida, cabeceras } = this.limitador.pedir(peticion.cliente)
+    const respuesta = admitida ? await this.contestar(peticion, resuelta) : texto("demasiadas peticiones", 429)
+    return conCabeceras(respuesta, cabeceras)
+  }
+
+  private async contestar(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
     if (peticion.destino === "*") return new Respuesta(200, [["Allow", METODOS.join(", ")]])
     const almacen = this.almacenSesiones
     const conSesion = !(resuelta.tipo === "resuelta" && resuelta.topeAviso !== undefined)
@@ -320,6 +334,7 @@ export class Servidor {
     try {
       peticion = await leerCabecera(lector)
       if (!peticion) return false
+      peticion.cliente = socket.remoteAddress ?? ""
       resuelta = this.resolver(peticion)
       const tope = Math.min(limiteCuerpo, (resuelta.tipo === "resuelta" && resuelta.topeAviso) || limiteCuerpo)
       const forma = encuadre(peticion, tope)
