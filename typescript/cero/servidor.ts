@@ -141,6 +141,8 @@ export class Servidor {
   limitador: Limitador | undefined
   private politicaCors: Cors | undefined
   private cabecerasSeg = new Cabeceras()
+  private accionDefecto: Accion | undefined
+  private manejadorError: ((peticion: Peticion, fallo: unknown) => Respuesta) | undefined
   private medios: Medio[] = []
   avisar = (mensaje: string) => console.error(mensaje)
 
@@ -202,6 +204,16 @@ export class Servidor {
     return this
   }
 
+  porDefecto(accion: Accion): this {
+    this.accionDefecto = accion
+    return this
+  }
+
+  alFallar(manejador: (peticion: Peticion, fallo: unknown) => Respuesta): this {
+    this.manejadorError = manejador
+    return this
+  }
+
   direccion(anfitrion: string): this {
     this.anfitrion = anfitrion
     return this
@@ -253,6 +265,7 @@ export class Servidor {
       return comoRespuesta(await hacer(peticion))
     } catch (fallo) {
       if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)
+      if (this.manejadorError) return this.manejadorError(peticion, fallo)
       this.avisar(`cero: ${peticion.verbo} ${patron} falló: ${fallo instanceof Imposible ? fallo.message : clase(fallo)}`)
       return texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
     }
@@ -264,7 +277,9 @@ export class Servidor {
   }
 
   private async despachar(peticion: Peticion, resuelta: Resolucion): Promise<Respuesta> {
-    if (resuelta.tipo === "no-encontrada") return texto("no encontrado", 404)
+    if (resuelta.tipo === "no-encontrada") {
+      return this.accionDefecto ? this.aSalvo(peticion, peticion.camino, this.accionDefecto) : texto("no encontrado", 404)
+    }
     if (resuelta.tipo === "no-permitida") {
       return texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
     }

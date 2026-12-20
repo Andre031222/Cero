@@ -1,4 +1,5 @@
 import { esToken, type Cabeceras } from "./peticion.ts"
+import { sanearNombre } from "./saneado.ts"
 
 const FRASES: Record<number, string> = {
   200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 301: "Moved Permanently", 302: "Found",
@@ -45,6 +46,17 @@ export function json(valor: unknown, estado = 200): Respuesta {
 
 export function redirigir(destino: string, estado = 302): Respuesta {
   return new Respuesta(estado, [["Location", destino.replace(NO_VISIBLE, encodeURIComponent)]])
+}
+
+export function descarga(cuerpo: Buffer, nombre: string, tipo = "application/octet-stream"): Respuesta {
+  return new Respuesta(
+    200,
+    [
+      ["Content-Type", tipo],
+      ["Content-Disposition", `attachment; filename="${sanearNombre(nombre)}"`],
+    ],
+    cuerpo,
+  )
 }
 
 const esPar = (par: unknown) => Array.isArray(par) && par.length === 2 && par.every((v) => typeof v === "string")

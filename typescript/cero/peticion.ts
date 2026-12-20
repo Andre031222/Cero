@@ -80,8 +80,29 @@ export class Peticion {
     return this.variables[nombre]
   }
 
-  parametro(nombre: string): string | undefined {
-    return new URLSearchParams(this.consulta).get(nombre) ?? undefined
+  variableEntero(nombre: string): number {
+    const crudo = this.variable(nombre) ?? ""
+    if (!/^-?[0-9]+$/.test(crudo)) throw new Rechazo(400, `la variable ${nombre} debe ser un entero`)
+    return Number(crudo)
+  }
+
+  variableNumero(nombre: string): number {
+    const crudo = this.variable(nombre) ?? ""
+    const valor = Number(crudo)
+    if (!crudo.trim() || !Number.isFinite(valor)) throw new Rechazo(400, `la variable ${nombre} debe ser un número`)
+    return valor
+  }
+
+  variableBool(nombre: string): boolean {
+    const crudo = (this.variable(nombre) ?? "").toLowerCase()
+    if (crudo === "true" || crudo === "1" || crudo === "si" || crudo === "sí") return true
+    if (crudo === "false" || crudo === "0" || crudo === "no") return false
+    throw new Rechazo(400, `la variable ${nombre} debe ser booleana`)
+  }
+
+  parametro(nombre: string, defecto?: string): string | undefined {
+    const params = new URLSearchParams(this.consulta)
+    return params.has(nombre) ? params.get(nombre) ?? "" : defecto
   }
 
   texto(): string {
