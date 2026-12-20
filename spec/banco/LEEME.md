@@ -171,3 +171,23 @@ Tres vectores para `SEG-020`, `SEG-021` y `SEG-022` de [`spec/seguridad.md`](../
 | `SEG-021` | cinco `GET /` por conexiones distintas | 200 con `X-RateLimit-Limit: 5` y `X-RateLimit-Remaining` de 4 a 0 |
 | `SEG-020` | una sexta `GET /` | 429 con `X-RateLimit-Remaining: 0` y `Retry-After` entre 1 y 60 |
 | `SEG-022` | siete rutas y verbos fijos (incluidos `/nada` y `OPTIONS *`) y 2000 peticiones al azar (`CERO_AZAR` los cambia) | todas 429 |
+
+## Las cabeceras de seguridad: `cabeceras.py`
+
+Seis vectores para `SEG-001` a `SEG-006` de [`spec/seguridad.md`](../seguridad.md). Arranca el servidor de conformidad con su configuración por defecto y comprueba las cabeceras en respuestas normales, errores y un rechazo del parser:
+
+```bash
+(cd python && python3 ../spec/banco/cabeceras.py python3 -B -m cero.conforme)
+(cd go && python3 ../spec/banco/cabeceras.py ./conforme)
+(cd csharp && python3 ../spec/banco/cabeceras.py dotnet Conforme/bin/Release/net10.0/Conforme.dll)
+(cd typescript && python3 ../spec/banco/cabeceras.py node conforme.ts)
+```
+
+| Vector | Lo que se comprueba | Lo que se espera |
+|---|---|---|
+| `SEG-001` | `GET /`, `GET /nada`, `OPTIONS *`, `GET /` sin `Host` y 2000 al azar | todas llevan `X-Content-Type-Options: nosniff` |
+| `SEG-002` | `GET /` | `X-Frame-Options` impide el enmarcado (`DENY` o `SAMEORIGIN`) |
+| `SEG-003` | `GET /` | `Referrer-Policy` declarada |
+| `SEG-004` | `GET /` | `Permissions-Policy` incluye `camera=()`, `microphone=()`, `geolocation=()` |
+| `SEG-005` | `GET /` sin TLS | sin `Strict-Transport-Security` |
+| `SEG-006` | `GET /` sin CSP declarada | sin `Content-Security-Policy` |
