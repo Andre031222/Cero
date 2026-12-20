@@ -64,6 +64,7 @@ struct Banco {
             ++*veces;
             if (const auto* e = cuerpo.get("espera")) this_thread::sleep_for(chrono::milliseconds{e->entero().value_or(0)});
             if (const auto* f = cuerpo.get("falla"); f && f->booleano().value_or(false)) throw runtime_error("falló");
+            if (const auto* f = cuerpo.get("caida"); f && f->booleano().value_or(false)) throw Fallo{503, "no"};
             if (const auto* f = cuerpo.get("rechaza"); f && f->booleano().value_or(false)) throw Fallo{403, "no"};
             if (const auto* f = cuerpo.get("nan"); f && f->booleano().value_or(false)) return Objeto{{"x", NAN}};
             if (const auto* f = cuerpo.get("grande"); f && f->booleano().value_or(false)) return string(kMaxGuardada + 1, 'x');
@@ -309,15 +310,27 @@ PRUEBA(pag_023_la_identidad_separa_claves) {
     COMPRUEBA(identidad_de(una, "k") != identidad_de(otra, "k"), "PAG-023: cookies partidas");
 }
 
-PRUEBA(pag_024_solo_el_5xx_de_la_accion_libera) {
+PRUEBA(pag_024_si_la_accion_empezo_la_clave_se_gasto) {
     Banco b;
-    COMPRUEBA(b(cobro("k24", R"({"falla":true})")).estado == 500, "PAG-024: 500");
-    COMPRUEBA(b(cobro("k24", R"({"falla":true})")).estado == 500 && *b.veces == 2, "PAG-024: liberada");
-    COMPRUEBA(b(cobro("k24b", R"({"rechaza":true})")).estado == 403, "PAG-024: 403 de la acción");
-    const auto r = b(cobro("k24b", R"({"rechaza":true})"));
-    COMPRUEBA(r.estado == 403 && tiene(r, "Idempotent-Replayed") && *b.veces == 3, "PAG-024: el 4xx se guarda");
+    int corridas = 0;
+    for (const auto& [cuerpo, estado] : vector<pair<string, unsigned>>{
+             {R"({"falla":true})", 500}, {R"({"caida":true})", 503}, {R"({"rechaza":true})", 403}}) {
+        const auto primera = b(cobro("k24" + cuerpo.substr(2, 5), cuerpo));
+        const auto segunda = b(cobro("k24" + cuerpo.substr(2, 5), cuerpo));
+        COMPRUEBA(primera.estado == estado && segunda.estado == estado && primera.cuerpo == segunda.cuerpo &&
+                      !tiene(primera, "Idempotent-Replayed") && tiene(segunda, "Idempotent-Replayed") &&
+                      *b.veces == ++corridas,
+                  formato("PAG-024: {}: {} y {}, {} veces", cuerpo, primera.estado, segunda.estado, b.veces->load()));
+    }
     COMPRUEBA(b(cobro("k24c", "{roto")).estado == 400 && tiene(b(cobro("k24c", "{roto")), "Idempotent-Replayed"),
               "PAG-024: el 400 del JSON es de la acción");
+}
+
+PRUEBA(pag_020_una_redireccion_se_repite_con_su_location) {
+    const auto s = Servidor{}.post("/cobro", [](const Contexto&) { return Respuesta::redirigir("/recibo"); }).idempotente();
+    s.responder(cobro("k20r"));
+    const auto r = s.responder(cobro("k20r"));
+    COMPRUEBA(r.estado == 302 && tiene(r, "Location") && tiene(r, "Idempotent-Replayed"), "PAG-020");
 }
 
 string ficha(const Reserva& r) { return get<Nueva>(r).ficha; }
@@ -335,19 +348,15 @@ PRUEBA(pag_025_pasada_la_retencion_la_clave_es_nueva) {
 }
 
 PRUEBA(pag_026_reservar_es_insertar_si_no_existe_y_solo_se_toca_la_propia) {
-    ClavesEnMemoria c;
+    ClavesEnMemoria c{10, 64 << 20, 0s};
     const auto primera = ficha(c.reservar("k", "h"));
-    COMPRUEBA(get<Anterior>(c.reservar("k", "h")).en_curso, "PAG-026: insertar si no existe");
-    c.soltar("k", primera);
+    COMPRUEBA(en_curso(c.reservar("k", "h")), "PAG-026: insertar si no existe");
+    c.cerrar("k", primera, nullopt);
     const auto segunda = ficha(c.reservar("k", "h"));
     c.cerrar("k", primera, Respuesta::texto("tarde"));
     COMPRUEBA(en_curso(c.reservar("k", "h")), "PAG-026: la que termina tarde no pisa la nueva");
-    c.soltar("k", primera);
-    COMPRUEBA(en_curso(c.reservar("k", "h")), "PAG-026: ni la borra");
-    c.cerrar("k", segunda, Respuesta::texto("propia"));
-    const auto r = c.reservar("k", "h");
-    const auto* guardada = get_if<Anterior>(&r);
-    COMPRUEBA(guardada && guardada->respuesta && guardada->respuesta->cuerpo == "propia", "PAG-026: la propia sí");
+    c.cerrar("k", segunda, nullopt);
+    COMPRUEBA(holds_alternative<Nueva>(c.reservar("k", "h")), "PAG-026: la propia sí");
 }
 
 PRUEBA(pag_026_la_marca_en_curso_no_caduca_con_la_accion_corriendo) {
@@ -384,10 +393,6 @@ public:
             i->second.en_curso = false;
             i->second.respuesta = std::move(r);
         }
-    }
-    void soltar(const string& clave, const string& f) override {
-        const lock_guard tomado{m_};
-        if (const auto i = e_.find(clave); i != e_.end() && i->second.ficha == f) e_.erase(i);
     }
     optional<chrono::milliseconds> arriendo() const override { return arriendo_; }
     void renovar(const string& clave, const string& f) override {
@@ -426,19 +431,19 @@ PRUEBA(pag_027_lleno_es_503_antes_de_la_accion) {
     const auto r = b(cobro("k27b"));
     COMPRUEBA(r.estado == 503 && tiene(r, "Retry-After") && *b.veces == 1, "PAG-027: 503 sin acción");
     COMPRUEBA(tiene(b(cobro("k27a")), "Idempotent-Replayed"), "PAG-027: no olvida la que vale");
-    Banco poco{make_shared<ClavesEnMemoria>(100, size_t{1} << 20)};
+    Banco poco{make_shared<ClavesEnMemoria>(100, kMaxGuardada)};
     COMPRUEBA(poco(cobro("k27c")).estado == 503, "PAG-027: también por octetos");
 }
 
 PRUEBA(pag_027_lo_en_vuelo_y_las_cabeceras_cuentan_en_los_octetos) {
-    ClavesEnMemoria vuelo{10, (size_t{1} << 20) + 100};
-    COMPRUEBA(holds_alternative<Nueva>(vuelo.reservar("a", "h")), "PAG-027: cabe una");
-    COMPRUEBA(holds_alternative<Lleno>(vuelo.reservar("b", "h")), "PAG-027: la en vuelo aparta 1 MiB");
-    ClavesEnMemoria cabeceras{10, size_t{2} << 20};
-    const auto f = ficha(cabeceras.reservar("a", "h"));
+    ClavesEnMemoria vuelo;
+    int caben = 0;
+    while (caben < 5000 && holds_alternative<Nueva>(vuelo.reservar(formato("{:064}", caben), string(64, 'h')))) ++caben;
+    COMPRUEBA(caben >= 4000 && caben < 4096, formato("PAG-027: caben {} en vuelo", caben));
+    ClavesEnMemoria cabeceras{10, kMaxGuardada * 2};
     auto r = Respuesta::texto("corto");
-    r.extra.emplace_back("X-Grande", string(size_t{3} << 19, 'x'));
-    cabeceras.cerrar("a", f, r);
+    r.extra.emplace_back("X-Grande", string(kMaxGuardada, 'x'));
+    cabeceras.cerrar("a", ficha(cabeceras.reservar("a", "h")), r);
     COMPRUEBA(holds_alternative<Lleno>(cabeceras.reservar("b", "h")), "PAG-027: las cabeceras pesan");
 }
 
@@ -450,7 +455,6 @@ public:
         return Nueva{"1"};
     }
     void cerrar(const string&, const string&, optional<Respuesta>) override { throw runtime_error("sin conexión"); }
-    void soltar(const string&, const string&) override { throw runtime_error("sin conexión"); }
 
 private:
     bool al_reservar_;
@@ -481,26 +485,8 @@ PRUEBA(pag_030_una_respuesta_que_no_cabe_no_se_guarda) {
     COMPRUEBA(b(cobro("k30", R"({"grande":true})")).cuerpo.size() > kMaxGuardada, "PAG-030: se entrega");
     COMPRUEBA(b(cobro("k30", R"({"grande":true})")).estado == 409 && *b.veces == 1, "PAG-030: y queda usada");
     bool anotado = false;
-    for (const auto& l : b.s.log().lineas()) anotado = anotado || l.contains("1 MiB");
+    for (const auto& l : b.s.log().lineas()) anotado = anotado || l.contains("64 KiB");
     COMPRUEBA(anotado, "PAG-030: aviso en el log");
-}
-
-PRUEBA(pag_031_si_falla_cero_la_clave_queda_usada) {
-    Banco b;
-    COMPRUEBA(b(cobro("k31", R"({"nan":true})")).estado == 500, "PAG-031: 500");
-    COMPRUEBA(b(cobro("k31", R"({"nan":true})")).estado == 409 && *b.veces == 1, "PAG-031: 409 sin acción");
-}
-
-PRUEBA(pag_031_un_estado_imposible_deja_la_clave_usada) {
-    auto veces = make_shared<atomic<int>>(0);
-    const auto s = Servidor{}
-                       .post("/cobro", [veces](const Contexto&) {
-                           ++*veces;
-                           return Respuesta::codigo(999);
-                       })
-                       .idempotente();
-    COMPRUEBA(s.responder(cobro("k31e")).estado == 500, "PAG-031: 500");
-    COMPRUEBA(s.responder(cobro("k31e")).estado == 409 && *veces == 1, "PAG-031: 409 sin acción");
 }
 
 PRUEBA(pag_024_una_variable_leida_despues_de_cobrar_no_cobra_otra_vez) {
@@ -519,29 +505,35 @@ PRUEBA(pag_024_una_variable_leida_despues_de_cobrar_no_cobra_otra_vez) {
               formato("PAG-024: {} cobros", veces->load()));
 }
 
-PRUEBA(pag_031_una_cabecera_imposible_o_un_fallo_mal_traducido_dejan_la_clave_usada) {
+PRUEBA(pag_031_lo_que_cero_no_puede_formar_es_un_500_que_se_repite) {
     auto veces = make_shared<atomic<int>>(0);
     const auto s = Servidor{}
                        .post("/cobro", [veces](const Contexto& c) -> Respuesta {
                            ++*veces;
-                           if (c.peticion.cuerpo == "falla") throw Fallo{409, "ya cobrado"};
+                           const auto& caso = c.peticion.cuerpo;
+                           if (caso == "nan") return Respuesta::json(Json{NAN});
+                           if (caso == "estado") return Respuesta::codigo(999);
+                           if (caso == "detalle") throw Fallo{409, "ya cobrado", Json{NAN}};
                            return Respuesta::texto("ok").cabecera("X-Mala", "a\r\nb");
                        })
-                       .al_fallar([](const Contexto&, const Fallo&) { return Respuesta::codigo(700); })
                        .idempotente();
-    for (const auto* cuerpo : {"cabecera", "falla"}) {
+    for (const string caso : {"nan", "estado", "detalle", "cabecera"}) {
         const auto antes = veces->load();
-        const auto p = cobro(string{"k31-"} + cuerpo, cuerpo);
-        const auto a = s.responder(p).estado;
-        const auto b = s.responder(p).estado;
-        COMPRUEBA(a == 500 && b == 409 && *veces == antes + 1, formato("PAG-031: {}: {} y {}", cuerpo, a, b));
+        const auto a = s.responder(cobro("k31-" + caso, caso));
+        const auto b = s.responder(cobro("k31-" + caso, caso));
+        COMPRUEBA(a.estado == 500 && b.estado == 500 && a.cuerpo == b.cuerpo && tiene(b, "Idempotent-Replayed") &&
+                      *veces == antes + 1,
+                  formato("PAG-031: {}: {} {} y {} {}", caso, a.estado, a.cuerpo, b.estado, b.cuerpo));
     }
 }
 
-PRUEBA(pag_030_las_cabeceras_tambien_cuentan_para_no_guardar) {
-    auto r = Respuesta::texto("corto");
-    r.extra.emplace_back("X-Grande", string(kMaxGuardada, 'x'));
-    COMPRUEBA(!para_guardar(r), "PAG-030");
+PRUEBA(pag_030_el_tope_es_64_kib_con_cabeceras) {
+    auto r = Respuesta::texto({});
+    r.extra.emplace_back("X", "1234");
+    r.cuerpo = string((size_t{64} << 10) - r.tipo.size() - 5, 'x');
+    COMPRUEBA(para_guardar(r).has_value(), "PAG-030: 64 KiB justos se guardan");
+    r.extra[0].second += "5";
+    COMPRUEBA(!para_guardar(r), "PAG-030: un octeto más en una cabecera, no");
 }
 
 PRUEBA(pag_023_solo_cuenta_el_valor_de_la_cookie_de_sesion) {

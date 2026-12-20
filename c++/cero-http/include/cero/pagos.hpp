@@ -15,7 +15,7 @@
 
 namespace cero {
 
-inline constexpr std::size_t kMaxGuardada = 1 << 20;
+inline constexpr std::size_t kMaxGuardada = 64 << 10;
 
 struct Firmado {
     std::string cabecera = "Firma";
@@ -42,7 +42,6 @@ public:
     virtual ~Claves() = default;
     virtual Reserva reservar(const std::string& clave, const std::string& huella) = 0;
     virtual void cerrar(const std::string& clave, const std::string& ficha, std::optional<Respuesta> respuesta) = 0;
-    virtual void soltar(const std::string& clave, const std::string& ficha) = 0;
     virtual std::optional<std::chrono::milliseconds> arriendo() const { return std::nullopt; }
     virtual void renovar(const std::string&, const std::string&) {}
 };
@@ -55,7 +54,6 @@ public:
 
     Reserva reservar(const std::string& clave, const std::string& huella) override;
     void cerrar(const std::string& clave, const std::string& ficha, std::optional<Respuesta> respuesta) override;
-    void soltar(const std::string& clave, const std::string& ficha) override;
 
 private:
     struct Entrada {
@@ -68,7 +66,6 @@ private:
 
     void purgar(std::chrono::steady_clock::time_point ahora);
     void quitar(PorNombre<Entrada>::iterator i);
-    PorNombre<Entrada>::iterator propia(const std::string& clave, const std::string& ficha);
 
     std::mutex candado_;
     PorNombre<Entrada> entradas_;
