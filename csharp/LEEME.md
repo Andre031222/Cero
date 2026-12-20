@@ -6,7 +6,7 @@ mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escri
 
 **Estado: en marcha, hito 1, y pagos.** HTTP/1.1, ruteo, avisos firmados e idempotencia. **27 de 27
 vectores del banco**, **13 de 13 en los ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican
-todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **87 requisitos citados** por 133
+todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **87 requisitos citados** por 134
 pruebas.
 
 | Hito | Qué cubre | Estado |
