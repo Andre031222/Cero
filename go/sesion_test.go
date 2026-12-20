@@ -332,6 +332,6 @@ func TestElMedioEnvuelveTodaPeticionYSuPanicoEsUn500(t *testing.T) {
 	for camino, estado := range map[string]int{"/a": 200, "/b": 404, "/panico": 500} {
 		r := n.pedir("GET", camino)
 		igual(t, r.Estado, estado, camino)
-		igual(t, len(r.Cabeceras) == 1, estado != 500, camino+": el medio también ve el 404")
+		igual(t, cabeceraDe(r, "X-Medio") == "1", estado != 500, camino+": el medio también ve el 404")
 	}
 }

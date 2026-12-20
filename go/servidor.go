@@ -55,6 +55,7 @@ type Aplicacion struct {
 	conCsrf    bool
 	exentas    [][]string
 	limitador  *limitador
+	cabeceras  CabecerasDeSeguridad
 	registro   *log.Logger
 }
 
@@ -66,6 +67,7 @@ func Servidor() *Aplicacion {
 		apagado:    apagadoPorDefecto,
 		direccion:  "127.0.0.1",
 		sesiones:   SesionesEnMemoria(inactividadDeSesion, sesionesPorDefecto),
+		cabeceras:  CabecerasPorDefecto(),
 		registro:   log.New(os.Stderr, "cero ", log.LstdFlags),
 	}
 }
@@ -129,6 +131,11 @@ func (s *Aplicacion) SesionesEn(almacen AlmacenDeSesiones) *Aplicacion {
 
 func (s *Aplicacion) Usar(medio Medio) *Aplicacion {
 	s.medios = append(s.medios, medio)
+	return s
+}
+
+func (s *Aplicacion) Cabeceras(c CabecerasDeSeguridad) *Aplicacion {
+	s.cabeceras = c
 	return s
 }
 
@@ -271,7 +278,7 @@ func (e *enCurso) esperarPeticion(conexion net.Conn, r *bufio.Reader, inactivida
 func (s *Aplicacion) sinCupo(conexion net.Conn) {
 	defer conexion.Close()
 	conexion.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
-	cabeza, _ := Estado(503, "demasiadas conexiones").cabeza(true)
+	cabeza, _ := conCabeceras(Estado(503, "demasiadas conexiones"), s.cabeceras.para(false)).cabeza(true)
 	conexion.Write(append(cabeza, "demasiadas conexiones"...))
 	descartar(conexion, 250*time.Millisecond, 64<<10)
 }
@@ -352,9 +359,9 @@ func (s *Aplicacion) rechazar(conexion net.Conn, err error) {
 	var red net.Error
 	switch {
 	case errors.As(err, &r):
-		s.escribir(conexion, Estado(r.estado, r.motivo), false, true)
+		s.escribir(conexion, conCabeceras(Estado(r.estado, r.motivo), s.cabeceras.para(false)), false, true)
 	case errors.As(err, &red) && red.Timeout():
-		s.escribir(conexion, Estado(408, "la petición no llegó a tiempo"), false, true)
+		s.escribir(conexion, conCabeceras(Estado(408, "la petición no llegó a tiempo"), s.cabeceras.para(false)), false, true)
 	default:
 		return
 	}
@@ -365,7 +372,7 @@ func (s *Aplicacion) escribir(conexion net.Conn, r Respuesta, soloCabeza, cerrar
 	cabeza, valida := r.cabeza(cerrar)
 	if !valida {
 		s.registro.Printf("respuesta inválida: estado %d o cabeceras con bytes de control", r.Estado)
-		r = interno("")
+		r = conCabeceras(interno(""), s.cabeceras.para(false))
 		cabeza, _ = r.cabeza(cerrar)
 	}
 	if soloCabeza || r.sinCuerpo() {
@@ -392,17 +399,20 @@ func (s *Aplicacion) mandar(conexion net.Conn, cabeza, cuerpo []byte) error {
 
 func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	if len(s.malas) > 0 {
-		return Estado(500, strings.Join(s.malas, "; "))
+		return conCabeceras(Estado(500, strings.Join(s.malas, "; ")), s.cabeceras.para(p.Segura))
 	}
+	var r Respuesta
 	if s.limitador == nil {
-		return s.responder(p)
-	}
-	admitida, extra := s.limitador.pedir(p.Cliente)
-	r := Estado(429, "demasiadas peticiones")
-	if admitida {
 		r = s.responder(p)
+	} else {
+		admitida, extra := s.limitador.pedir(p.Cliente)
+		r = Estado(429, "demasiadas peticiones")
+		if admitida {
+			r = s.responder(p)
+		}
+		r = conCabeceras(r, extra)
 	}
-	return conCabeceras(r, extra)
+	return conCabeceras(r, s.cabeceras.para(p.Segura))
 }
 
 func (s *Aplicacion) responder(p *Peticion) Respuesta {
