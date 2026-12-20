@@ -18,6 +18,10 @@ def texto(estado, contenido, cabeceras=()):
                      contenido.encode())
 
 
+def error_interno(peticion):
+    return texto(500, f"error interno en {peticion.verbo} {peticion.camino}")
+
+
 def json(valor, estado=200):
     cuerpo = dumps(valor, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     return Respuesta(estado, [("Content-Type", "application/json")], cuerpo)
