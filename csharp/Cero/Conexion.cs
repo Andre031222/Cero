@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
@@ -12,6 +13,8 @@ sealed class Conexion(Socket socket, TimeSpan espera)
     readonly byte[] buffer = new byte[16 * 1024];
     int inicio, fin;
     long limite = long.MaxValue;
+
+    public string Cliente { get; } = (socket.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
 
     public void Plazo(TimeSpan duracion) => limite = Environment.TickCount64 + (long)duracion.TotalMilliseconds;
 

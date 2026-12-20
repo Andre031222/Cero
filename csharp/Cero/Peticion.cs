@@ -29,6 +29,7 @@ public sealed class Peticion
     internal IReadOnlyDictionary<string, string> Variables { get; set; } = new Dictionary<string, string>();
     internal string Ruta { get; set; } = "";
     public bool Segura { get; set; }
+    public string Cliente { get; set; } = "";
     internal IAlmacenSesiones? Sesiones { get; set; }
     internal Sesion? Abierta { get; set; }
 

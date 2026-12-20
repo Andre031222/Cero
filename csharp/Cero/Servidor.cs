@@ -19,6 +19,7 @@ public sealed class Servidor : IDisposable
     Idempotencia? idempotencia;
     IAlmacenSesiones sesiones = new SesionesEnMemoria();
     Csrf? csrf;
+    internal Limitador? limitador;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -83,6 +84,14 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
+    public Servidor Limite(int cupo, TimeSpan ventana)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cupo, nameof(Limite));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ventana, TimeSpan.Zero, nameof(Limite));
+        limitador = new Limitador(cupo, ventana);
+        return this;
+    }
+
     public Servidor Usar(Func<Peticion, Func<Task<Respuesta>>, Task<Respuesta>> medio)
     {
         medios.Add(medio);
@@ -131,6 +140,17 @@ public sealed class Servidor : IDisposable
         resultado is Resuelto { Aviso: true } ? Math.Min(limiteCuerpo, Cero.Aviso.Tope) : limiteCuerpo;
 
     async Task<Respuesta> Responder(Peticion peticion, Resultado resultado)
+    {
+        if (limitador is null)
+            return await Contestar(peticion, resultado);
+        var (admitida, extra) = limitador.Pedir(peticion.Cliente);
+        var respuesta = admitida
+            ? await Contestar(peticion, resultado)
+            : Respuesta.Texto("demasiadas peticiones", 429);
+        return Limitador.ConCabeceras(respuesta, extra);
+    }
+
+    async Task<Respuesta> Contestar(Peticion peticion, Resultado resultado)
     {
         if (peticion.Destino == "*")
             return Respuesta.Vacia(200).Con("Allow", string.Join(", ", Http1.Metodos));
@@ -406,6 +426,7 @@ public sealed class Servidor : IDisposable
             peticion = await Http1.Cabecera(conexion);
             if (peticion is null)
                 return false;
+            peticion.Cliente = conexion.Cliente;
             resultado = Resolver(peticion);
             var limite = LimiteDe(resultado);
             var forma = Http1.Encuadre(peticion, limite);

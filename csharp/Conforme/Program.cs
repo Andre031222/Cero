@@ -48,6 +48,16 @@ var servidor = new Servidor()
     .Idempotente()
     .Get("/pagos/cuenta", _ => new { avisos = Volatile.Read(ref avisos), cobros = Volatile.Read(ref cobros) });
 
+if (Environment.GetEnvironmentVariable("CERO_CUPO") is { } textoCupo)
+{
+    if (!int.TryParse(textoCupo, out var cupo) || cupo <= 0)
+    {
+        Console.Error.WriteLine("cero no arranca: CERO_CUPO tiene que ser un entero positivo");
+        return 2;
+    }
+    servidor.Limite(cupo, TimeSpan.FromMinutes(1));
+}
+
 if (args.Length == 0)
 {
     servidor.Escuchar();

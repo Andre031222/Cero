@@ -4,16 +4,16 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones y CSRF. **27 de 27
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF y límite de peticiones. **27 de 27
 vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los nueve de HTTP/2 no aplican
-todavía), **34 de los 34 de pagos** y **104 requisitos citados** por 151
+todavía), **34 de los 34 de pagos**, **3 de 3 en `limite.py`** y **107 requisitos citados** por 164
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 14 de 14 · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012`, con 50 000 pasos al azar contra un modelo |
-| 3 | Seguridad transversal | CSRF, `SEG-015`–`SEG-019`; faltan cabeceras, CORS, límite de peticiones y saneado |
+| 3 | Seguridad transversal | CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan cabeceras, CORS y saneado |
 | 4 | Observabilidad | por hacer |
 | 5 | Manejo de fallos y el resto del ruteo | por hacer; los medios ya están |
 | 6 | HTTP/2 | por hacer |
@@ -214,6 +214,21 @@ new Servidor()
 - `.Usar(async (p, siguiente) => …)` envuelve toda petición, también los 404.
 - `SES-011` y `SES-013` no aplican: el primero no se ve desde fuera y no hay tabla que nombrar.
 
+## Límite de peticiones
+
+- `.Limite(cupo, ventana)` activa una ventana fija por cliente (`SEG-020`–`SEG-022`). Un cupo o una
+  ventana de 0 o negativo lanzan `ArgumentOutOfRangeException`.
+- Se evalúa antes que `OPTIONS *`, el camino mal formado, la sesión, los medios, el ruteo y CSRF:
+  al agotar el cupo responde 429 (`demasiadas peticiones`) sin abrir sesión ni ejecutar la acción.
+- Toda respuesta lleva `X-RateLimit-Limit` y `X-RateLimit-Remaining`, sin pisar las que ya traiga; el
+  429 añade `Retry-After` en segundos (al menos 1).
+- La clave sale solo de la IP del cliente: una IPv4 mapeada en IPv6 (`::ffff:10.0.0.1`) se agrupa
+  con su IPv4, y cualquier otra IPv6 con su `/64` en forma canónica. Cambiar de ruta no da cupo.
+- La tabla guarda hasta 100 000 clientes en orden de llegada; cada petición saca primero los
+  vencidos y, si hace falta sitio, echa al más viejo.
+- El servidor de conformidad activa `.Limite(n, TimeSpan.FromMinutes(1))` cuando existe
+  `CERO_CUPO=n`, y pasa `spec/banco/limite.py` (3 de 3).
+
 ## Pruebas, banco y ataques
 
 Las pruebas son un programa de consola con un ejecutor propio de unas 30 líneas: cada método público y
@@ -234,6 +249,7 @@ dotnet Conforme/bin/Release/net10.0/Conforme.dll 8777 &
 python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/pagos.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll
+python3 ../spec/banco/limite.py dotnet Conforme/bin/Release/net10.0/Conforme.dll
 ```
 
 Los ataques tardan unos 7 s en un Mac con M1 Pro, arranque de .NET incluido.
@@ -250,8 +266,8 @@ pruebas, con el guion bajo leído como guion.
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 87: los 33 de pagos, los 32 de HTTP/1.1, `RUT-001` a `RUT-013`, y `RUT-017`, `RUT-019` a `RUT-021` y `RUT-023` a
-`RUT-026`, que la forma corta de la API necesitaba para devolver JSON, 204, 302 y 500, y `RUT-038`.
+Da 107: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`,
+`RUT-038`, `SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-022` y `PAG-001`–`PAG-033`.
 
 **Un camino sin barra inicial o con barras dobles es 400 (`RUT-038`).** `Responder` lo comprueba
 antes de buscar la ruta, así que `//admin` no llega a la acción de `/admin` ni esquiva la que mira
