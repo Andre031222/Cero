@@ -239,6 +239,11 @@ respondió, con cualquier estado, hasta 64 KiB. `Almacen` ya no tiene `liberar`.
 imposible de enviar da el mismo 500 que una acción que falla. `python3 spec/banco/pagos.py` da 32 pasan y 2 no aplican contra `conforme.ts`, tres veces seguidas sobre el mismo proceso: los dos
 necesitan CSRF y sesiones, que TypeScript no tiene.
 
+### C# y TypeScript: sesiones, CSRF y medios
+
+Como en Go: `Sesion()`, token CSRF, exenciones por segmento, almacén cambiable y `Usar`/`usar`. La cookie
+de sesión cuenta desde ahora en la identidad de la idempotencia. Nada de lo que había cambia de firma.
+
 ### Go: sesiones, CSRF y medios
 
 `p.Sesion()`, `p.TokenCsrf()`, `.Csrf(exentas...)`, `.SesionesEn(almacen)` y `.Usar(medio)`. La cookie de

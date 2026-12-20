@@ -106,9 +106,7 @@ idempotencia (`PAG-017` a `PAG-024` y `PAG-030` a `PAG-032`). Se conecta a un se
 python3 spec/banco/pagos.py 127.0.0.1 8777
 ```
 
-**Java, Rust, C++, Python, PHP y Go lo pasan entero (34 de 34).** C# y TypeScript pasan 32: los dos
-vectores que usan `/pagos/protegido` no les aplican, porque no tienen CSRF ni sesiones.
-`./cero verificar` lo corre en los ocho. El juez se escribió con el contrato y se probó contra un servidor simulado
+**Los ocho lenguajes lo pasan entero (34 de 34).** `./cero verificar` lo corre en los ocho. El juez se escribió con el contrato y se probó contra un servidor simulado
 de unas cien líneas que no está en el repositorio: la versión de 33 vectores dio con él 33 de 33, igual atendiendo de una en una que con hilos; la primera versión, de 28 vectores, dio 28 de 28 y, con tres defectos puestos
 a propósito —tolerancia sin límite, sin memoria de avisos vistos y sin 409— dio 23 de 28.
 

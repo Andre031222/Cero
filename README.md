@@ -116,8 +116,8 @@ Tres principios:
 | [Python](python/) | sin TLS ni ALPN | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
 | [PHP](php/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
 | [Go](go/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 66 citados en pruebas |
-| [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 55 citados en pruebas |
-| [TypeScript](typescript/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 54 citados en pruebas |
+| [C#](csharp/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 71 citados en pruebas |
+| [TypeScript](typescript/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 70 citados en pruebas |
 
 - **Banco:** 27 vectores de conformidad con HTTP/1.1 (RFC 9112), cuatro de ellos de `RUT-038`.
 - **Ataques:** 23 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
