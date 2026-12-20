@@ -305,21 +305,16 @@ Cambios que se ven fuera de pagos:
   JSON. La respuesta es 500, y con `idempotente()` la clave queda usada (`PAG-031`).
 - `razon()` nombra 401, 409 y 422.
 
-### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-030`)
-
-
 ### Java: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
 
 `Cero` suma `aviso(camino, secreto, accion)`, `aviso(camino, Firma, accion)`, `idempotente()` e
 `idempotente(Idempotencia)`, y las clases públicas `Firma` e `Idempotencia`. Nada de lo que había
-cambia de firma. `python3 spec/banco/pagos.py` da 33 de 33 contra `cero.core.Conforme`, y las
+cambia de firma. `python3 spec/banco/pagos.py` da 34 de 34 contra `cero.core.Conforme`, y las
 pruebas de `cero-core` citan de `PAG-001` a `PAG-033`.
 
-Tras una revisión independiente: la clave se decide por lo que llega al cliente (un `@OnError`
-que da 402 la gasta), el principal resuelto entra en la identidad, `@RequireAuth` y el enlace de
-argumentos van antes de reservar, una clave en curso aparta 1 MiB, la huella separa camino y
-consulta, y una respuesta escrita por la acción, una redirección o un JSON de más de 256 niveles
-dejan la clave usada con 409. `Json.write` rechaza más de 256 niveles, y `Request.body()` vuelve a
+Tras una revisión independiente: el principal resuelto entra en la identidad, `@RequireAuth` y el enlace de
+argumentos van antes de reservar, la huella separa camino y
+consulta, y una respuesta escrita por la acción deja la clave usada con 409. `Json.write` rechaza más de 256 niveles, y `Request.body()` vuelve a
 dar el cuerpo después de `bodyBytes()`.
 
 Cambia un comportamiento de `cero-http`: una respuesta 413 dada sin leer todo el cuerpo lleva
@@ -327,10 +322,14 @@ Cambia un comportamiento de `cero-http`: una respuesta 413 dada sin leer todo el
 
 En la tercera ronda, la marca en curso dejó de vencer con `handlerTimeoutMillis`: en memoria vive
 hasta que la acción termina, y en un almacén compartido Cero la renueva. `Idempotencia` lleva una
-`ficha` por reserva, y solo su dueño la guarda o la libera. Una acción que escribió un 201 y después
-lanzó, o que dio un estado fuera de 100 a 599, gasta la clave; un 5xx escrito por la acción la
-libera. Un almacén caído es 503 antes de la acción y no estorba la respuesta después. El de memoria
+`ficha` por reserva, y solo su dueño la guarda o la libera.
+Un almacén caído es 503 antes de la acción y no estorba la respuesta después. El de memoria
 admite 256 MiB por omisión.
+
+En la cuarta, la regla es una: si la acción empezó, la clave se gastó. Su respuesta se repite con
+cualquier estado, 5xx y redirecciones incluidos, y con sus cabeceras menos `Set-Cookie`.
+`Idempotencia` pierde `liberar`, y `Guardada` lleva `cabeceras` en vez de `tipo`. Se guardan hasta
+64 KiB por respuesta y cada clave en curso aparta eso mismo: caben unos 4000 cobros a la vez.
 
 ### `RUT-038`: `//admin` no esquiva un guardia sobre `/admin`
 

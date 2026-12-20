@@ -49,23 +49,22 @@ Cero.app()
   esos pasos no gasta la clave. La identidad es `Authorization`, la cookie de sesión y el `id()`
   del principal que resolvió el autenticador. La huella es el método y el SHA-256 del camino, de
   la consulta y del cuerpo crudo, cada uno por separado; la acción puede volver a leer el cuerpo
-  con `request().body()`. Se guarda 24 h lo que llega al cliente desde la acción con estado menor
-  que 500: lo que devuelve, un 4xx que lanza como `HttpException` (el 400 de un JSON roto
-  incluido) y lo que un `@OnError` hace con su excepción. Un 5xx libera la clave, también
-  si lo escribe la acción. Si la acción escribe ella misma otra respuesta, aunque después lance, si
-  devuelve una redirección, si Cero no puede formar la respuesta (un ciclo, más de 256 niveles en
-  el JSON o un estado fuera de 100 a 599) o si pasa de 1 MiB, la clave queda usada
-  sin respuesta y repetirla da 409 (`PAG-030`, `PAG-031`). Nunca se guarda `Set-Cookie`
-  (`PAG-033`).
+  con `request().body()`. Si la acción empezó, la clave se
+  gastó: su respuesta se guarda 24 h y se repite con cualquier estado, 4xx y 5xx incluidos, la
+  devuelva, la lance o la dé un `@OnError`. Se repite con las cabeceras que puso la acción, `Location`
+  entre ellas, y nunca `Set-Cookie` (`PAG-033`). Si Cero no puede formar la respuesta (un ciclo, más
+  de 256 niveles en el JSON, un estado fuera de 100 a 599, una cabecera con caracteres de control),
+  el 500 se guarda igual (`PAG-031`). Queda usada sin respuesta, y repetirla da 409, si cabeceras y
+  cuerpo pasan de 64 KiB (`PAG-030`) o si la acción escribió ella misma en `c.response()`.
 - **El almacén** es `Idempotencia`, y `idempotente(almacen)` pone uno compartido.
   `reservar(clave, huella, ficha)` inserta la marca en curso si no existe, en una sola operación
-  atómica: devuelve `null` si la reserva es tuya o lo que ya había. `renovar`, `guardar` y `liberar`
+  atómica: devuelve `null` si la reserva es tuya o lo que ya había. `renovar` y `guardar`
   reciben la misma `ficha` y solo deben actuar si la entrada sigue siendo de ella. En uno compartido
   la marca debe durar `concesionMillis()` (30 s, se puede redefinir): Cero llama a `renovar` cada
   mitad de ese tiempo mientras la acción corre.
 - **El de memoria**, `Idempotencia.enMemoria()`, admite 100 000 claves y 256 MiB. La marca en curso
   no vence: vive hasta que la acción termina, aunque pase `handlerTimeoutMillis`. Cada clave en
-  curso aparta 1 MiB, que `guardar` y `liberar` devuelven. Lleno, una clave nueva es 503 con
+  curso aparta 64 KiB, así que caben unos 4000 cobros a la vez. Lleno, una clave nueva es 503 con
   `Retry-After: 60` antes de la acción, y nunca olvida una clave que todavía vale.
 - **Si el almacén falla** antes de la acción, es 503 con `Retry-After: 60` y la acción no corre; si
   falla después, la respuesta se entrega igual y el fallo queda en el log.

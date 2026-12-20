@@ -36,7 +36,7 @@ final class Dispatcher implements Handler {
     Dispatcher(Router router, Registry registry, List<Middleware> middleware,
                Authenticator authenticator, Messages messages,
                Handler fallback, Idempotencia idempotencia) {
-        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia, this::recuperado);
+        this.idempotente = idempotencia == null ? null : new Idempotente(idempotencia, this::respuestaA);
         this.messages = messages;
         this.fallback = fallback;
         this.router = router;
@@ -180,15 +180,18 @@ final class Dispatcher implements Handler {
                 }
             }
         }
-        int status = failure instanceof HttpException http ? http.status() : 500;
         try {
-            context.response().status(status).type("application/json");
-            context.response().send(error(failure, status, context.path()));
-        } catch (RuntimeException ignored) {
+            render(deError(failure, context.path()), context);
+        } catch (Exception ignored) {
         }
     }
 
-    Result recuperado(Throwable failure, Context context) {
+    private Result respuestaA(Throwable failure, Context context) {
+        Result recuperado = recuperado(failure, context);
+        return recuperado != null ? recuperado : deError(failure, context.path());
+    }
+
+    private Result recuperado(Throwable failure, Context context) {
         for (Recovery recovery : recoveries) {
             if (recovery.type().isInstance(failure)) {
                 try {
@@ -203,7 +206,8 @@ final class Dispatcher implements Handler {
         return null;
     }
 
-    static String error(Throwable failure, int status, String path) {
+    static Result deError(Throwable failure, String path) {
+        int status = failure instanceof HttpException http ? http.status() : 500;
         String message = status == 500 ? "error interno" : failure.getMessage();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", HttpStatus.reason(status));
@@ -212,7 +216,7 @@ final class Dispatcher implements Handler {
         if (failure instanceof ValidationException invalid) {
             body.put("fields", invalid.problems());
         }
-        return Json.write(body);
+        return Result.json(body).status(status).header("Content-Type", "application/json");
     }
 
     private static Object[] recoveryArguments(Recovery recovery, Throwable failure, Context context) {

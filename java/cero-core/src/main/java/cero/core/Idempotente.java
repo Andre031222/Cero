@@ -1,20 +1,24 @@
 package cero.core;
 
+import cero.http.Headers;
 import cero.http.HttpException;
 import cero.http.HttpMethod;
+import cero.http.Response;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
 
 final class Idempotente {
 
     static final String CABECERA = "Idempotency-Key";
-    static final int TOPE_RESPUESTA = 1 << 20;
+    static final int TOPE_RESPUESTA = 64 << 10;
 
     private static final Log LOG = Log.of(Idempotente.class);
 
@@ -63,41 +67,48 @@ final class Idempotente {
             throw new HttpException(503, "el almacén de idempotencia no responde", fallo);
         }
         if (previa != null) {
-            return repetir(previa, huella);
+            repetir(previa, huella, contexto.response());
+            return null;
         }
 
+        Response respuesta = contexto.response();
+        var antes = new Headers();
+        for (int i = 0; i < respuesta.headers().size(); i++) {
+            antes.add(respuesta.headers().name(i), respuesta.headers().value(i));
+        }
+        var primera = new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO);
+        Object salida = null;
+        Throwable fallo = null;
         Thread latido = Thread.startVirtualThread(() -> latir(id, ficha));
-        Idempotencia.Guardada cierre = usada(huella);
         try {
-            Object salida;
             try {
                 salida = accion.handle(contexto);
-            } catch (Throwable fallo) {
-                boolean escrita = contexto.response().committed();
-                salida = escrita ? null : recuperar.apply(fallo, contexto);
-                if (salida == null) {
-                    if (!escrita) {
-                        cierre = fallo instanceof HttpException rechazo
-                                ? formar(rechazo(rechazo, contexto), huella).guardada() : null;
-                    } else if (falla(contexto.response().status())) {
-                        cierre = null;
-                    }
-                    throw fallo;
+            } catch (Throwable lanzado) {
+                fallo = lanzado;
+            }
+            if (!respuesta.committed()) {
+                try {
+                    Result resultado = fallo == null ? Dispatcher.asResult(salida) : recuperar.apply(fallo, contexto);
+                    primera = formar(resultado, respuesta, antes, huella);
+                } catch (Throwable sinForma) {
+                    fallo = new HttpException(500, "no se pudo formar la respuesta", sinForma);
+                    primera = formar(Dispatcher.deError(fallo, contexto.path()), respuesta, antes, huella);
                 }
             }
-            if (contexto.response().committed()) {
-                if (falla(contexto.response().status())) {
-                    cierre = null;
-                }
-                return salida;
-            }
-            Formada formada = formar(salida, huella);
-            cierre = formada.guardada();
-            return formada.resultado();
         } finally {
             latido.interrupt();
-            cerrar(id, ficha, cierre);
+            guardar(id, ficha, primera);
         }
+        if (!respuesta.committed()) {
+            respuesta.send(primera.cuerpo());
+        }
+        if (fallo instanceof Error error) {
+            throw error;
+        }
+        if (fallo instanceof Exception excepcion) {
+            throw excepcion;
+        }
+        return salida;
     }
 
     private void latir(String id, String ficha) {
@@ -113,57 +124,60 @@ final class Idempotente {
         }
     }
 
-    private void cerrar(String id, String ficha, Idempotencia.Guardada cierre) {
+    private void guardar(String id, String ficha, Idempotencia.Guardada primera) {
+        if (primera.octetos() > TOPE_RESPUESTA) {
+            LOG.warn("respuesta de idempotente() de más de 64 KiB: se entrega sin guardar y la clave queda usada");
+            primera = new Idempotencia.Guardada(primera.huella(), Idempotencia.Guardada.NO_CUPO);
+        }
         try {
-            if (cierre == null) {
-                almacen.liberar(id, ficha);
-            } else {
-                almacen.guardar(id, ficha, cierre);
-            }
+            almacen.guardar(id, ficha, primera);
         } catch (RuntimeException fallo) {
-            LOG.error("el almacén de idempotencia no pudo cerrar una clave: la respuesta se entrega igual", fallo);
+            LOG.error("el almacén de idempotencia no pudo guardar una respuesta: se entrega igual", fallo);
         }
     }
 
-    private record Formada(Result resultado, Idempotencia.Guardada guardada) {
-    }
-
-    private static Formada formar(Object salida, String huella) {
-        try {
-            Result resultado = Dispatcher.asResult(salida);
-            int estado = resultado.statusCode();
-            if (estado < 100 || estado > 599) {
-                throw new IllegalArgumentException("estado " + estado + " fuera de 100 a 599");
-            }
-            byte[] cuerpo = cuerpo(resultado);
-            if (falla(estado)) {
-                return new Formada(resultado, null);
-            }
-            if (cuerpo != null && cuerpo.length > TOPE_RESPUESTA) {
-                LOG.warn("respuesta de idempotente() de más de 1 MiB: se entrega sin guardar y la clave queda usada");
-                cuerpo = null;
-            }
-            return new Formada(resultado, cuerpo == null ? usada(huella)
-                    : new Idempotencia.Guardada(huella, estado, tipo(resultado), cuerpo));
-        } catch (Throwable sinForma) {
-            throw new HttpException(500, "no se pudo formar la respuesta", sinForma);
+    private static Idempotencia.Guardada formar(Result resultado, Response respuesta, Headers antes, String huella) {
+        int estado = resultado.statusCode();
+        if (estado < 100 || estado > 599) {
+            throw new IllegalArgumentException("estado " + estado + " fuera de 100 a 599");
         }
+        resultado.extraHeaders().forEach(respuesta::header);
+        String tipo = null;
+        byte[] cuerpo = new byte[0];
+        switch (resultado.kind()) {
+            case TEXT -> tipo = "text/plain; charset=utf-8";
+            case HTML -> tipo = "text/html; charset=utf-8";
+            case JSON -> tipo = "application/json";
+            case BINARY -> cuerpo = resultado.bytes();
+            case REDIRECT, REDIRECT_EXTERNAL -> {
+                if (resultado.kind() == Result.Kind.REDIRECT) {
+                    Response.exigirInterna(resultado.payload());
+                }
+                respuesta.header("Location", resultado.payload());
+            }
+            case EMPTY -> {
+            }
+        }
+        if (tipo != null) {
+            cuerpo = resultado.payload().getBytes(StandardCharsets.UTF_8);
+            if (!respuesta.headers().has("Content-Type")) {
+                respuesta.type(tipo);
+            }
+        }
+        respuesta.status(estado);
+
+        Map<String, String> cabeceras = new LinkedHashMap<>();
+        Headers todas = respuesta.headers();
+        for (int i = 0; i < todas.size(); i++) {
+            String nombre = todas.name(i);
+            if (!nombre.equalsIgnoreCase("Set-Cookie") && !antes.all(nombre).contains(todas.value(i))) {
+                cabeceras.merge(nombre, todas.value(i), (uno, otro) -> uno + ", " + otro);
+            }
+        }
+        return new Idempotencia.Guardada(huella, estado, cabeceras, cuerpo);
     }
 
-    private static Result rechazo(HttpException rechazo, Context contexto) {
-        String cuerpo = Dispatcher.error(rechazo, rechazo.status(), contexto.path());
-        return Result.bytes(cuerpo.getBytes(StandardCharsets.UTF_8), "application/json").status(rechazo.status());
-    }
-
-    private static boolean falla(int estado) {
-        return estado >= 500 && estado <= 599;
-    }
-
-    private static Idempotencia.Guardada usada(String huella) {
-        return new Idempotencia.Guardada(huella, Idempotencia.Guardada.NO_CUPO, null, null);
-    }
-
-    private static Result repetir(Idempotencia.Guardada previa, String huella) {
+    private static void repetir(Idempotencia.Guardada previa, String huella, Response respuesta) {
         if (!previa.huella().equals(huella)) {
             throw new HttpException(422, "esta Idempotency-Key ya se usó con otra petición");
         }
@@ -173,8 +187,8 @@ final class Idempotente {
         if (previa.estado() == Idempotencia.Guardada.NO_CUPO) {
             throw new HttpException(409, "la primera respuesta no se pudo guardar");
         }
-        Result repetida = previa.tipo() == null ? Result.noContent() : Result.bytes(previa.cuerpo(), previa.tipo());
-        return repetida.status(previa.estado()).header("Idempotent-Replayed", "true");
+        previa.cabeceras().forEach(respuesta::header);
+        respuesta.status(previa.estado()).header("Idempotent-Replayed", "true").send(previa.cuerpo());
     }
 
     static String clave(String valor) {
@@ -192,25 +206,6 @@ final class Idempotente {
             }
         }
         return clave;
-    }
-
-    private static byte[] cuerpo(Result resultado) {
-        return switch (resultado.kind()) {
-            case TEXT, HTML, JSON -> resultado.payload().getBytes(StandardCharsets.UTF_8);
-            case BINARY -> resultado.bytes();
-            case EMPTY -> new byte[0];
-            case REDIRECT, REDIRECT_EXTERNAL -> null;
-        };
-    }
-
-    private static String tipo(Result resultado) {
-        return switch (resultado.kind()) {
-            case TEXT -> "text/plain; charset=utf-8";
-            case HTML -> "text/html; charset=utf-8";
-            case JSON -> "application/json";
-            case BINARY -> resultado.extraHeaders().get("Content-Type");
-            default -> null;
-        };
     }
 
     private static String texto(String valor) {
