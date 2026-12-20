@@ -21,6 +21,9 @@ public sealed record Respuesta(int Estado, IReadOnlyList<(string Nombre, string 
 
     public static Respuesta Redirigir(string destino, int estado = 302) => new(estado, [("Location", destino)], []);
 
+    public static Respuesta Descarga(byte[] cuerpo, string nombre, string tipo = "application/octet-stream") =>
+        new(200, [("Content-Type", tipo), ("Content-Disposition", $"attachment; filename=\"{Saneado.Nombre(nombre)}\"")], cuerpo);
+
     public Respuesta Con(string nombre, string valor) =>
         this with { Cabeceras = [.. Cabeceras.Where(c => !c.Nombre.Equals(nombre, StringComparison.OrdinalIgnoreCase)), (nombre, valor)] };
 

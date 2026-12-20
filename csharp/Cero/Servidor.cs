@@ -22,6 +22,8 @@ public sealed class Servidor : IDisposable
     internal Limitador? limitador;
     Cors? cors;
     CabecerasSeguridad cabeceras = new();
+    Func<Peticion, Task<object?>?>? defecto;
+    Func<Peticion, Exception, Respuesta>? alFallar;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -112,6 +114,18 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
+    public Servidor PorDefecto(Func<Peticion, object?> accion)
+    {
+        defecto = p => Task.FromResult(accion(p));
+        return this;
+    }
+
+    public Servidor AlFallar(Func<Peticion, Exception, Respuesta> manejador)
+    {
+        alFallar = manejador;
+        return this;
+    }
+
     public Servidor Direccion(string ip)
     {
         direccion = IPAddress.Parse(ip).ToString();
@@ -186,7 +200,7 @@ public sealed class Servidor : IDisposable
         if (!peticion.Camino.StartsWith('/') || peticion.Camino.Contains("//"))
             return Respuesta.Texto("camino mal formado", 400);
         (peticion.Sesiones, peticion.Abierta) = (sesiones, null);
-        var respuesta = await Ejecutar(peticion, async _ => await Encadenar(0, peticion, resultado));
+        var respuesta = await Ejecutar(peticion, async _ => await Encadenar(0, peticion, resultado), alFallar);
         if (peticion.Abierta is not { } sesion || respuesta.Estado >= 500)
             return respuesta;
         try
@@ -208,7 +222,7 @@ public sealed class Servidor : IDisposable
     async Task<Respuesta> Despachar(Peticion peticion, Resultado resultado)
     {
         if (resultado is NoEncontrado)
-            return Respuesta.Texto("no encontrado", 404);
+            return defecto is null ? Respuesta.Texto("no encontrado", 404) : await Ejecutar(peticion, defecto, alFallar);
         if (resultado is NoPermitido noPermitido)
             return Respuesta.Texto("método no permitido", 405).Con("Allow", string.Join(", ", noPermitido.Verbos));
         var resuelto = (Resuelto)resultado;
@@ -219,11 +233,11 @@ public sealed class Servidor : IDisposable
         else if (csrf?.Admite(peticion) is false)
             return Respuesta.Texto("token CSRF ausente o inválido", 403);
         if (idempotencia is not null && !resuelto.Aviso && Idempotencia.Aplica(peticion))
-            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
-        return await Ejecutar(peticion, resuelto.Accion);
+            return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion, alFallar));
+        return await Ejecutar(peticion, resuelto.Accion, alFallar);
     }
 
-    internal static async Task<Respuesta> Ejecutar(Peticion peticion, Func<Peticion, Task<object?>?> accion)
+    internal static async Task<Respuesta> Ejecutar(Peticion peticion, Func<Peticion, Task<object?>?> accion, Func<Peticion, Exception, Respuesta>? alFallar = null)
     {
         object? valor;
         try
@@ -239,6 +253,8 @@ public sealed class Servidor : IDisposable
         }
         catch (Exception fallo)
         {
+            if (alFallar is not null)
+                return alFallar(peticion, fallo);
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta} falló: {fallo}");
             return Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500);
         }

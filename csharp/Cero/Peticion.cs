@@ -68,6 +68,35 @@ public sealed class Peticion
 
     public string? Variable(string nombre) => Variables.GetValueOrDefault(nombre);
 
+    public int VariableEntero(string nombre) =>
+        int.TryParse(Variable(nombre), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var v)
+            ? v
+            : throw new Rechazo(400, $"la variable {nombre} debe ser un entero");
+
+    public double VariableNumero(string nombre) =>
+        double.TryParse(Variable(nombre), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && double.IsFinite(v)
+            ? v
+            : throw new Rechazo(400, $"la variable {nombre} debe ser un número");
+
+    public bool VariableBool(string nombre) => (Variable(nombre) ?? "").ToLowerInvariant() switch
+    {
+        "true" or "1" or "si" or "sí" => true,
+        "false" or "0" or "no" => false,
+        _ => throw new Rechazo(400, $"la variable {nombre} debe ser booleana"),
+    };
+
+    public string? Parametro(string nombre, string? defecto = null)
+    {
+        foreach (var par in Consulta.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = par.IndexOf('=');
+            var k = Uri.UnescapeDataString((eq < 0 ? par : par[..eq]).Replace('+', ' '));
+            if (k == nombre)
+                return eq < 0 ? "" : Uri.UnescapeDataString(par[(eq + 1)..].Replace('+', ' '));
+        }
+        return defecto;
+    }
+
     public string Texto() => Encoding.UTF8.GetString(Cuerpo);
 
     public JsonElement Json()
