@@ -7,7 +7,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -90,10 +89,6 @@ private:
     Sesiones& fuente_;
 };
 
-struct SinForma : std::runtime_error {
-    SinForma() : std::runtime_error("la acción terminó pero su respuesta no se pudo formar") {}
-};
-
 using Accion = std::function<Respuesta(const Contexto&)>;
 using Medio = std::function<Respuesta(const Contexto&, const Accion&)>;
 using AlFallar = std::function<Respuesta(const Contexto&, const Fallo&)>;
@@ -109,12 +104,7 @@ Respuesta en_respuesta(const F& f, const Contexto& c) {
     } else if constexpr (std::convertible_to<Devuelto, std::string_view>) {
         return Respuesta::texto(f(c));
     } else {
-        auto&& valor = f(c);
-        try {
-            return Respuesta::json(valor);
-        } catch (...) {
-            throw SinForma{};
-        }
+        return Respuesta::json(f(c));
     }
 }
 
@@ -205,8 +195,7 @@ private:
                      const Resolucion& resolucion) const;
     Respuesta atender_ruta(const Contexto& ctx, std::string_view camino,
                            const Resolucion& resolucion) const;
-    Respuesta actuar(const Contexto& ctx, std::string_view nombre, std::string_view ruta,
-                     bool* sin_forma = nullptr) const;
+    Respuesta actuar(const Contexto& ctx, std::string_view nombre, std::string_view ruta) const;
     Respuesta del_fallo(const Contexto& ctx, std::string_view ruta, const Fallo& fallo) const;
     std::string patron(const Peticion& p, std::string_view camino) const;
     Respuesta rematar(Respuesta r, const Peticion& p, std::string_view camino,

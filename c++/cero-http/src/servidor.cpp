@@ -87,6 +87,8 @@ optional<string> de_pares(string_view cadena, string_view nombre) {
     return nullopt;
 }
 
+constexpr string_view kImposible = "respondió un estado fuera de 100 a 599 o una cabecera con caracteres prohibidos";
+
 bool se_puede_escribir(const Respuesta& r) {
     return r.estado >= 100 && r.estado <= 599 && es_valor_de_campo(r.tipo) &&
            ranges::all_of(r.extra, [](const auto& c) {
@@ -425,7 +427,7 @@ Respuesta Servidor::avisar(const Contexto& ctx, const Aviso& aviso, string_view 
     }
     try {
         auto r = actuar(ctx, nombre, ruta);
-        const bool bien = r.estado >= 200 && r.estado < 300;
+        const bool bien = r.estado >= 200 && r.estado < 300 && se_puede_escribir(r);
         aviso.vistos->cerrar(huella, bien ? optional{2 * aviso.firmado.tolerancia} : nullopt);
         return r;
     } catch (...) {
@@ -455,36 +457,29 @@ Respuesta Servidor::sin_repetir(const Contexto& ctx, string_view nombre, string_
     if (holds_alternative<Lleno>(reserva)) {
         return Respuesta::codigo(503, "el almacén de claves está lleno").cabecera("Retry-After", "5");
     }
-    if (const auto* antes = get_if<Anterior>(&reserva)) {
+    if (auto* antes = get_if<Anterior>(&reserva)) {
         if (antes->huella != huella) return Respuesta::codigo(422, "la Idempotency-Key ya se usó con otra petición");
         if (antes->en_curso) return Respuesta::codigo(409, "la petición con esta Idempotency-Key sigue en curso");
         if (!antes->respuesta) return Respuesta::codigo(409, "la primera respuesta no se pudo guardar");
-        auto copia = *antes->respuesta;
-        copia.extra.emplace_back("Idempotent-Replayed", "true");
-        return copia;
+        antes->respuesta->extra.emplace_back("Idempotent-Replayed", "true");
+        return std::move(*antes->respuesta);
     }
 
-    const auto& ficha = std::get<Nueva>(reserva).ficha;
-    bool sin_forma = false;
     Respuesta r;
     try {
-        r = actuar(ctx, nombre, ruta, &sin_forma);
+        r = actuar(ctx, nombre, ruta);
+        if (!se_puede_escribir(r)) throw Fallo::interno(string{kImposible});
     } catch (...) {
-        claves_->cerrar(identidad, ficha, nullopt);
-        throw;
+        log_->escribir(Nivel::Error, "{}: {}", {ruta, en_curso().mensaje});
+        r = Respuesta::json(Objeto{{"error", "error interno"}}, 500);
     }
     latido.reset();
-    sin_forma = sin_forma || !se_puede_escribir(r);
     try {
-        if (r.estado >= 500 && !sin_forma) {
-            claves_->soltar(identidad, ficha);
-            return r;
+        auto guardada = para_guardar(r);
+        if (!guardada) {
+            log_->escribir(Nivel::Aviso, "{} dio una respuesta de más de 64 KiB: no se guarda y la clave queda usada", {ruta});
         }
-        auto guardada = sin_forma ? nullopt : para_guardar(r);
-        if (!sin_forma && !guardada) {
-            log_->escribir(Nivel::Aviso, "{} dio una respuesta de más de 1 MiB: no se guarda y la clave queda usada", {ruta});
-        }
-        claves_->cerrar(identidad, ficha, std::move(guardada));
+        claves_->cerrar(identidad, std::get<Nueva>(reserva).ficha, std::move(guardada));
     } catch (...) {
         log_->escribir(Nivel::Error, "{}: el almacén de claves falló al guardar: {}", {ruta, en_curso().mensaje});
     }
@@ -500,7 +495,7 @@ size_t Servidor::tope_de(const Peticion& p, size_t general) const {
     return aviso == avisos_.end() ? general : min(general, aviso->second.firmado.tope);
 }
 
-Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta, bool* sin_forma) const {
+Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view ruta) const {
     const auto accion = acciones_.find(nombre);
     if (accion == acciones_.end()) {
         const auto huerfana = formato("la ruta {} no tiene acción registrada", nombre);
@@ -508,9 +503,6 @@ Respuesta Servidor::actuar(const Contexto& ctx, string_view nombre, string_view 
     }
     try {
         return accion->second(ctx);
-    } catch (const SinForma& e) {
-        if (sin_forma) *sin_forma = true;
-        return del_fallo(ctx, ruta, Fallo::interno(e.what()));
     } catch (...) {
         return del_fallo(ctx, ruta, en_curso());
     }
@@ -542,7 +534,7 @@ Respuesta Servidor::rematar(Respuesta r, const Peticion& p, string_view camino,
                             chrono::steady_clock::time_point empezo,
                             const optional<Guardada>& sesion) const {
     if (!se_puede_escribir(r)) {
-        log_->escribir(Nivel::Error, "{} respondió un estado fuera de 100 a 599 o una cabecera con caracteres prohibidos", {patron(p, camino)});
+        log_->escribir(Nivel::Error, "{}: {}", {patron(p, camino), kImposible});
         r = Respuesta::json(Objeto{{"error", "error interno"}}, 500);
     }
     const auto proteccion = proteccion_.aplicar(seguro_);

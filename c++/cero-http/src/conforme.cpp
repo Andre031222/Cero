@@ -44,7 +44,9 @@ Json cobrar(const Contexto& c) {
     if (verdadero(cuerpo, "falla")) throw runtime_error("el cobro pidió fallar");
     const auto* monto = cuerpo.get("monto");
     if (verdadero(cuerpo, "irrepresentable")) return Objeto{{"monto", NAN}};
-    return Objeto{{"cobro", cobro}, {"monto", monto ? *monto : Json{}}};
+    Objeto hecho{{"cobro", cobro}, {"monto", monto ? *monto : Json{}}};
+    if (const auto* n = cuerpo.get("relleno")) hecho["relleno"] = string(n->entero().value_or(0), 'a');
+    return hecho;
 }
 
 Respuesta abrir_en_protegido(const Contexto& c, const Accion& sigue) {

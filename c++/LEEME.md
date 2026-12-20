@@ -436,11 +436,13 @@ El cuarto argumento, `Firmado{"Stripe-Signature", 300s, 1 << 20}`, cambia el nom
 cabecera, la tolerancia y el tope. Un secreto de menos de 16 octetos o una cabecera que no es un
 nombre de campo hacen que `escuchar()` no arranque. El almacén de claves es cualquier `Claves`:
 `reservar` tiene que ser una sola operación de insertar si no existe, porque las acciones corren en
-hilos, y devuelve una ficha; `cerrar` y `soltar` solo actúan si la reserva sigue siendo la de esa
-ficha. Un almacén compartido declara `arriendo()` y Cero lo renueva mientras la acción corre; el de
+hilos, y devuelve una ficha; `cerrar` solo actúa si la reserva sigue siendo la de esa ficha. Un almacén compartido declara `arriendo()` y Cero lo renueva mientras la acción corre; el de
 memoria no vence lo que está en curso.
 
-El 400 de `variable_como` gasta la clave: en C++ no hay enlace de argumentos antes de la acción, es
+Si la acción empezó, la clave se gastó: se guarda y se repite lo que respondió, con cualquier estado.
+Pasados 64 KiB, cabeceras incluidas, no se guarda y repetir la clave da 409.
+
+El 400 de `variable_como` también gasta la clave: en C++ no hay enlace de argumentos antes de la acción, es
 la acción la que lee la variable y pudo haber cobrado ya. Repetir la petición da el mismo 400;
 corregir el camino es otra petición y pide otra clave.
 

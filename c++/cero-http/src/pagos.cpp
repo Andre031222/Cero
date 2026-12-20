@@ -42,24 +42,14 @@ Reserva ClavesEnMemoria::reservar(const string& clave, const string& huella) {
 
 void ClavesEnMemoria::cerrar(const string& clave, const string& ficha, optional<Respuesta> respuesta) {
     const lock_guard tomado{candado_};
-    const auto i = propia(clave, ficha);
-    if (i == entradas_.end()) return;
+    const auto i = entradas_.find(clave);
+    if (i == entradas_.end() || i->second.vence || i->second.ficha != ficha) return;
     auto& e = i->second;
     usados_ -= e.octetos;
     e.octetos = clave.size() + e.huella.size() + (respuesta ? peso(*respuesta) : 0);
     usados_ += e.octetos;
     e.respuesta = std::move(respuesta);
     e.vence = chrono::steady_clock::now() + retencion_;
-}
-
-void ClavesEnMemoria::soltar(const string& clave, const string& ficha) {
-    const lock_guard tomado{candado_};
-    if (const auto i = propia(clave, ficha); i != entradas_.end()) quitar(i);
-}
-
-PorNombre<ClavesEnMemoria::Entrada>::iterator ClavesEnMemoria::propia(const string& clave, const string& ficha) {
-    const auto i = entradas_.find(clave);
-    return i != entradas_.end() && !i->second.vence && i->second.ficha == ficha ? i : entradas_.end();
 }
 
 void ClavesEnMemoria::purgar(chrono::steady_clock::time_point ahora) {
