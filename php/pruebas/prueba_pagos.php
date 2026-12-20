@@ -345,13 +345,14 @@ function prueba_pag_023_la_clave_vale_dentro_de_la_identidad(): void
     igual(4, $cobros, 'PAG-023');
 }
 
-function prueba_pag_024_un_5xx_libera_la_clave_y_lo_que_da_la_accion_la_gasta(): void
+function prueba_pag_024_lo_que_da_la_accion_gasta_la_clave(): void
 {
     $cobros = 0;
     $servidor = con_cobros($cobros);
     igual(500, cobrar_a($servidor, 'k', '{"monto":60,"falla":true}')->estado, 'PAG-024');
-    igual(500, cobrar_a($servidor, 'k', '{"monto":60,"falla":true}')->estado, 'PAG-024: otra vez');
-    igual(2, $cobros, 'PAG-024: corrió las dos veces');
+    $r = cobrar_a($servidor, 'k', '{"monto":60,"falla":true}');
+    igual([500, 'true'], [$r->estado, cabecera($r, 'Idempotent-Replayed')], 'PAG-024: un 500 lanzado se repite');
+    igual(1, $cobros, 'PAG-024: y la acción corrió una vez');
     igual(400, cobrar_a($servidor, 'j', '{no es json')->estado, 'PAG-024: JSON roto');
     igual('true', cabecera(cobrar_a($servidor, 'j', '{no es json'), 'Idempotent-Replayed'), 'PAG-024: el 400 de la acción se guarda');
     igual(422, cobrar_a($servidor, 'j', '{"monto":70}')->estado, 'PAG-024: y gasta la clave');
@@ -393,8 +394,6 @@ function prueba_pag_026_el_almacen_en_tabla_vale_entre_instancias(): void
     igual(['h', null], $b->tomar('k', 'h', $t), 'PAG-026: la otra instancia la ve en curso');
     $a->guardar('k', $reserva, [201, [['Content-Type', 'text/plain']], 'hecho'], $t + VIGENCIA);
     igual(['h', [201, [['Content-Type', 'text/plain']], 'hecho']], $b->tomar('k', 'h', $t), 'PAG-026: y la respuesta');
-    $a->soltar('j', $a->tomar('j', 'h', $t));
-    cierto(is_string($b->tomar('j', 'h', $t)), 'PAG-026: soltada');
     $cobros = 0;
     $servidor = con_cobros($cobros, new TablaDeClaves($archivo));
     cobrar_a($servidor, 'z', '{"monto":1}');
@@ -450,21 +449,26 @@ function prueba_pag_029_el_secreto_no_sale_ni_cuando_la_accion_falla(): void
     cierto(!str_contains($r->cuerpo . json_encode($r->cabeceras) . $log, SECRETO_PRUEBA), 'PAG-029: ni en la respuesta ni en el log');
 }
 
-function prueba_pag_030_una_respuesta_de_mas_de_1_mib_no_se_guarda_y_la_clave_queda_usada(): void
+function prueba_pag_030_hasta_64_kib_con_cabeceras_se_guarda_y_mas_deja_la_clave_usada(): void
 {
     $log = '';
     $veces = 0;
     $servidor = servidor()->registro(function (...$todo) use (&$log) {
         $log .= json_encode($todo);
-    })->idempotente()->post('/grande', function () use (&$veces) {
+    })->idempotente()->post('/relleno', function (Peticion $p) use (&$veces) {
         $veces++;
-        return str_repeat('x', (1 << 20) + 1);
+        return new Respuesta(200, [['X-Nota', 'diez letra']], str_repeat('x', (int) $p->cuerpo));
     });
-    $pedir = fn() => pedir($servidor, 'POST', '/grande', [['Idempotency-Key', 'clave-grande']], 'cuerpo');
-    igual((1 << 20) + 1, strlen($pedir()->cuerpo), 'PAG-030: se entrega igual');
-    igual(409, $pedir()->estado, 'PAG-030: repetirla da 409');
-    igual(1, $veces, 'PAG-030: la acción no corre dos veces');
-    cierto(str_contains($log, 'no se guarda') && !str_contains($log, 'clave-grande'), "PAG-030: aviso en el log sin la clave: $log");
+    $pedir = fn(int $largo) => pedir($servidor, 'POST', '/relleno', [['Idempotency-Key', "clave-$largo"]], (string) $largo);
+    $cabe = (64 << 10) - strlen('X-Nota' . 'diez letra');
+    $pedir($cabe);
+    $r = $pedir($cabe);
+    igual([200, $cabe, 'true'], [$r->estado, strlen($r->cuerpo), cabecera($r, 'Idempotent-Replayed')], 'PAG-030: 64 KiB justos se repiten');
+    igual('', $log, 'PAG-030: sin aviso en el log');
+    igual($cabe + 1, strlen($pedir($cabe + 1)->cuerpo), 'PAG-030: un octeto más se entrega igual');
+    igual(409, $pedir($cabe + 1)->estado, 'PAG-030: repetirla da 409');
+    igual(2, $veces, 'PAG-030: una vez cada una');
+    cierto(str_contains($log, 'no se guarda') && !str_contains($log, 'clave-'), "PAG-030: aviso en el log sin la clave: $log");
 }
 
 function tabla_de_prueba(): string
@@ -514,32 +518,33 @@ function prueba_pag_026_un_tardio_no_toca_la_reserva_de_otro(): void
     $nueva = $b->tomar('k', 'h', 1000.0);
     $a->guardar('k', $vieja, [200, [], 'de otro'], 1000.0 + VIGENCIA);
     igual(['h', null], $b->tomar('k', 'h', 1000.0), 'PAG-026: guardar no pisa la reserva nueva');
-    $a->soltar('k', $vieja);
-    igual(['h', null], $b->tomar('k', 'h', 1000.0), 'PAG-026: soltar no la borra');
     $b->guardar('k', $nueva, [201, [], 'suya'], 1000.0 + VIGENCIA);
     igual(['h', [201, [], 'suya']], $a->tomar('k', 'h', 1000.0), 'PAG-026: la dueña sí guarda');
     $memoria = new MemoriaDeClaves();
     $vieja = $memoria->tomar('k', 'h', 1000.0);
-    $memoria->soltar('k', $vieja);
+    $memoria->guardar('k', $vieja, [200, [], 'vencida'], 999.0);
     $nueva = $memoria->tomar('k', 'h', 1000.0);
     $memoria->guardar('k', $vieja, [200, [], 'de otro'], 1000.0 + VIGENCIA);
-    $memoria->soltar('k', $vieja);
     igual(['h', null], $memoria->tomar('k', 'h', 1000.0), 'PAG-026: en memoria tampoco');
     $memoria->guardar('k', $nueva, [201, [], 'suya'], 1000.0 + VIGENCIA);
     igual(['h', [201, [], 'suya']], $memoria->tomar('k', 'h', 1000.0), 'PAG-026');
 }
 
-function prueba_pag_027_en_vuelo_reserva_1_mib_y_las_cabeceras_cuentan(): void
+function prueba_pag_027_caben_4000_en_vuelo_y_lo_guardado_cuenta_con_cabeceras(): void
 {
-    igual(256 << 20, (new ReflectionParameter([MemoriaDeClaves::class, '__construct'], 'tope'))->getDefaultValue(), 'PAG-027: 256 MiB');
-    igual(100000, (new ReflectionParameter([MemoriaDeClaves::class, '__construct'], 'maximo'))->getDefaultValue(), 'PAG-027: 100 000 claves');
-    $memoria = new MemoriaDeClaves(tope: 3 << 20);
-    $memoria->tomar('a', 'h', 1.0);
-    $memoria->tomar('b', 'h', 1.0);
-    lanza(Rechazo::class, fn() => $memoria->tomar('c', 'h', 1.0), 'PAG-027: cada clave en vuelo cuenta 1 MiB');
-    $memoria = new MemoriaDeClaves(tope: (2 << 20) + 1024);
-    $memoria->guardar('a', $memoria->tomar('a', 'h', 1.0), [200, [['X-Grande', str_repeat('x', 1 << 20)]], ''], 1.0 + VIGENCIA);
-    lanza(Rechazo::class, fn() => $memoria->tomar('b', 'h', 1.0), 'PAG-027: las cabeceras guardadas cuentan');
+    $memoria = new MemoriaDeClaves();
+    for ($i = 0; $i < 4000; $i++) {
+        cierto(is_string($memoria->tomar("k$i", 'h', 1.0)), "PAG-027: $i en vuelo");
+    }
+    lanza(Rechazo::class, function () use ($memoria) {
+        for ($i = 4000; $i < 4100; $i++) {
+            $memoria->tomar("k$i", 'h', 1.0);
+        }
+    }, 'PAG-027: cada clave en vuelo aparta 64 KiB de los 256 MiB');
+    $memoria = new MemoriaDeClaves(tope: 132000);
+    $memoria->guardar('a', $memoria->tomar('a', 'h', 1.0), [200, [['X-Grande', str_repeat('x', 64000)]], ''], 1.0 + VIGENCIA);
+    $memoria->guardar('b', $memoria->tomar('b', 'h', 1.0), [200, [], 'corta'], 1.0 + VIGENCIA);
+    lanza(Rechazo::class, fn() => $memoria->tomar('c', 'h', 1.0), 'PAG-027: las cabeceras guardadas cuentan');
 }
 
 function prueba_pag_021_la_huella_no_confunde_camino_y_consulta(): void
@@ -564,7 +569,7 @@ function avisar_a_camino(Servidor $servidor, string $camino, string $cuerpo): Re
     return pedir($servidor, 'POST', $camino, [['Firma', firmar($cuerpo)]], $cuerpo);
 }
 
-function prueba_pag_031_si_la_respuesta_no_se_puede_formar_la_clave_queda_usada(): void
+function prueba_pag_031_si_la_respuesta_no_se_puede_formar_se_repite_el_500(): void
 {
     $veces = 0;
     $servidor = servidor()->registro(fn() => null)->idempotente()->post('/nan', function () use (&$veces) {
@@ -572,7 +577,8 @@ function prueba_pag_031_si_la_respuesta_no_se_puede_formar_la_clave_queda_usada(
         return ['monto' => NAN];
     });
     igual(500, pedir($servidor, 'POST', '/nan', [['Idempotency-Key', 'n']], '{}')->estado, 'PAG-031');
-    igual(409, pedir($servidor, 'POST', '/nan', [['Idempotency-Key', 'n']], '{}')->estado, 'PAG-031: repetirla da 409');
+    $r = pedir($servidor, 'POST', '/nan', [['Idempotency-Key', 'n']], '{}');
+    igual([500, 'true'], [$r->estado, cabecera($r, 'Idempotent-Replayed')], 'PAG-031: se repite el 500');
     igual(1, $veces, 'PAG-031: la acción no vuelve a correr');
 }
 
@@ -646,16 +652,32 @@ function prueba_pag_009_un_duplicado_mientras_corre_es_409_y_solo_un_2xx_lo_marc
     igual(3, $veces, 'PAG-009: el reintento corre');
 }
 
-function prueba_pag_031_un_estado_imposible_gasta_la_clave(): void
+function prueba_pag_024_y_031_cualquier_respuesta_se_repite_sin_otra_accion(): void
 {
-    $veces = 0;
-    $servidor = servidor()->registro(fn() => null)->idempotente()->post('/raro', function () use (&$veces) {
-        $veces++;
-        return new Respuesta(999);
-    });
-    pedir($servidor, 'POST', '/raro', [['Idempotency-Key', 'r']], '{}');
-    igual(409, pedir($servidor, 'POST', '/raro', [['Idempotency-Key', 'r']], '{}')->estado, 'PAG-031: el estado 999 no libera la clave');
-    igual(1, $veces, 'PAG-031: la acción no vuelve a correr');
+    $casos = [
+        'un 503 devuelto' => [fn() => new Respuesta(503, [['Retry-After', '9']], 'caído'), 503],
+        'un Rechazo 502' => [fn() => throw new Rechazo(502, 'el banco no responde'), 502],
+        'un 402 de manejar()' => [fn() => throw new DomainException('cobrado, pero sin envío'), 402],
+        'un redirect' => [fn() => new Respuesta(303, [['Location', '/recibo']]), 303],
+        'un estado imposible' => [fn() => new Respuesta(999), 500],
+        'un Rechazo imposible' => [fn() => throw new Rechazo(999, 'x'), 500],
+        'una cabecera imposible' => [fn() => new Respuesta(200, [['X-Mala', "a\nb"]]), 500],
+    ];
+    foreach ($casos as $que => [$accion, $estado]) {
+        $veces = 0;
+        $servidor = servidor()->registro(fn() => null)->idempotente()
+            ->manejar(fn(DomainException $f) => new Respuesta(402))
+            ->post('/pago', function () use ($accion, &$veces) {
+                $veces++;
+                return $accion();
+            });
+        $a = pedir($servidor, 'POST', '/pago', [['Idempotency-Key', 'k']], '{}');
+        $b = pedir($servidor, 'POST', '/pago', [['Idempotency-Key', 'k']], '{}');
+        igual([$estado, $estado, 1], [$a->estado, $b->estado, $veces], "PAG-024 y PAG-031: $que");
+        igual('true', cabecera($b, 'Idempotent-Replayed'), "PAG-024: $que");
+        igual($a->cabeceras, array_values(array_filter($b->cabeceras, fn($c) => $c[0] !== 'Idempotent-Replayed')), "PAG-024: $que, con sus cabeceras");
+        igual($a->cuerpo, $b->cuerpo, "PAG-024: $que, con su cuerpo");
+    }
 }
 
 function prueba_pag_027_un_almacen_que_falla_da_503_antes_y_la_respuesta_despues(): void
@@ -675,11 +697,6 @@ function prueba_pag_027_un_almacen_que_falla_da_503_antes_y_la_respuesta_despues
         {
             throw new RuntimeException('almacén caído');
         }
-
-        public function soltar(string $clave, string $reserva): void
-        {
-            throw new RuntimeException('almacén caído');
-        }
     };
     $log = '';
     $cobros = 0;
@@ -694,21 +711,6 @@ function prueba_pag_027_un_almacen_que_falla_da_503_antes_y_la_respuesta_despues
     igual([200, '{"cobro":1,"monto":7}'], [$r->estado, $r->cuerpo], 'PAG-027: cobrado, la respuesta sale igual');
     igual(2, substr_count($log, 'RuntimeException'), 'PAG-027: y los dos fallos quedan en el log');
     igual(500, cobrar_a($servidor, 'k', '{"monto":1,"falla":true}')->estado, 'PAG-024: el 5xx de la acción sigue siendo 5xx');
-}
-
-function prueba_pag_024_un_4xx_del_manejador_de_errores_gasta_la_clave(): void
-{
-    $veces = 0;
-    $servidor = servidor()->registro(fn() => null)->idempotente()
-        ->manejar(fn(DomainException $f) => new Respuesta(402))
-        ->post('/pago', function () use (&$veces) {
-            $veces++;
-            throw new DomainException('cobrado, pero sin envío');
-        });
-    foreach ([1, 2] as $_) {
-        igual(402, pedir($servidor, 'POST', '/pago', [['Idempotency-Key', 'm']], '{}')->estado, 'PAG-024');
-    }
-    igual(1, $veces, 'PAG-024: lo que forma el manejador también se guarda');
 }
 
 function prueba_pag_026_un_hijo_que_termina_no_suelta_las_marcas_del_padre(): void

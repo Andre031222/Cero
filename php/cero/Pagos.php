@@ -13,7 +13,7 @@ use Throwable;
 const TOLERANCIA = 300;
 const TOPE_AVISO = 1 << 20;
 const VIGENCIA = 86400;
-const TOPE_GUARDADA = 1 << 20;
+const TOPE_GUARDADA = 64 << 10;
 const NO_FIRMADO = 'firma no válida';
 
 final class Aviso
@@ -128,8 +128,6 @@ interface Claves
     public function tomar(string $clave, string $huella, float $ahora): string|array;
 
     public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void;
-
-    public function soltar(string $clave, string $reserva): void;
 }
 
 final class Idempotencia
@@ -142,7 +140,7 @@ final class Idempotencia
     {
         $valores = in_array($peticion->verbo, ['POST', 'PATCH'], true) ? $peticion->todas('idempotency-key') : [];
         if (!$valores) {
-            return respuesta($accion());
+            return $accion();
         }
         $clave = count($valores) === 1 ? clave_idempotente($valores[0]) : null;
         if ($clave === null) {
@@ -161,40 +159,30 @@ final class Idempotencia
         if (is_array($reserva)) {
             return repetida($reserva, $huella);
         }
-        $soltar = fn() => $this->claves->soltar($id, $reserva);
-        $guardar = fn(array $guardada) => fn() => $this->claves->guardar($id, $reserva, $guardada, microtime(true) + VIGENCIA);
+        $respuesta = $accion();
         try {
-            $valor = $accion();
-        } catch (Throwable $fallo) {
-            $valor = $this->servidor->recuperar($fallo, $peticion);
-        }
-        try {
-            $respuesta = respuesta($valor);
             $respuesta->campos();
         } catch (Throwable $fallo) {
-            $this->despues($peticion, $guardar([0, [], '']));
-            throw $fallo;
+            $respuesta = $this->servidor->interno($peticion, ' falló', $fallo);
         }
-        if ($respuesta->estado >= 500) {
-            $this->despues($peticion, $soltar);
-        } elseif (!is_string($respuesta->cuerpo) || strlen($respuesta->cuerpo) > TOPE_GUARDADA) {
-            $this->despues($peticion, $guardar([0, [], '']));
-            $this->servidor->advertir("{$peticion->verbo} {$peticion->camino}: la respuesta pasa de 1 MiB y no se guarda; su Idempotency-Key queda usada");
-        } else {
-            $cabeceras = array_values(array_filter($respuesta->cabeceras, fn($c) => strcasecmp($c[0], 'Set-Cookie') !== 0));
-            $this->despues($peticion, $guardar([$respuesta->estado, $cabeceras, $respuesta->cuerpo]));
+        $cabeceras = array_values(array_filter($respuesta->cabeceras, fn($c) => strcasecmp($c[0], 'Set-Cookie') !== 0));
+        $guardada = [$respuesta->estado, $cabeceras, $respuesta->cuerpo];
+        if (!is_string($respuesta->cuerpo) || octetos_guardados($guardada) > TOPE_GUARDADA) {
+            $guardada = [0, [], ''];
+            $this->servidor->advertir("{$peticion->verbo} {$peticion->camino}: la respuesta pasa de 64 KiB y no se guarda; su Idempotency-Key queda usada");
         }
-        return $respuesta;
-    }
-
-    private function despues(Peticion $peticion, Closure $paso): void
-    {
         try {
-            $paso();
+            $this->claves->guardar($id, $reserva, $guardada, microtime(true) + VIGENCIA);
         } catch (Throwable $fallo) {
             $this->servidor->anotar("{$peticion->verbo} {$peticion->camino}: el almacén de idempotencia falló después de la acción", $fallo);
         }
+        return $respuesta;
     }
+}
+
+function octetos_guardados(array $guardada): int
+{
+    return strlen($guardada[2]) + strlen(implode(array_merge(...$guardada[1])));
 }
 
 function clave_idempotente(string $valor): ?string
@@ -245,33 +233,19 @@ final class MemoriaDeClaves implements Claves
             throw new Rechazo(503, 'el almacén de idempotencia está lleno');
         }
         $reserva = (string) ++$this->turno;
-        $this->poner($clave, [$huella, null, INF, FILA + TOPE_GUARDADA, $reserva]);
+        $this->filas[$clave] = [$huella, null, INF, FILA + TOPE_GUARDADA, $reserva];
+        $this->octetos += FILA + TOPE_GUARDADA;
         return $reserva;
     }
 
     public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void
     {
-        if (!$this->propia($clave, $reserva)) {
-            return;
-        }
-        $octetos = FILA + strlen($respuesta[2]) + strlen(serialize($respuesta[1]));
-        $huella = $this->filas[$clave][0];
-        $this->quitar($clave);
-        $grande = $this->octetos + $octetos > $this->tope;
-        $this->poner($clave, [$huella, $grande ? [0, [], ''] : $respuesta, $hasta, $grande ? FILA : $octetos, $reserva]);
-    }
-
-    public function soltar(string $clave, string $reserva): void
-    {
-        if ($this->propia($clave, $reserva)) {
-            $this->quitar($clave);
-        }
-    }
-
-    private function propia(string $clave, string $reserva): bool
-    {
         $fila = $this->filas[$clave] ?? null;
-        return $fila !== null && $fila[1] === null && $fila[4] === $reserva;
+        if ($fila !== null && $fila[4] === $reserva) {
+            $octetos = FILA + octetos_guardados($respuesta);
+            $this->filas[$clave] = [$fila[0], $respuesta, $hasta, $octetos, $reserva];
+            $this->octetos += $octetos - $fila[3];
+        }
     }
 
     private function quitar(string $clave): void
@@ -280,12 +254,6 @@ final class MemoriaDeClaves implements Claves
             $this->octetos -= $this->filas[$clave][3];
             unset($this->filas[$clave]);
         }
-    }
-
-    private function poner(string $clave, array $fila): void
-    {
-        $this->filas[$clave] = $fila;
-        $this->octetos += $fila[3];
     }
 
     private function barrer(float $ahora): void
@@ -365,12 +333,7 @@ final class TablaDeClaves implements Claves
 
     public function guardar(string $clave, string $reserva, array $respuesta, float $hasta): void
     {
-        $this->ejecutar("UPDATE \"$this->tabla\" SET respuesta = ?, vence = ? WHERE clave = ? AND reserva = ? AND respuesta IS NULL", [serialize($respuesta), $hasta, $clave, $reserva]);
-    }
-
-    public function soltar(string $clave, string $reserva): void
-    {
-        $this->ejecutar("DELETE FROM \"$this->tabla\" WHERE clave = ? AND reserva = ? AND respuesta IS NULL", [$clave, $reserva]);
+        $this->ejecutar("UPDATE \"$this->tabla\" SET respuesta = ?, vence = ? WHERE clave = ? AND reserva = ?", [serialize($respuesta), $hasta, $clave, $reserva]);
     }
 
     private function huerfana(string $reserva): bool
