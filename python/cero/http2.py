@@ -3,6 +3,7 @@ import queue
 import re
 import selectors
 import socket
+import ssl
 import struct
 import threading
 import time
@@ -80,14 +81,16 @@ def trama(tipo, banderas, flujo, carga=b""):
 
 class Conexion:
 
-    def __init__(self, servidor, sock, cliente, resto=b"", primera=None, ajustes=b""):
+    def __init__(self, servidor, sock, cliente, resto=b"", primera=None, ajustes=b"",
+                 segura=False, esperar_preambulo=False):
         self.servidor = servidor
         self.sock = sock
         self.cliente = cliente
+        self.segura = segura
         self.ahora = time.monotonic()
         self.salida = bytearray()
         self.entrada = bytearray(resto)
-        self.preambulo = primera is not None
+        self.preambulo = primera is not None or esperar_preambulo
         self.hpack = Decodificador(4096, LISTA)
         self.flujos = {}
         self.cerrados = {}
@@ -168,7 +171,7 @@ class Conexion:
                 else:
                     selector.modify(self.sock, quiero)
                 interes = quiero
-            espera = self._proximo() - time.monotonic()
+            espera = 0 if self._pendiente() else self._proximo() - time.monotonic()
             for clave, eventos in selector.select(None if espera == inf else max(espera, 0)):
                 self.ahora = time.monotonic()
                 if clave.fileobj is self.timbre:
@@ -178,6 +181,8 @@ class Conexion:
                     return
                 if eventos & selectors.EVENT_READ:
                     self._leer()
+            if self._pendiente() and self._leyendo():
+                self._leer()
             self.ahora = time.monotonic()
             self._vencer()
             if self.salida and self.ahora >= self.escritura:
@@ -188,10 +193,13 @@ class Conexion:
                     self.cierre = self.ahora + 1
                     try:
                         self.sock.shutdown(socket.SHUT_WR)
-                    except OSError:
+                    except (OSError, ValueError):
                         return
                 if self.fin_lectura or self.ahora >= self.cierre:
                     return
+
+    def _pendiente(self):
+        return isinstance(self.sock, ssl.SSLSocket) and self.sock.pending() > 0
 
     def _leyendo(self):
         return not self.fin_lectura and (self.cerrando or len(self.salida) < TOPE)
@@ -208,9 +216,9 @@ class Conexion:
     def _leer(self):
         try:
             datos = self.sock.recv(65536)
-        except (BlockingIOError, InterruptedError):
+        except (BlockingIOError, InterruptedError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
             return
-        except OSError:
+        except (OSError, ValueError):
             datos = b""
         if datos:
             self._recibir(datos)
@@ -222,7 +230,7 @@ class Conexion:
     def _escribir(self):
         try:
             enviados = self.sock.send(self.salida[:LLENO])
-        except (BlockingIOError, InterruptedError):
+        except (BlockingIOError, InterruptedError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
             return True
         except OSError:
             return False
@@ -533,7 +541,7 @@ class Conexion:
             return
         flujo.cabeceras = True
         flujo.declarado = declarado
-        flujo.peticion = peticion_de(campos, self.cliente)
+        flujo.peticion = peticion_de(campos, self.cliente, self.segura)
         if bloque.fin:
             self._completo(id, flujo)
         elif declarado is not None and declarado > self.servidor.tope(flujo.peticion):
@@ -651,7 +659,7 @@ class Conexion:
 
     def _rehusar(self, id, estado):
         flujo = self.flujos[id]
-        respuesta = self.servidor._blindar(Respuesta(estado))
+        respuesta = self.servidor._blindar(Respuesta(estado), self.segura)
         if isinstance(flujo.peticion, Peticion):
             self.servidor._observar(flujo.peticion, flujo.inicio, respuesta, False)
         self._cabezas(id, codificar(campos_h2(respuesta)), True)
@@ -788,7 +796,7 @@ def validar(campos):
         return False
 
 
-def peticion_de(campos, cliente):
+def peticion_de(campos, cliente, segura=False):
     pseudo, cabeceras, galletas = {}, [], []
     for nombre, valor in campos:
         if nombre.startswith(":"):
@@ -812,7 +820,8 @@ def peticion_de(campos, cliente):
         camino, consulta = partir_destino(verbo, destino)
     except Rechazo as rechazo:
         return rechazo
-    return Peticion(verbo, destino, camino, consulta, "HTTP/2", cabeceras, cliente=cliente)
+    return Peticion(verbo, destino, camino, consulta, "HTTP/2", cabeceras,
+                    cliente=cliente, segura=segura)
 
 
 def fichas(valor):

@@ -16,7 +16,7 @@ from cero.peticion import Peticion, Rechazo
 from cero.respuesta import Respuesta, descarga, json, redirigir, texto
 from cero.saneado import sanear_html, sanear_nombre, sanear_texto
 from cero.seguridad import Cabeceras, Cors, Csrf, Limitador
-from cero.servidor import Servidor, servidor
+from cero.servidor import Servidor, contexto_tls, servidor
 from cero.sesion import Memoria, Sesion, SesionInvalidada, Tabla
 from cero.validacion import Campo, validado
 from cero.vinculo import Cabecera, vincular

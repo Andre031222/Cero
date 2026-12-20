@@ -6,6 +6,7 @@ import re
 import selectors
 import signal
 import socket
+import ssl
 import struct
 import threading
 import time
@@ -50,7 +51,7 @@ class Servidor:
     def __init__(self, *, maximo_conexiones=256, espera=30, plazo_cabecera=10,
                  plazo_cuerpo=60, inactividad=10, limite_cuerpo=LIMITE_CUERPO, limite_json=LIMITE_JSON,
                  margen_apagado=10, en_vuelo=32 * 1024 * 1024, sesiones=None, cabeceras=None, cors=None, csrf=None,
-                 limitador=None, registro=None, metricas=None, acceso=None):
+                 limitador=None, registro=None, metricas=None, acceso=None, tls=None):
         _positivos(maximo_conexiones=maximo_conexiones, espera=espera,
                    plazo_cabecera=plazo_cabecera, plazo_cuerpo=plazo_cuerpo,
                    inactividad=inactividad, limite_cuerpo=limite_cuerpo, limite_json=limite_json,
@@ -64,6 +65,7 @@ class Servidor:
         self.registro = Registro() if registro is None else registro
         self.metricas = metricas
         self.acceso = acceso
+        self.tls = tls
         self.espera = espera
         self.plazo_cabecera = plazo_cabecera
         self.plazo_cuerpo = plazo_cuerpo
@@ -319,16 +321,25 @@ class Servidor:
             conexion.close()
 
     def _atender(self, conexion):
+        segura = False
         try:
             cliente = conexion.getpeername()[0]
+            if self.tls is not None:
+                conexion = self.tls.wrap_socket(conexion, server_side=True, do_handshake_on_connect=False)
+                conexion.settimeout(self.plazo_cabecera)
+                conexion.do_handshake()
+                segura = True
+                if conexion.selected_alpn_protocol() == "h2":
+                    self._h2(conexion, None, None, cliente, segura=True, esperar_preambulo=True)
+                    return
             reloj = _Plazo(conexion, self.espera)
             with io.BufferedReader(reloj) as entrada:
-                seguir = self._una(conexion, reloj, entrada, cliente, True)
+                seguir = self._una(conexion, reloj, entrada, cliente, True, segura)
                 while seguir and self._ociosa(conexion, reloj, entrada):
-                    seguir = self._una(conexion, reloj, entrada, cliente, False)
+                    seguir = self._una(conexion, reloj, entrada, cliente, False, segura)
         except TimeoutError:
             _abortar(conexion)
-        except OSError:
+        except (OSError, ssl.SSLError):
             pass
         finally:
             conexion.close()
@@ -353,7 +364,7 @@ class Servidor:
         finally:
             self.ociosas.discard(conexion)
 
-    def _una(self, conexion, reloj, entrada, cliente, primera):
+    def _una(self, conexion, reloj, entrada, cliente, primera, segura=False):
         reloj.limite = time.monotonic() + self.plazo_cabecera
         peticion, inicio = None, time.monotonic()
         try:
@@ -364,6 +375,7 @@ class Servidor:
                 return False
             inicio = time.monotonic()
             peticion.cliente = cliente
+            peticion.segura = segura
             tope = self.tope(peticion)
             forma = encuadre(peticion, tope)
             reloj.limite = time.monotonic() + self.plazo_cuerpo
@@ -376,7 +388,7 @@ class Servidor:
                     conexion.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
             leer_cuerpo(entrada, peticion, forma, tope)
         except Rechazo as rechazo:
-            if isinstance(rechazo, Preambulo) and primera and entrada.read(8) == PREAMBULO[16:]:
+            if isinstance(rechazo, Preambulo) and primera and not segura and entrada.read(8) == PREAMBULO[16:]:
                 self._h2(conexion, reloj, entrada, cliente)
             else:
                 self._cortar(conexion, peticion, inicio, texto(rechazo.estado, rechazo.motivo))
@@ -384,7 +396,7 @@ class Servidor:
         except TimeoutError:
             self._cortar(conexion, peticion, inicio, texto(408, "la petición tardó demasiado"))
             return False
-        ajustes = ascenso(peticion)
+        ajustes = None if segura else ascenso(peticion)
         if ajustes is not None:
             self._h2(conexion, reloj, entrada, cliente, peticion, ajustes)
             return False
@@ -413,9 +425,13 @@ class Servidor:
         self._observar(peticion, inicio, respuesta, sin_cuerpo and datos is not None)
         return respuesta, datos
 
-    def _h2(self, conexion, reloj, entrada, cliente, primera=None, ajustes=b""):
-        reloj.drenado = True
-        multiple = Conexion(self, conexion, cliente, entrada.read1(), primera, ajustes)
+    def _h2(self, conexion, reloj, entrada, cliente, primera=None, ajustes=b"",
+            segura=False, esperar_preambulo=False):
+        if reloj is not None:
+            reloj.drenado = True
+        resto = b"" if entrada is None else entrada.read1()
+        multiple = Conexion(self, conexion, cliente, resto, primera, ajustes,
+                            segura=segura, esperar_preambulo=esperar_preambulo)
         self.multiples.add(multiple)
         try:
             multiple.correr()
@@ -435,6 +451,14 @@ class Servidor:
             self.metricas.anotar(peticion.patron, peticion.camino, respuesta.estado, milisegundos)
         if self.acceso is not None:
             self.acceso.anotar(peticion, respuesta.estado, enviados)
+
+
+def contexto_tls(certificado, clave):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(certfile=certificado, keyfile=clave)
+    ctx.set_alpn_protocols(["h2", "http/1.1"])
+    return ctx
 
 
 def servidor(**ajustes):
@@ -482,7 +506,10 @@ def _rechazar(conexion, respuesta, espera=1):
     try:
         conexion.settimeout(espera)
         conexion.sendall(serializar(respuesta, conexion="close"))
-        conexion.shutdown(socket.SHUT_WR)
+        try:
+            conexion.shutdown(socket.SHUT_WR)
+        except (OSError, ValueError):
+            pass
         while (resta := limite - time.monotonic()) > 0:
             conexion.settimeout(resta)
             if not conexion.recv(65536):
