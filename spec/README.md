@@ -78,9 +78,9 @@ rust/                 segunda implementación · 190 de 190 aplicables
 c++/                  tercera implementación · los 188 aplicables
 python/               cuarta implementación · los 190 aplicables
 php/                  quinta implementación · los 191 aplicables
-go/                   sexta implementación · en marcha, hito 1, sin HTTP/2
-csharp/               séptima implementación · en marcha, hito 1, sin HTTP/2
-typescript/           octava implementación · en marcha, hito 1, sin HTTP/2
+go/                   sexta implementación · HTTP/1.1, HTTP/2, seguridad, ruteo y observabilidad (149 reqs)
+csharp/               séptima implementación · HTTP/1.1, HTTP/2, seguridad, ruteo y observabilidad (154 reqs)
+typescript/           octava implementación · HTTP/1.1, HTTP/2, seguridad, ruteo y observabilidad (153 reqs)
 benchmarks/           mide, no especifica
 ```
 
@@ -96,13 +96,13 @@ igual de ciego.
 | `java/` | 27 de 27 | 23 de 23 | 145 de 146 | los 196 |
 | `rust/` | 27 de 27 | 23 de 23 | 145 de 146 | los 190 aplicables |
 | `c++/` | 27 de 27 | 23 de 23 | 145 de 146 | los 188 aplicables |
-| `python/` | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
+| `python/` | 27 de 27 | 23 de 23 | 146 de 146 (TLS) · 145 de 146 (h2c) | 190 de 190 aplicables |
 | `php/` | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
-| `go/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 66 citados en pruebas |
-| `csharp/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 71 citados en pruebas |
-| `typescript/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 70 citados en pruebas |
+| `go/` | 27 de 27 | 23 de 23 | 145 de 146 | 149 citados en pruebas |
+| `csharp/` | 27 de 27 | 23 de 23 | 145 de 146 | 154 citados en pruebas |
+| `typescript/` | 27 de 27 | 23 de 23 | 145 de 146 | 153 citados en pruebas |
 
-El fallo que les queda a las cinco que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
+El fallo que les queda a las ocho que hablan HTTP/2 es el mismo, el `3.5.2`, y no se va a arreglar: asume un puerto
 dedicado a h2c, y en uno compartido con HTTP/1.1 pide la respuesta equivocada.
 
 Los 188 de C++ son los 196 menos siete que se retiran por no poderse observar desde fuera:

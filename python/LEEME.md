@@ -5,9 +5,9 @@ traducción del código de otro lenguaje: la referencia son los requisitos numer
 los mismos vectores de conformidad, que son bytes sobre un socket y no saben en qué lenguaje está
 escrito quien responde.
 
-**Estado: hito 7.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal,
+**Estado: hito 7 + TLS.** HTTP/1.1 y HTTP/2 (conocimiento previo, `Upgrade: h2c` y **ALPN sobre TLS 1.2+**), ruteo y despacho, sesiones, seguridad transversal,
 observabilidad y pagos. **27 de 27 vectores del banco**, **34 de 34 de pagos**, **23 de 23 ataques**,
-**h2spec 145 de 146**, 502 pruebas propias y 190 requisitos citados de los 190 que le aplican, más
+**h2spec 146 de 146 sobre TLS** (145 de 146 en claro), 519 pruebas propias y 190 requisitos citados de los 190 que le aplican, más
 los 33 de pagos.
 Medido en un Apple M1 Pro con
 Python 3.15.2, con los comandos de «Usarlo» y `h2spec -h 127.0.0.1 -p 8777 --timeout 5`.

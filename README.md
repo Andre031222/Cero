@@ -34,7 +34,7 @@ misma API de tres rutas, su prueba de punta a punta y el comando con el que se m
 | [Python](ejemplos/python/) | `pip install "git+https://github.com/Andre031222/Cero#subdirectory=python"` | `python3 app.py` | 23,8 MiB |
 | [PHP](ejemplos/php/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero vendor/cero && git -C vendor/cero sparse-checkout set php` | `php app.php` | 27,6 MiB |
 | [C#](ejemplos/csharp/) | `dotnet add reference ../Cero/csharp/Cero/Cero.csproj`, desde un clon | `dotnet run -c Release` | 44,8 MiB |
-| [Java](ejemplos/java/) | `cd java && mvn -q install -DskipTests`, la 0.9.0 sin publicar; la 0.8.0 está en Maven Central | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
+| [Java](ejemplos/java/) | `cd java && mvn -q install -DskipTests` (0.8.0 está en Maven Central; `v0.9.0` en GitHub) | `mvn -q package && java -jar target/ejemplo.jar` | 57 MiB |
 | [TypeScript](ejemplos/typescript/) | `git clone --depth 1 --filter=blob:none --sparse https://github.com/Andre031222/Cero && git -C Cero sparse-checkout set typescript && node Cero/typescript/empaquetar.ts && npm install ./Cero/typescript` | `node app.ts` | 69 MiB |
 
 Las tres rutas son las mismas en los ocho:
@@ -257,9 +257,9 @@ Ocho frameworks en contenedores idénticos, 120 mediciones sin errores, sobre Ce
 - **Arranque:** Cero es el más rápido, 2,9 veces por debajo del segundo.
 - **Peticiones por segundo:** Vert.x lo supera de forma medible; con Jooby y Helidon hay empate.
 - **Memoria bajo carga:** Cero es el peor. No es una fuga: llena el montón que se le da, y con
-  `-Xmx96m` sirve lo mismo en 176 MB. En la 0.9.0, sin publicar, cada petición asigna unos 767 B
+  `-Xmx96m` sirve lo mismo en 176 MB. En la 0.9.0 cada petición asigna unos 767 B
   en vez de unos 1 450; si eso baja el RSS se sabrá al repetir esta tabla
-  ([versiones.md](docs/versiones.md#090--sin-publicar)).
+  ([versiones.md](docs/versiones.md#090)).
 
 Valen las comparaciones dentro de la misma corrida, no los absolutos: el generador de carga comparte
 máquina con el servidor. La tabla completa, sus parámetros y cómo rehacerla están en

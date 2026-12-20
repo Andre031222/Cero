@@ -49,13 +49,13 @@ no se conecta a un servidor que ya corre: **lo arranca él**, porque necesita pl
 python3 spec/banco/ataques.py ./c++/build/conforme
 python3 spec/banco/ataques.py ./rust/target/release/conforme
 python3 spec/banco/ataques.py java -cp java/cero-http/target/classes:java/cero-http/target/test-classes cero.http.Conforme
-(cd python && python3 ../spec/banco/ataques.py --solo-http1 python3 -m cero.conforme)
-(cd csharp && python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll)
-(cd typescript && python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts)
+(cd python && python3 ../spec/banco/ataques.py python3 -m cero.conforme)
+(cd csharp && python3 ../spec/banco/ataques.py dotnet Conforme/bin/Release/net10.0/Conforme.dll)
+(cd typescript && python3 ../spec/banco/ataques.py node conforme.ts)
 ```
 
-`--solo-http1`, delante de la orden, es para una implementación que todavía no habla HTTP/2, como
-la de Python: corre los trece de HTTP/1.1 y marca los ocho de h2 como «n/a», sin contarlos ni como
+`--solo-http1`, delante de la orden, sirve para una implementación nueva que todavía no habla
+HTTP/2: corre los trece de HTTP/1.1 y marca los ocho de h2 como «n/a», sin contarlos ni como
 pasados ni como fallados. El resumen lo dice en una línea aparte.
 
 A la orden le añade `<puerto> <plazo en ms>`, y se conecta a `127.0.0.1`: los tres servidores de

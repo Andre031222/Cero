@@ -342,8 +342,6 @@ Hoy son 149: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-016`, `RUT-018`, `RUT-022
 
 ## Lo que falta
 
-- HTTP/2.
-- El resto del despacho: conversión de variables, manejador por defecto
-  (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
-- HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.
+- TLS con ALPN `h2`/`http/1.1`.
+- Contenedor de dependencias y parte de `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`.
 - El valor de `Host` no se valida más allá de que esté y sea único: el contrato no dice más.

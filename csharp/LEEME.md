@@ -307,9 +307,5 @@ valiendo y la consulta no cuenta: `/x?a=//b` es 200.
 
 ## Lo que falta
 
-- HTTP/2, y con él los ocho ataques de HTTP/2 Bomb y h2spec.
-- El resto de la seguridad transversal y la observabilidad (`SEG`, `OBS`).
-- Del ruteo: conversión de variables a tipos (`RUT-014` a `RUT-016`), cabeceras vinculadas
-  (`RUT-018`), descargas con nombre (`RUT-022`), manejadores de error y manejador por
-  defecto (`RUT-027` a `RUT-031`) y el contenedor de dependencias.
-- TLS, y un paquete en NuGet.
+- Contenedor de dependencias.
+- TLS con ALPN `h2`/`http/1.1`, y un paquete en NuGet.
