@@ -36,7 +36,8 @@ Peticion pedir(string metodo, string destino, vector<pair<string, string>> cabec
 }
 
 Peticion aviso(string cuerpo, optional<string> valor = nullopt) {
-    return pedir("POST", "/aviso", {{"firma", valor.value_or(firma(ahora(), cuerpo))}}, std::move(cuerpo));
+    const auto f = valor.value_or(firma(ahora(), cuerpo));
+    return pedir("POST", "/aviso", {{"firma", f}}, std::move(cuerpo));
 }
 
 Peticion cobro(optional<string> clave, string cuerpo = R"({"monto":10})", string quien = "Bearer a") {
