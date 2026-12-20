@@ -137,10 +137,6 @@ final class Idempotente {
     }
 
     private static Idempotencia.Guardada formar(Result resultado, Response respuesta, Headers antes, String huella) {
-        int estado = resultado.statusCode();
-        if (estado < 100 || estado > 599) {
-            throw new IllegalArgumentException("estado " + estado + " fuera de 100 a 599");
-        }
         resultado.extraHeaders().forEach(respuesta::header);
         String tipo = null;
         byte[] cuerpo = new byte[0];
@@ -148,7 +144,8 @@ final class Idempotente {
             case TEXT -> tipo = "text/plain; charset=utf-8";
             case HTML -> tipo = "text/html; charset=utf-8";
             case JSON -> tipo = "application/json";
-            case BINARY -> cuerpo = resultado.bytes();
+            case BINARY -> cuerpo = resultado.bytes().length > TOPE_RESPUESTA
+                    ? resultado.bytes() : resultado.bytes().clone();
             case REDIRECT, REDIRECT_EXTERNAL -> {
                 if (resultado.kind() == Result.Kind.REDIRECT) {
                     Response.exigirInterna(resultado.payload());
@@ -164,7 +161,7 @@ final class Idempotente {
                 respuesta.type(tipo);
             }
         }
-        respuesta.status(estado);
+        respuesta.status(resultado.statusCode());
 
         Map<String, String> cabeceras = new LinkedHashMap<>();
         Headers todas = respuesta.headers();
@@ -174,7 +171,7 @@ final class Idempotente {
                 cabeceras.merge(nombre, todas.value(i), (uno, otro) -> uno + ", " + otro);
             }
         }
-        return new Idempotencia.Guardada(huella, estado, cabeceras, cuerpo);
+        return new Idempotencia.Guardada(huella, resultado.statusCode(), cabeceras, cuerpo);
     }
 
     private static void repetir(Idempotencia.Guardada previa, String huella, Response respuesta) {

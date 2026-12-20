@@ -331,6 +331,11 @@ cualquier estado, 5xx y redirecciones incluidos, y con sus cabeceras menos `Set-
 `Idempotencia` pierde `liberar`, y `Guardada` lleva `cabeceras` en vez de `tipo`. Se guardan hasta
 64 KiB por respuesta y cada clave en curso aparta eso mismo: caben unos 4000 cobros a la vez.
 
+Un aviso cuya respuesta no se puede mandar (un ciclo, una cabecera con caracteres de control) ya no
+cuenta como visto: el reintento del proveedor vuelve a ejecutar la acción. Fuera de pagos cambian
+dos cosas: un estado fuera de 100 a 599 es 500 en cualquier ruta, y HTTP/2 rechaza las cabeceras de
+respuesta con caracteres de control, como ya hacía HTTP/1.1.
+
 ### `RUT-038`: `//admin` no esquiva un guardia sobre `/admin`
 
 Requisito nuevo en [`spec/ruteo.md`](../spec/ruteo.md): un camino que no empieza por `/` o que tiene

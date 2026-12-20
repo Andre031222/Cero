@@ -43,6 +43,7 @@ final class Http2Respuesta implements Response {
 
     @Override
     public Response header(String name, String value) {
+        OutgoingResponse.rejectControlCharacters(name, value);
         cabeceras.set(name, value);
         return this;
     }

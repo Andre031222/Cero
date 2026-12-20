@@ -136,7 +136,7 @@ final class Dispatcher implements Handler {
         throw new HttpException(403, "rol insuficiente");
     }
 
-    private void render(Object outcome, Context context) throws Exception {
+    static void render(Object outcome, Context context) throws Exception {
         Response response = context.response();
         if (response.committed()) {
             return;
@@ -157,12 +157,20 @@ final class Dispatcher implements Handler {
     }
 
     static Result asResult(Object outcome) {
-        return switch (outcome) {
+        Result formado = switch (outcome) {
             case null -> Result.noContent();
             case Result result -> result;
             case CharSequence text -> Result.text(text.toString());
             default -> Result.json(outcome);
         };
+        if (!posible(formado.statusCode())) {
+            throw new HttpException(500, "estado " + formado.statusCode() + " fuera de 100 a 599");
+        }
+        return formado;
+    }
+
+    private static boolean posible(int estado) {
+        return estado >= 100 && estado <= 599;
     }
 
     private void recover(Throwable failure, Context context) {
@@ -207,7 +215,7 @@ final class Dispatcher implements Handler {
     }
 
     static Result deError(Throwable failure, String path) {
-        int status = failure instanceof HttpException http ? http.status() : 500;
+        int status = failure instanceof HttpException http && posible(http.status()) ? http.status() : 500;
         String message = status == 500 ? "error interno" : failure.getMessage();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", HttpStatus.reason(status));

@@ -38,7 +38,7 @@ Cero.app()
   comparado con `MessageDigest.isEqual` sobre los octetos (401 con `WWW-Authenticate: Firma`), la
   repetición (204 sin acción, o 409 si la primera sigue en curso) y el JSON (400). Un aviso cuenta
   como visto solo si lo que llegó al proveedor fue 2xx, también cuando la acción escribe la
-  respuesta ella misma; si lanza, es 500 y el reintento la vuelve a
+  respuesta ella misma; si lanza, o si su respuesta no se puede mandar, es 500 y el reintento la vuelve a
   ejecutar. La ruta queda fuera de `Csrf` y de `idempotente()`, y no abre sesión. Un secreto de
   menos de 16 octetos lanza `IllegalArgumentException` al registrar (`PAG-015`).
 - **Otro proveedor:** `aviso(camino, Firma.de(secreto).cabecera("Stripe-Signature")

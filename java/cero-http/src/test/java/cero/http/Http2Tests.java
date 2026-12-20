@@ -415,6 +415,7 @@ final class Http2Tests {
                 respuesta.text("tarde: " + peticion.query("n"));
             }
             case "/grande" -> respuesta.text("x".repeat(300_000));
+            case "/cabecera-partida" -> respuesta.header("x-mala", "a\r\nb").text("no");
             case "/cabeceras" -> {
                 respuesta.header("X-Una", "primera").header("X-Otra", "segunda");
                 respuesta.text("con cabeceras");
@@ -469,6 +470,9 @@ final class Http2Tests {
             Check.equal("y una redirección conserva el 301 puesto antes",
                     c.respuestaDe(c.pedir("GET", "/mudado")).estado(), 301);
 
+            Http2Cliente.Respuesta partida = c.respuestaDe(c.pedir("GET", "/cabecera-partida"));
+            Check.equal("una cabecera de respuesta con caracteres de control es 500",
+                    partida.cabeceras().get(":status") + " " + partida.cabeceras().get("x-mala"), "500 null");
             Http2Cliente.Respuesta conCab = c.respuestaDe(c.pedir("GET", "/cabeceras"));
             Check.equal("las cabeceras salen en minúscula",
                     conCab.cabeceras().get("x-una"), "primera");

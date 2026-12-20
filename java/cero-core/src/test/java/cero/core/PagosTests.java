@@ -159,6 +159,18 @@ final class PagosTests {
                     c.response().status(201).text("hecho");
                     return null;
                 })
+                .aviso("/aviso-raro", SECRETO, c -> {
+                    avisos.incrementAndGet();
+                    return switch (c.json() instanceof Map<?, ?> evento ? String.valueOf(evento.get("id")) : "") {
+                        case "cabecera" -> Result.text("x").header("X-Mala", "a\r\nb");
+                        case "estado" -> Result.text("x").status(999);
+                        default -> {
+                            var ciclo = new ArrayList<Object>();
+                            ciclo.add(ciclo);
+                            yield ciclo;
+                        }
+                    };
+                })
                 .aviso("/aviso", SECRETO, c -> {
                     avisos.incrementAndGet();
                     c.response().status(500).text("falló");
@@ -212,6 +224,15 @@ final class PagosTests {
             avisar("/aviso", "Firma", valor, evento);
             avisar("/aviso", "Firma", valor, evento);
             Check.equal("PAG-009: un 500 escrito por la acción no cuenta como visto", avisos.get(), 2);
+            for (String raro : List.of("cabecera", "estado", "ciclo")) {
+                antes = avisos.get();
+                String cuerpo = "{\"id\":\"" + raro + "\"}";
+                String firmado = "t=" + t + ",v1=" + firma(t, cuerpo);
+                int uno = avisar("/aviso-raro", "Firma", firmado, cuerpo).estado();
+                int dos = avisar("/aviso-raro", "Firma", firmado, cuerpo).estado();
+                Check.equal("PAG-013: un aviso cuya respuesta no se puede mandar no cuenta como visto: " + raro,
+                        uno + " " + dos + " " + (avisos.get() - antes), "500 500 2");
+            }
         } finally {
             servidor.stop();
         }
@@ -226,6 +247,7 @@ final class PagosTests {
             avisos.incrementAndGet();
             return null;
         });
+        byte[] compartido = new byte[4];
         var opciones = ServerOptions.defaults().toBuilder().host("127.0.0.1").port(0)
                 .handlerTimeoutMillis(300).build();
         Server servidor = Cero.app().options(opciones).quiet().reporter(ErrorReporter.silent())
@@ -261,6 +283,11 @@ final class PagosTests {
                 .post("/cabecera", c -> {
                     cobros.incrementAndGet();
                     return Result.text("x").header("X-Mala", "a\r\nb");
+                })
+                .post("/compartido", c -> {
+                    cobros.incrementAndGet();
+                    System.arraycopy(c.bodyBytes(), 0, compartido, 0, compartido.length);
+                    return Result.bytes(compartido, "text/plain");
                 })
                 .post("/borde", c -> {
                     cobros.incrementAndGet();
@@ -326,6 +353,11 @@ final class PagosTests {
                     pedir(con("/escrita-500", "w-2", "", "")).estado() + " " + (cobros.get() - antes), "409 1");
 
             respuestas(cobros);
+
+            pedir(con("/compartido", "m-1", "", "uno."));
+            pedir(con("/compartido", "m-2", "", "dos."));
+            Check.equal("PAG-020: si la acción reutiliza su arreglo, cada clave repite su propio cuerpo",
+                    pedir(con("/compartido", "m-1", "", "uno.")).cuerpo(), "uno.");
         } finally {
             servidor.stop();
         }
