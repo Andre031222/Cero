@@ -10,10 +10,14 @@ auditoría del portal FINESI, y de ahí sale esta regla.
 
 ---
 
-## 0.9.0 · sin publicar
+## 0.9.0
 
-El repositorio está en `0.9.0-SNAPSHOT` hasta que salga. Así, compilar e instalar desde el código
-deja en `~/.m2` un número distinto del de la `0.8.0` publicada, y no la tapa.
+Cierre de paridad de **Go, C# y TypeScript** en seguridad (`SEG-001`–`SEG-028`), manejo de errores y
+variables con tipo (`RUT-014`–`RUT-016`, `RUT-018`, `RUT-022`, `RUT-027`–`RUT-031`), observabilidad
+(`OBS-001`–`OBS-023`) y **HTTP/2 completo** (`h2spec` 145/146, `ataques.py` 23/23, `correr.py`
+27/27). Se añade **TLS 1.2+ con ALPN `h2`/`http/1.1`** en Python (`h2spec` 146/146 sobre TLS),
+además de tope/barrido de claves en `Limitador` de Rust y C++ y endurecimiento de `sanear_html` /
+`sanear_nombre` en C++.
 
 Rust (`rust/Cargo.toml`), Python (`python/pyproject.toml`) y C++ (`project(... VERSION 0.9.0)` en
 `c++/CMakeLists.txt`) llevan el mismo número, `0.9.0`. Antes Rust y Python decían `0.1.0` y C++ no

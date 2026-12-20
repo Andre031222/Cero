@@ -1,7 +1,7 @@
 # Cero
 
 **Un framework de backend escrito como contrato: el mismo comportamiento en Java, Rust, C++,
-Python, PHP y Go, juzgado por un banco de pruebas que no sabe en qué lenguaje está escrito quien responde.**
+Python, PHP, Go, C# y TypeScript, juzgado por un banco de pruebas que no sabe en qué lenguaje está escrito quien responde.**
 
 Cero dependencias en ejecución, en ninguna implementación. Tú eliges el lenguaje; el contrato
 garantiza que todos se portan igual.
@@ -13,7 +13,7 @@ garantiza que todos se portan igual.
 
 > [!NOTE]
 > **English** — Cero is a backend framework defined as a language-neutral contract: 196 numbered
-> requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python, PHP and Go, and checked by a
+> requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python, PHP, Go, C# and TypeScript, and checked by a
 > black-box test bench that only sees bytes on a socket. Zero runtime dependencies everywhere.
 > One install line per language is in the table below. Documentation in English lives at
 > **[cero.ginit.dev/en](https://cero.ginit.dev/en)**; this repository is written in Spanish on
@@ -113,11 +113,11 @@ Tres principios:
 | [Java](java/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 196 |
 | [Rust](rust/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
 | [C++](c++/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 188 aplicables |
-| [Python](python/) | sin TLS ni ALPN | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
+| [Python](python/) | completa (con TLS y ALPN) | 27 de 27 | 23 de 23 | 146 de 146 (TLS) · 145 de 146 (h2c) | 190 de 190 aplicables |
 | [PHP](php/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
-| [Go](go/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 66 citados en pruebas |
-| [C#](csharp/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 71 citados en pruebas |
-| [TypeScript](typescript/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 70 citados en pruebas |
+| [Go](go/) | HTTP/1.1, HTTP/2, seguridad, ruteo, observabilidad y pagos | 27 de 27 | 23 de 23 | 145 de 146 | 149 citados en pruebas |
+| [C#](csharp/) | HTTP/1.1, HTTP/2, seguridad, ruteo, observabilidad y pagos | 27 de 27 | 23 de 23 | 145 de 146 | 154 citados en pruebas |
+| [TypeScript](typescript/) | HTTP/1.1, HTTP/2, seguridad, ruteo, observabilidad y pagos | 27 de 27 | 23 de 23 | 145 de 146 | 153 citados en pruebas |
 
 - **Banco:** 27 vectores de conformidad con HTTP/1.1 (RFC 9112), cuatro de ellos de `RUT-038`.
 - **Ataques:** 23 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
@@ -128,25 +128,28 @@ Tres principios:
 - **C++** no cita siete requisitos que se retiran por no poderse observar desde fuera (`RUT-032` a
   `RUT-034`, `RUT-036`, `RUT-037`, `SES-011` y `SES-013`), ni `H2-059`, porque no termina TLS él
   mismo; de ahí 188. `HTTP-027` lo cubre `ataques.py`; las pruebas citan los demás.
-- **Python** habla HTTP/1.1 y HTTP/2 en el mismo puerto, por conocimiento previo o por
-  `Upgrade: h2c`, sin que la aplicación escriba nada. Le falta TLS, y con él ALPN: h2 solo entra en
-  claro. No cita los cinco de `RUT-` que se retiran ni `H2-059`, porque no termina TLS;
-  de ahí 190.
+- **Python** habla HTTP/1.1 y HTTP/2 en el mismo puerto, por conocimiento previo, `Upgrade: h2c` o
+  **ALPN sobre TLS 1.2+** (`contexto_tls`), con `h2spec` 146 de 146 sobre TLS. No cita los cinco de
+  `RUT-` que se retiran ni `H2-059`; de ahí 190.
 - **PHP** cumple los 191 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
   `RUT-037`); de ahí 191 y no 196. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
   (`php -d phar.readonly=0 php/empaquetar.php`).
-- **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
-  `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`, más pagos, sesiones y CSRF.
-  Le faltan HTTP/2, observabilidad y el resto de la seguridad transversal.
-- **C#** tiene HTTP/1.1 con su propio servidor sobre `System.Net.Sockets`, sin Kestrel ni
-  NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 44,8 MiB, medida como
-  dice [su ejemplo](ejemplos/csharp/).
-- **TypeScript** tiene HTTP/1.1 sobre `node:net`, con su propio parser, y ruteo; corre en Node 26
-  sin compilar y sin paquetes de npm, y se instala como `.js` generado con `node:module`. El ejemplo
-  ocupa unos 44 MiB en reposo arrancado como `.js` y unos 69 MiB como `.ts`, casi todos de Node
-  ([medido aquí](ejemplos/typescript/LEEME.md#memoria-en-reposo)). No se instala con
-  `npm install github:…`: el porqué y lo que sí funciona están en [typescript/](typescript/).
+- **Go** tiene HTTP/1.1 y HTTP/2 propios (conocimiento previo, `Upgrade: h2c`, HPACK y control de
+  flujo), ruteo con variables con tipo y manejadores de error, plazos y topes, seguridad completa
+  (`SEG-001`–`SEG-028`), observabilidad (`OBS-001`–`OBS-023`), sesiones, CSRF y pagos. Pasa 27 de 27
+  en el banco, 23 de 23 ataques y 145 de 146 en `h2spec`.
+- **C#** tiene HTTP/1.1 y HTTP/2 propios sobre `System.Net.Sockets` (sin Kestrel ni NuGet), ruteo
+  con variables con tipo y manejadores de error, seguridad completa (`SEG-001`–`SEG-028`),
+  observabilidad (`OBS-001`–`OBS-023`), sesiones, CSRF y pagos. Pasa 27 de 27 en el banco, 23 de 23
+  ataques y 145 de 146 en `h2spec`. Su memoria en reposo es de 44,8 MiB, medida como dice
+  [su ejemplo](ejemplos/csharp/).
+- **TypeScript** tiene HTTP/1.1 y HTTP/2 propios sobre `node:net`, sin compilar ni paquetes de npm,
+  ruteo con variables con tipo y manejadores de error, seguridad completa (`SEG-001`–`SEG-028`),
+  observabilidad (`OBS-001`–`OBS-023`), sesiones, CSRF y pagos. Pasa 27 de 27 en el banco, 23 de 23
+  ataques y 145 de 146 en `h2spec`. El ejemplo ocupa unos 44 MiB en reposo arrancado como `.js` y
+  unos 69 MiB como `.ts`, casi todos de Node ([medido aquí](ejemplos/typescript/LEEME.md#memoria-en-reposo)).
+  No se instala con `npm install github:…`: el porqué y lo que sí funciona están en [typescript/](typescript/).
 
 Diez requisitos (`H2-040` a `H2-049`) nacieron en la implementación de Rust, de fallos que h2spec le
 encontró. Java ya los cumplía, pero nadie los había escrito. Es la prueba de que el contrato no es
@@ -169,7 +172,7 @@ Corre lo esencial de la integración continua sin parar en el primer fallo:
 - el orden del repositorio y la ausencia de comentarios en el código;
 - las pruebas de los ocho lenguajes;
 - el banco y los ataques contra cada uno;
-- h2spec contra los cinco que hablan HTTP/2;
+- h2spec contra los ocho que hablan HTTP/2;
 - la cuenta de requisitos;
 - y cada ejemplo, que arranca y debe responder `{"hola":"mundo"}`.
 
