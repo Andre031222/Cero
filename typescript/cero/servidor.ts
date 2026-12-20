@@ -5,6 +5,7 @@ import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } 
 import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
 import { Csrf, Sesion, Sesiones, idDeGalleta, type AlmacenSesiones } from "./sesion.ts"
+import { Acceso, Metricas } from "./observabilidad.ts"
 import { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
 import { Cors, type OpcionesCors } from "./cors.ts"
 import { Limitador, conCabeceras } from "./limite.ts"
@@ -141,6 +142,8 @@ export class Servidor {
   limitador: Limitador | undefined
   private politicaCors: Cors | undefined
   private cabecerasSeg = new Cabeceras()
+  private metricas: Metricas | undefined
+  private acceso: Acceso | undefined
   private accionDefecto: Accion | undefined
   private manejadorError: ((peticion: Peticion, fallo: unknown) => Respuesta) | undefined
   private medios: Medio[] = []
@@ -199,6 +202,16 @@ export class Servidor {
     return this
   }
 
+  conMetricas(metricas: Metricas): this {
+    this.metricas = metricas
+    return this
+  }
+
+  conAcceso(acceso: Acceso): this {
+    this.acceso = acceso
+    return this
+  }
+
   usar(medio: Medio): this {
     this.medios.push(medio)
     return this
@@ -224,6 +237,8 @@ export class Servidor {
   }
 
   async responder(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
+    const inicio = performance.now()
+    peticion.patron = resuelta.tipo === "resuelta" ? resuelta.patron : ""
     const extra: [string, string][] = []
     let corte: Respuesta | undefined
     if (this.limitador) {
@@ -242,7 +257,14 @@ export class Servidor {
       if (!corte && decision.estado !== undefined) corte = new Respuesta(decision.estado)
     }
     const respuesta = corte ?? (await this.contestar(peticion, resuelta))
-    return conCabeceras(conCabeceras(respuesta, extra), this.cabecerasSeg.para(peticion.segura))
+    const final = conCabeceras(conCabeceras(respuesta, extra), this.cabecerasSeg.para(peticion.segura))
+    if (this.metricas) {
+      this.metricas.anotar(peticion.patron, peticion.camino, final.estado, performance.now() - inicio)
+    }
+    if (this.acceso) {
+      this.acceso.anotar(peticion, final.estado, final.cuerpo.length)
+    }
+    return final
   }
 
   private async contestar(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {

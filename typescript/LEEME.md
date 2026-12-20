@@ -5,7 +5,7 @@ no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
 **Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad, CORS, saneado, validación, manejadores de error y variables con tipo. Pasa los 27 vectores del banco, los 14
-ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py`, los 6 de `cabeceras.py` y los 6 de `cors.py`, y sus pruebas citan 136 requisitos. Todavía no habla HTTP/2.
+ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py`, los 6 de `cabeceras.py` y los 6 de `cors.py`, y sus pruebas citan 153 requisitos. Todavía no habla HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -341,7 +341,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 136: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-016`, `RUT-018` a `RUT-031`, `RUT-038`,
+Da 153: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-016`, `RUT-018` a `RUT-031`, `RUT-038`, `OBS-001` a `OBS-014`, `OBS-019`, `OBS-022`, `OBS-023`,
 `PAG-001` a `PAG-033`, `SES-001` a `SES-010`, `SES-012` y `SEG-001` a `SEG-028`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y

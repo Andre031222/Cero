@@ -549,8 +549,8 @@ jobs:
           N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 136 ]; then
-            echo "::error::Las pruebas de TypeScript citan $N requisitos; eran 136."
+          if [ "$N" -lt 153 ]; then
+            echo "::error::Las pruebas de TypeScript citan $N requisitos; eran 153."
             exit 1
           fi
 

@@ -1,3 +1,4 @@
+export { Acceso, Metricas, Registrador, Salud, type Nivel } from "./observabilidad.ts"
 export { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
 export { Cors, type OpcionesCors } from "./cors.ts"
 export { Limitador } from "./limite.ts"
