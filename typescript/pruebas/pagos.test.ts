@@ -237,6 +237,18 @@ test("PAG-030 una respuesta de más de 64 KiB, cabeceras incluidas, se entrega y
   assert.equal(avisos.length, 1)
 })
 
+test("PAG-023 lo guardado no cambia si la aplicación reutiliza su búfer en otra petición", async () => {
+  const bufer = Buffer.alloc(4)
+  const app = servidor().idempotente().post("/c", (p) => {
+    bufer.write(p.cuerpo.toString())
+    return new Respuesta(200, [], bufer)
+  })
+  const enviar = (id: string) => app.responder(pedir("POST", "/c", [clave(id)], id))
+  await enviar("ana1")
+  await enviar("luis")
+  assert.equal((await enviar("ana1")).cuerpo.toString(), "ana1")
+})
+
 test("PAG-031 una respuesta imposible de formar es un 500 que se guarda y se repite", async () => {
   const ciclo: Record<string, unknown> = {}
   ciclo["a"] = ciclo

@@ -199,6 +199,7 @@ export async function idempotencia(
   const respuesta = await ejecutar()
   const guardada = new Respuesta(respuesta.estado, respuesta.cabeceras.filter(([n]) => n.toLowerCase() !== "set-cookie"), respuesta.cuerpo)
   const cabe = peso(guardada) <= TOPE_GUARDADA
+  if (cabe) guardada.cuerpo = Buffer.from(respuesta.cuerpo)
   if (!cabe) avisar(`cero: ${lugar}: la respuesta no cabe en el almacén de idempotencia y no se guarda`)
   await anotar(() => almacen.guardar(llave, ficha, huella, cabe ? guardada : "no cabe"))
   clearInterval(latido)

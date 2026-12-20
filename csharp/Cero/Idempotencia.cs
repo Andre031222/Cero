@@ -140,6 +140,7 @@ sealed class Idempotencia(IAlmacenIdempotente almacen)
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta de más de 64 KiB, no se guarda bajo su Idempotency-Key");
             guardada = new Guardada(huella, EstadoClave.Usada, 0, [], []);
         }
+        else guardada = guardada with { Cuerpo = [.. respuesta.Cuerpo] };
         try
         {
             almacen.Guardar(llave, ficha, guardada, Retencion);

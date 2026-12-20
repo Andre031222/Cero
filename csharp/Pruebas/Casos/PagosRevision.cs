@@ -205,6 +205,20 @@ public static class PagosRevision
         Afirmar.Igual(2, cobros, "PAG-030 cada acción una vez");
     }
 
+    public static async Task Pag_023_lo_guardado_no_cambia_si_la_aplicacion_reutiliza_su_bufer()
+    {
+        var bufer = new byte[4];
+        var servidor = new Servidor().Post("/cobro", p =>
+        {
+            p.Cuerpo.CopyTo(bufer, 0);
+            return new Respuesta(200, [], bufer);
+        }).Idempotente();
+        await servidor.Responder(Cobro("ana1", "ana1"));
+        await servidor.Responder(Cobro("luis", "luis"));
+        var repetida = await servidor.Responder(Cobro("ana1", "ana1"));
+        Afirmar.Igual("ana1", System.Text.Encoding.ASCII.GetString(repetida.Cuerpo), "PAG-023 la copia es de quien la pidió");
+    }
+
     public static async Task Pag_010_la_purga_no_olvida_un_aviso_en_curso()
     {
         var sigue = new TaskCompletionSource<object?>();
