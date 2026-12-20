@@ -84,7 +84,7 @@ func main() {
 		plazo := time.Duration(ms) * time.Millisecond
 		plazos = cero.Plazos{SinAvance: plazo, Escritura: plazo, Inactividad: 2 * plazo, Cuerpo: 2 * plazo}
 	}
-	cero.Servidor().
+	app := cero.Servidor().
 		Get("/", func(*cero.Peticion) any { return "cero, conforme\n" }).
 		Get("/eco", eco).
 		Post("/eco", eco).
@@ -103,6 +103,14 @@ func main() {
 		}).
 		Csrf("/eco", "/cabecera", "/pagos/cobro").
 		Idempotente().
-		ConPlazos(plazos).
-		Escuchar()
+		ConPlazos(plazos)
+	if texto, puesto := os.LookupEnv("CERO_CUPO"); puesto {
+		cupo, err := strconv.Atoi(texto)
+		if err != nil || cupo <= 0 {
+			fmt.Fprintln(os.Stderr, "cero no arranca: CERO_CUPO tiene que ser un entero positivo")
+			os.Exit(2)
+		}
+		app.Limite(cupo, time.Minute)
+	}
+	app.Escuchar()
 }

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Position = 0)] [string] $Orden = 'ayuda',
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)] [string[]] $Resto = @()
 )
@@ -122,7 +122,7 @@ $Implementaciones = @(
     'c++|c++|cmake ctest|cmake -S . -B %OBJ% -DCMAKE_BUILD_TYPE=Release ;; cmake --build %OBJ% --config Release -j ;; ctest --test-dir %OBJ% -C Release --output-on-failure||%OBJ%\conforme.exe::|pruebas|220|h2|pagos'
     'python|python|python3|%CERO_PY% -B -I -m unittest discover -s pruebas -t . -v||%CERO_PY%::-B -m cero.conforme|pruebas|223|h2|pagos'
     'php|php|php|php pruebas/correr.php||php::conforme.php|pruebas|224|h2|pagos'
-    'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|99||pagos'
+    'go|go|go|go vet ./... ;; go test -count=1 -v ./...|go build -o %OBJ%\conforme.exe ./cmd/conforme|%OBJ%\conforme.exe::|*_test.go|102||pagos'
     'csharp|csharp|dotnet|dotnet build -c Release -nologo -v q ;; dotnet Pruebas/bin/Release/net10.0/Pruebas.dll||dotnet::Conforme/bin/Release/net10.0/Conforme.dll|Pruebas|104||pagos'
     'typescript|typescript|node|node --test --test-reporter=tap pruebas/*.test.ts||node::conforme.ts|pruebas|103||pagos'
 )

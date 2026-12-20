@@ -54,6 +54,7 @@ type Aplicacion struct {
 	medios     []Medio
 	conCsrf    bool
 	exentas    [][]string
+	limitador  *limitador
 	registro   *log.Logger
 }
 
@@ -128,6 +129,15 @@ func (s *Aplicacion) SesionesEn(almacen AlmacenDeSesiones) *Aplicacion {
 
 func (s *Aplicacion) Usar(medio Medio) *Aplicacion {
 	s.medios = append(s.medios, medio)
+	return s
+}
+
+func (s *Aplicacion) Limite(cupo int, ventana time.Duration) *Aplicacion {
+	if cupo <= 0 || ventana <= 0 {
+		s.malas = append(s.malas, "el cupo y la ventana del límite tienen que ser mayores que cero")
+		return s
+	}
+	s.limitador = nuevoLimitador(cupo, ventana, clientesPorDefecto)
 	return s
 }
 
@@ -384,6 +394,18 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	if len(s.malas) > 0 {
 		return Estado(500, strings.Join(s.malas, "; "))
 	}
+	if s.limitador == nil {
+		return s.responder(p)
+	}
+	admitida, extra := s.limitador.pedir(p.Cliente)
+	r := Estado(429, "demasiadas peticiones")
+	if admitida {
+		r = s.responder(p)
+	}
+	return conCabeceras(r, extra)
+}
+
+func (s *Aplicacion) responder(p *Peticion) Respuesta {
 	if p.Destino == "*" {
 		if p.Metodo == "OPTIONS" {
 			return Respuesta{Estado: 200}

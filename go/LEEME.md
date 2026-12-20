@@ -4,15 +4,15 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones y CSRF. **27 de 27
-vectores del banco**, 14 de 14 ataques de HTTP/1.1, 34 de 34 en `pagos.py`
-y 133 pruebas propias, que citan 99 requisitos.
+**Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones, CSRF y límite de peticiones. **27 de 27
+vectores del banco**, 14 de 14 ataques de HTTP/1.1, 34 de 34 en `pagos.py`, 3 de 3 en `limite.py`
+y 146 pruebas propias, que citan 102 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 14 de 14 ataques · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012` · 12 pruebas, una de 50 000 pasos al azar contra un modelo |
-| 3 | Seguridad transversal | CSRF, `SEG-015`–`SEG-019`; faltan cabeceras, CORS, límite de peticiones y saneado |
+| 3 | Seguridad transversal | CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan cabeceras, CORS y saneado |
 | 4 | Observabilidad | por empezar |
 | 5 | HTTP/2 | por empezar |
 
@@ -282,6 +282,21 @@ cero.Servidor().
 - `Usar(medio)` envuelve toda petición, también los 404: recibe la petición y `siguiente()`.
 - `SES-011` y `SES-013` no aplican: el primero no se ve desde fuera y no hay tabla que nombrar.
 
+## Límite de peticiones
+
+- `Limite(cupo, ventana)` activa una ventana fija por cliente (`SEG-020`–`SEG-022`). Un cupo o una
+  ventana de 0 o negativo impiden arrancar.
+- Se evalúa antes que `OPTIONS *`, el camino mal formado, la sesión, los medios, el ruteo y CSRF:
+  al agotar el cupo responde 429 (`demasiadas peticiones`) sin abrir sesión ni ejecutar la acción.
+- Toda respuesta lleva `X-RateLimit-Limit` y `X-RateLimit-Remaining`, sin pisar las que ya traiga; el
+  429 añade `Retry-After` en segundos (al menos 1).
+- La clave sale solo de la IP del cliente: una IPv4 mapeada en IPv6 (`::ffff:10.0.0.1`) se agrupa
+  con su IPv4, y cualquier otra IPv6 con su `/64` en forma canónica. Cambiar de ruta no da cupo.
+- La tabla guarda hasta 100 000 clientes en orden de llegada; cada petición saca primero los
+  vencidos y, si hace falta sitio, echa al más viejo.
+- El servidor de conformidad activa `.Limite(n, time.Minute)` cuando existe `CERO_CUPO=n`, y pasa
+  `spec/banco/limite.py` (3 de 3).
+
 ## Cómo se cuentan los requisitos
 
 Cada prueba lleva en el nombre el requisito que comprueba, como `TestHTTP_016_ContentLengthYTransferEncoding`
@@ -292,12 +307,12 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 99: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
-`SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-019` y `PAG-001`–`PAG-033`.
+Hoy son 102: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
+`SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-022` y `PAG-001`–`PAG-033`.
 
 ## Lo que falta
 
-- El resto de la seguridad transversal (cabeceras, CORS, límite de peticiones, saneado y validación) y
+- El resto de la seguridad transversal (cabeceras, CORS, saneado y validación) y
   la observabilidad (`SEG`, `OBS`).
 - El resto del despacho: conversión de variables, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
