@@ -20,6 +20,7 @@ public sealed class Servidor : IDisposable
     IAlmacenSesiones sesiones = new SesionesEnMemoria();
     Csrf? csrf;
     internal Limitador? limitador;
+    CabecerasSeguridad cabeceras = new();
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -84,6 +85,12 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
+    public Servidor Cabeceras(CabecerasSeguridad cabeceras)
+    {
+        this.cabeceras = cabeceras;
+        return this;
+    }
+
     public Servidor Limite(int cupo, TimeSpan ventana)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cupo, nameof(Limite));
@@ -141,13 +148,20 @@ public sealed class Servidor : IDisposable
 
     async Task<Respuesta> Responder(Peticion peticion, Resultado resultado)
     {
+        Respuesta respuesta;
         if (limitador is null)
-            return await Contestar(peticion, resultado);
-        var (admitida, extra) = limitador.Pedir(peticion.Cliente);
-        var respuesta = admitida
-            ? await Contestar(peticion, resultado)
-            : Respuesta.Texto("demasiadas peticiones", 429);
-        return Limitador.ConCabeceras(respuesta, extra);
+        {
+            respuesta = await Contestar(peticion, resultado);
+        }
+        else
+        {
+            var (admitida, extra) = limitador.Pedir(peticion.Cliente);
+            respuesta = admitida
+                ? await Contestar(peticion, resultado)
+                : Respuesta.Texto("demasiadas peticiones", 429);
+            respuesta = Limitador.ConCabeceras(respuesta, extra);
+        }
+        return Limitador.ConCabeceras(respuesta, cabeceras.Para(peticion.Segura));
     }
 
     async Task<Respuesta> Contestar(Peticion peticion, Resultado resultado)
@@ -382,7 +396,7 @@ public sealed class Servidor : IDisposable
         using var cierre = parada.Token.Register(socket.Dispose);
         try
         {
-            await new Conexion(socket, espera).Rechazar(Respuesta.Texto("demasiadas conexiones", 503), TimeSpan.FromMilliseconds(50));
+            await new Conexion(socket, espera).Rechazar(Limitador.ConCabeceras(Respuesta.Texto("demasiadas conexiones", 503), cabeceras.Para(false)), TimeSpan.FromMilliseconds(50));
         }
         finally
         {
@@ -443,12 +457,12 @@ public sealed class Servidor : IDisposable
         }
         catch (Rechazo rechazo)
         {
-            await conexion.Rechazar(Respuesta.Texto(rechazo.Message, rechazo.Estado), TimeSpan.FromSeconds(1));
+            await conexion.Rechazar(Limitador.ConCabeceras(Respuesta.Texto(rechazo.Message, rechazo.Estado), cabeceras.Para(false)), TimeSpan.FromSeconds(1));
             return false;
         }
         catch (TimeoutException)
         {
-            await conexion.Rechazar(Respuesta.Texto("la petición tardó demasiado", 408), TimeSpan.FromSeconds(1));
+            await conexion.Rechazar(Limitador.ConCabeceras(Respuesta.Texto("la petición tardó demasiado", 408), cabeceras.Para(false)), TimeSpan.FromSeconds(1));
             return false;
         }
 
@@ -464,7 +478,7 @@ public sealed class Servidor : IDisposable
         catch (Exception fallo)
         {
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta imposible de enviar: {fallo.Message}");
-            respuesta = Respuesta.Texto("error interno", 500);
+            respuesta = Limitador.ConCabeceras(Respuesta.Texto("error interno", 500), cabeceras.Para(peticion.Segura));
             cabeza = respuesta.Cabeza("close");
             (seguir, sinCuerpo) = (false, false);
         }
