@@ -53,7 +53,7 @@ construir() {
 
 arrancar() {
   case "$1" in
-    java)   exec java -jar "target/$2.jar" "$3" ;;
+    java)   PUERTO=$3 exec java -jar "target/$2.jar" ;;
     rust)   PUERTO=$3 exec "./target/release/$2" ;;
     c++)    PUERTO=$3 exec ./build/hola ;;
     python) PUERTO=$3 exec "$TMP/venv/bin/python" -B app.py ;;
