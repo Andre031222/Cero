@@ -4,16 +4,16 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones y cabeceras de seguridad. **27 de 27
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad y CORS. **27 de 27
 vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los nueve de HTTP/2 no aplican
-todavía), **34 de los 34 de pagos**, **3 de 3 en `limite.py`**, **6 de 6 en `cabeceras.py`** y **114 requisitos citados** por 175
+todavía), **34 de los 34 de pagos**, **3 de 3 en `limite.py`**, **6 de 6 en `cabeceras.py`**, **6 de 6 en `cors.py`** y **121 requisitos citados** por 184
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 14 de 14 · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012`, con 50 000 pasos al azar contra un modelo |
-| 3 | Seguridad transversal | Cabeceras, `SEG-001`–`SEG-007`; CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan CORS y saneado |
+| 3 | Seguridad transversal | Cabeceras, `SEG-001`–`SEG-007`; CORS, `SEG-008`–`SEG-014`; CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan saneado y validación |
 | 4 | Observabilidad | por hacer |
 | 5 | Manejo de fallos y el resto del ruteo | por hacer; los medios ya están |
 | 6 | HTTP/2 | por hacer |
@@ -241,6 +241,16 @@ new Servidor()
   enmarcado, la CSP o HSTS sin tocar el resto (`SEG-007`). Si la acción pone una cabecera, gana la
   suya sin duplicarse. Pasa `spec/banco/cabeceras.py` (6 de 6).
 
+## CORS
+
+- `.Cors(new Cors(origenes, credenciales, metodos, cabeceras, maxAge))` responde
+  `Access-Control-Allow-Origin` y `Vary: Origin` (combinado si ya existe `Vary`), deja pasar la
+  petición simple ajena sin permiso, rechaza el preflight ajeno o no admitido con 403 y atiende el
+  admitido con 204 (`SEG-008`–`SEG-014`).
+- El comodín `*` con `credenciales: true` lanza `ArgumentException`.
+- El servidor de conformidad activa CORS cuando existe `CERO_CORS=https://app.pe` y pasa
+  `spec/banco/cors.py` (6 de 6).
+
 ## Pruebas, banco y ataques
 
 Las pruebas son un programa de consola con un ejecutor propio de unas 30 líneas: cada método público y
@@ -263,6 +273,7 @@ python3 ../spec/banco/pagos.py 127.0.0.1 8777
 python3 ../spec/banco/ataques.py --solo-http1 dotnet Conforme/bin/Release/net10.0/Conforme.dll
 python3 ../spec/banco/limite.py dotnet Conforme/bin/Release/net10.0/Conforme.dll
 python3 ../spec/banco/cabeceras.py dotnet Conforme/bin/Release/net10.0/Conforme.dll
+python3 ../spec/banco/cors.py dotnet Conforme/bin/Release/net10.0/Conforme.dll
 ```
 
 Los ataques tardan unos 7 s en un Mac con M1 Pro, arranque de .NET incluido.
@@ -279,8 +290,8 @@ pruebas, con el guion bajo leído como guion.
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 114: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`,
-`RUT-038`, `SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-007`, `SEG-015`–`SEG-022` y `PAG-001`–`PAG-033`.
+Da 121: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`,
+`RUT-038`, `SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-022` y `PAG-001`–`PAG-033`.
 
 **Un camino sin barra inicial o con barras dobles es 400 (`RUT-038`).** `Responder` lo comprueba
 antes de buscar la ruta, así que `//admin` no llega a la acción de `/admin` ni esquiva la que mira

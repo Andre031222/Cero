@@ -58,6 +58,9 @@ if (Environment.GetEnvironmentVariable("CERO_CUPO") is { } textoCupo)
     servidor.Limite(cupo, TimeSpan.FromMinutes(1));
 }
 
+if (Environment.GetEnvironmentVariable("CERO_CORS") is { Length: > 0 } origenesCors)
+    servidor.Cors(new Cors(origenesCors.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+
 if (args.Length == 0)
 {
     servidor.Escuchar();

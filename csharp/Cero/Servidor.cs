@@ -20,6 +20,7 @@ public sealed class Servidor : IDisposable
     IAlmacenSesiones sesiones = new SesionesEnMemoria();
     Csrf? csrf;
     internal Limitador? limitador;
+    Cors? cors;
     CabecerasSeguridad cabeceras = new();
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
@@ -91,6 +92,12 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
+    public Servidor Cors(Cors cors)
+    {
+        this.cors = cors;
+        return this;
+    }
+
     public Servidor Limite(int cupo, TimeSpan ventana)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cupo, nameof(Limite));
@@ -148,20 +155,28 @@ public sealed class Servidor : IDisposable
 
     async Task<Respuesta> Responder(Peticion peticion, Resultado resultado)
     {
-        Respuesta respuesta;
-        if (limitador is null)
+        List<(string Nombre, string Valor)> extra = [];
+        Respuesta? corte = null;
+        if (limitador is not null)
         {
-            respuesta = await Contestar(peticion, resultado);
+            var (admitida, lim) = limitador.Pedir(peticion.Cliente);
+            extra.AddRange(lim);
+            if (!admitida)
+                corte = Respuesta.Texto("demasiadas peticiones", 429);
         }
-        else
+        if (cors is not null)
         {
-            var (admitida, extra) = limitador.Pedir(peticion.Cliente);
-            respuesta = admitida
-                ? await Contestar(peticion, resultado)
-                : Respuesta.Texto("demasiadas peticiones", 429);
-            respuesta = Limitador.ConCabeceras(respuesta, extra);
+            var (estado, cab) = cors.Decidir(
+                peticion.Verbo,
+                peticion.Cabecera("origin"),
+                peticion.Cabecera("access-control-request-method"),
+                peticion.Cabecera("access-control-request-headers"));
+            extra.AddRange(cab);
+            if (corte is null && estado is { } codigo)
+                corte = Respuesta.Vacia(codigo);
         }
-        return Limitador.ConCabeceras(respuesta, cabeceras.Para(peticion.Segura));
+        var respuesta = corte ?? await Contestar(peticion, resultado);
+        return Limitador.ConCabeceras(Limitador.ConCabeceras(respuesta, [.. extra]), cabeceras.Para(peticion.Segura));
     }
 
     async Task<Respuesta> Contestar(Peticion peticion, Resultado resultado)

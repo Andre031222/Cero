@@ -77,7 +77,22 @@ sealed class Limitador(int cupo, TimeSpan ventana, int maximo = 100_000, Func<lo
 
     public static Respuesta ConCabeceras(Respuesta respuesta, (string Nombre, string Valor)[] extra)
     {
-        var faltan = extra.Where(par => !respuesta.Cabeceras.Any(c => c.Nombre.Equals(par.Nombre, StringComparison.OrdinalIgnoreCase))).ToArray();
-        return faltan.Length == 0 ? respuesta : respuesta with { Cabeceras = [.. respuesta.Cabeceras, .. faltan] };
+        List<(string Nombre, string Valor)> lista = [.. respuesta.Cabeceras];
+        var cambiado = false;
+        foreach (var par in extra)
+        {
+            var i = lista.FindIndex(c => c.Nombre.Equals(par.Nombre, StringComparison.OrdinalIgnoreCase));
+            if (i < 0)
+            {
+                lista.Add(par);
+                cambiado = true;
+            }
+            else if (par.Nombre.Equals("vary", StringComparison.OrdinalIgnoreCase))
+            {
+                lista[i] = (lista[i].Nombre, $"{lista[i].Valor}, {par.Valor}");
+                cambiado = true;
+            }
+        }
+        return cambiado ? respuesta with { Cabeceras = [.. lista] } : respuesta;
     }
 }
