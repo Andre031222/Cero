@@ -39,27 +39,6 @@ public static class PagosRevision
         Afirmar.Igual(1, cobros, "PAG-026 un solo cobro");
     }
 
-    public static async Task Pag_026_quien_termina_tarde_no_toca_otra_reserva()
-    {
-        var cobros = 0;
-        var servidor = Corto(new Servidor()
-            .Post("/cobro", async _ =>
-            {
-                var n = Interlocked.Increment(ref cobros);
-                await Task.Delay(n == 1 ? 300 : 500);
-                return n == 1 ? throw new InvalidOperationException("pasarela caída") : (object?)"cobrado";
-            })
-            .Idempotente());
-        var a = servidor.Responder(Cobro("k"));
-        await Task.Delay(200);
-        var b = servidor.Responder(Cobro("k"));
-        await a;
-        var c = await servidor.Responder(Cobro("k"));
-        Afirmar.Igual(500, (await a).Estado, "PAG-026");
-        Afirmar.Verdad((await b).Estado == 409 || c.Estado == 409, "PAG-026 nunca dos acciones a la vez");
-        Afirmar.Verdad(cobros <= 2, $"PAG-026 cobros {cobros}");
-    }
-
     public static async Task Pag_023_solo_cuenta_authorization_sin_sesiones()
     {
         var cobros = 0;
@@ -98,7 +77,7 @@ public static class PagosRevision
         Afirmar.Igual(300, avisos, "PAG-009 cada aviso una sola vez");
     }
 
-    public static async Task Pag_031_un_estado_imposible_deja_la_clave_usada()
+    public static async Task Pag_031_un_estado_imposible_se_repite_como_500()
     {
         var cobros = 0;
         var servidor = new Servidor().Post("/cobro", _ =>
@@ -107,7 +86,7 @@ public static class PagosRevision
             throw new Rechazo(700, "estado imposible");
         }).Idempotente();
         Afirmar.Igual(500, (await servidor.Responder(Cobro("k"))).Estado, "PAG-031");
-        Afirmar.Igual(409, (await servidor.Responder(Cobro("k"))).Estado, "PAG-031 el reintento");
+        Afirmar.Igual(500, (await servidor.Responder(Cobro("k"))).Estado, "PAG-031 el reintento");
         Afirmar.Igual(1, cobros, "PAG-031 un solo cobro");
     }
 
@@ -140,15 +119,12 @@ public static class PagosRevision
                 throw e;
             memoria.Guardar(clave, ficha, guardada, retencion);
         }
-
-        public void Liberar(string clave, string ficha) => memoria.Liberar(clave, ficha);
     }
 
-    public static void Pag_026_guardar_o_liberar_solo_la_reserva_propia()
+    public static void Pag_026_guardar_solo_la_reserva_propia()
     {
         var almacen = new AlmacenIdempotenteEnMemoria();
         var ficha = ((Reserva.Hecha)almacen.Reservar("k", "h")).Ficha;
-        almacen.Liberar("k", "otra");
         almacen.Guardar("k", "otra", new Guardada("h", EstadoClave.Guardada, 200, [], []), TimeSpan.FromHours(1));
         Afirmar.Verdad(almacen.Reservar("k", "h") is Reserva.Ocupada { Guardada.Estado: EstadoClave.EnCurso }, "PAG-026 otra ficha no toca la reserva");
         almacen.Guardar("k", ficha, new Guardada("h", EstadoClave.Guardada, 201, [], []), TimeSpan.FromHours(1));
@@ -193,17 +169,40 @@ public static class PagosRevision
             muchas.Guardar($"k{i}", ficha, new Guardada("h", EstadoClave.Guardada, 200, [], []), TimeSpan.FromHours(1));
         }
         Afirmar.Verdad(muchas.Reservar("otra", "h") is Reserva.Llena, "PAG-027 100 000 claves");
-        var justo = new AlmacenIdempotenteEnMemoria(maximoOctetos: (1 << 20) + 1000);
+        var justo = new AlmacenIdempotenteEnMemoria(maximoOctetos: (64 << 10) + 1000);
         var propia = ((Reserva.Hecha)justo.Reservar("a", "h")).Ficha;
         justo.Guardar("a", propia, new Guardada("h", EstadoClave.Guardada, 200, [("X", new string('x', 1500))], []), TimeSpan.FromHours(1));
         Afirmar.Verdad(justo.Reservar("b", "h") is Reserva.Llena, "PAG-027 las cabeceras guardadas ocupan");
     }
 
-    public static void Pag_027_cada_clave_en_curso_aparta_un_mebiocteto_de_256()
+    public static async Task Pag_027_caben_cuatro_mil_cobros_a_la_vez()
     {
-        var almacen = new AlmacenIdempotenteEnMemoria();
-        var caben = Enumerable.Range(0, 1000).TakeWhile(i => almacen.Reservar($"k{i}", "h") is Reserva.Hecha).Count();
-        Afirmar.Igual(255, caben, "PAG-027 255 en curso y sus claves llenan 256 MiB");
+        var sigue = new TaskCompletionSource<object?>();
+        var servidor = new Servidor().Post("/cobro", _ => sigue.Task).Idempotente();
+        var cobros = Enumerable.Range(0, 5000).Select(i => servidor.Responder(Cobro($"k{i}"))).ToList();
+        var corriendo = cobros.Count(c => !c.IsCompleted);
+        sigue.SetResult("ok");
+        var estados = (await Task.WhenAll(cobros)).CountBy(r => r.Estado).ToDictionary();
+        Afirmar.Verdad(corriendo is >= 4000 and < 4096, $"PAG-027 {corriendo} a la vez en 256 MiB");
+        Afirmar.Igual(corriendo, estados[200], "PAG-027");
+        Afirmar.Igual(5000 - corriendo, estados[503], "PAG-027 el resto, 503 sin acción");
+    }
+
+    public static async Task Pag_030_se_guardan_hasta_64_kib_con_las_cabeceras()
+    {
+        const int tope = 64 << 10;
+        var cobros = 0;
+        var servidor = new Servidor().Post("/cobro", p =>
+        {
+            Interlocked.Increment(ref cobros);
+            return new Respuesta(200, [("X", "123")], new byte[int.Parse(p.Texto())]).Con("Set-Cookie", "a=1");
+        }).Idempotente();
+        foreach (var (clave, octetos, estado) in new[] { ("cabe", tope - 4, 200), ("pasa", tope - 3, 409) })
+        {
+            Afirmar.Igual(octetos, (await servidor.Responder(Cobro(clave, octetos.ToString()))).Cuerpo.Length, "PAG-030 se entrega entera");
+            Afirmar.Igual(estado, (await servidor.Responder(Cobro(clave, octetos.ToString()))).Estado, $"PAG-030 {clave}");
+        }
+        Afirmar.Igual(2, cobros, "PAG-030 cada acción una vez");
     }
 
     public static async Task Pag_010_la_purga_no_olvida_un_aviso_en_curso()

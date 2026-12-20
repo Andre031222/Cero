@@ -72,18 +72,11 @@ sealed class Aviso
             return vistos.TryGetValue(clave, out var vence) && vence != EnCurso
                 ? Respuesta.Vacia(200)
                 : Respuesta.Texto("el mismo aviso sigue en curso", 409);
-        var (respuesta, _) = (Respuesta.Texto("error interno", 500), false);
-        try
-        {
-            (respuesta, _) = await Servidor.Ejecutar(peticion, accion);
-        }
-        finally
-        {
-            if (respuesta.Estado is >= 200 and < 300)
-                vistos[clave] = t + tolerancia;
-            else
-                vistos.TryRemove(clave, out _);
-        }
+        var respuesta = await Servidor.Ejecutar(peticion, accion);
+        if (respuesta.Estado is >= 200 and < 300)
+            vistos[clave] = t + tolerancia;
+        else
+            vistos.TryRemove(clave, out _);
         return respuesta;
     }
 

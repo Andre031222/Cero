@@ -9,6 +9,7 @@ public static class Pagos
     const string Secreto = "un-secreto-de-prueba-largo";
     static int avisos;
     static int cobros;
+    static int corridas;
 
     static readonly Servidor servidor = new Servidor()
         .Aviso("/aviso/{origen}", Secreto, async p =>
@@ -21,9 +22,11 @@ public static class Pagos
             return new { avisos = Interlocked.Increment(ref avisos) };
         })
         .Aviso("/stripe", Secreto, _ => "ok", "Stripe-Signature")
-        .Post("/cobro", p => p.Texto() switch
+        .Post("/cobro", p => (Interlocked.Increment(ref corridas), p.Texto()).Item2 switch
         {
             "falla" => throw new InvalidOperationException("falla"),
+            "devuelve503" => Respuesta.Texto("pasarela caída", 503),
+            "redirige" => Respuesta.Redirigir("/recibo"),
             "rechazo" => throw new Rechazo(402, "sin fondos"),
             "nan" => new { n = double.NaN },
             "galleta" => Respuesta.Texto("hecho").Con("Set-Cookie", "a=1"),
@@ -215,14 +218,21 @@ public static class Pagos
         Afirmar.Igual(antes + 2, cobros, "PAG-023 sin sesiones la cookie no cuenta, Authorization sí");
     }
 
-    public static void Pag_024_quinientos_libera_y_cuatrocientos_se_guarda()
+    public static void Pag_024_si_la_accion_empezo_la_clave_se_gasto()
     {
-        var clave = Guid.NewGuid().ToString();
-        Afirmar.Igual(500, Pedir("/cobro", "falla", ("Idempotency-Key", clave)).Estado, "PAG-024");
-        Afirmar.Igual(500, Pedir("/cobro", "falla", ("Idempotency-Key", clave)).Estado, "PAG-024 liberada");
-        var otra = Guid.NewGuid().ToString();
-        Afirmar.Igual(402, Pedir("/cobro", "rechazo", ("Idempotency-Key", otra)).Estado, "PAG-024");
-        Afirmar.Igual("true", Cabecera(Pedir("/cobro", "rechazo", ("Idempotency-Key", otra)), "Idempotent-Replayed"), "PAG-024 4xx guardado");
+        foreach (var (cuerpo, estado) in new[] { ("falla", 500), ("devuelve503", 503), ("rechazo", 402), ("nan", 500), ("redirige", 302) })
+        {
+            var clave = Guid.NewGuid().ToString();
+            var antes = corridas;
+            var primera = Pedir("/cobro", cuerpo, ("Idempotency-Key", clave));
+            var otra = Pedir("/cobro", cuerpo, ("Idempotency-Key", clave));
+            Afirmar.Igual(estado, primera.Estado, $"PAG-024 PAG-031 {cuerpo}");
+            Afirmar.Igual(estado, otra.Estado, $"PAG-024 PAG-031 {cuerpo} repetido");
+            Afirmar.Igual(Texto(primera), Texto(otra), $"PAG-024 {cuerpo}");
+            Afirmar.Igual(Cabecera(primera, "Location"), Cabecera(otra, "Location"), $"PAG-024 {cuerpo}");
+            Afirmar.Igual("true", Cabecera(otra, "Idempotent-Replayed"), $"PAG-024 {cuerpo}");
+            Afirmar.Igual(antes + 1, corridas, $"PAG-024 {cuerpo} corre una vez");
+        }
     }
 
     public static void Pag_025_027_almacen_lleno()
@@ -235,14 +245,11 @@ public static class Pagos
         Afirmar.Igual("true", Cabecera(lleno.Responder(new Peticion("POST", "/c", [("Idempotency-Key", "a")])).GetAwaiter().GetResult(), "Idempotent-Replayed"), "PAG-025 sigue valiendo");
     }
 
-    public static void Pag_030_031_033_no_guardado_y_sin_cookie()
+    public static void Pag_030_033_no_guardado_y_sin_cookie()
     {
         var grande = Guid.NewGuid().ToString();
         Afirmar.Igual(200, Pedir("/cobro", "grande", ("Idempotency-Key", grande)).Estado, "PAG-030");
         Afirmar.Igual(409, Pedir("/cobro", "grande", ("Idempotency-Key", grande)).Estado, "PAG-030");
-        var nan = Guid.NewGuid().ToString();
-        Afirmar.Igual(500, Pedir("/cobro", "nan", ("Idempotency-Key", nan)).Estado, "PAG-031");
-        Afirmar.Igual(409, Pedir("/cobro", "nan", ("Idempotency-Key", nan)).Estado, "PAG-031");
         var galleta = Guid.NewGuid().ToString();
         Afirmar.Igual("a=1", Cabecera(Pedir("/cobro", "galleta", ("Idempotency-Key", galleta)), "Set-Cookie"), "PAG-033");
         Afirmar.Igual(null, Cabecera(Pedir("/cobro", "galleta", ("Idempotency-Key", galleta)), "Set-Cookie"), "PAG-033");

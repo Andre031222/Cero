@@ -243,13 +243,12 @@ cabecera que no se puede mandar gasta la clave.
 `Servidor` suma `.Aviso(camino, secreto, accion)`, con la cabecera y la tolerancia opcionales, e
 `.Idempotente()`, con un `IAlmacenIdempotente` opcional; el de memoria es
 `AlmacenIdempotenteEnMemoria`. Solo con la biblioteca de clases: `HMACSHA256`, `SHA256` y
-`CryptographicOperations.FixedTimeEquals`. La acción de una ruta y la de un aviso pasan por el mismo
-`Ejecutar`, que separa lo que da la acción de lo que Cero no pudo formar: un 4xx de la acción gasta
-la clave, un 5xx la libera, y un NaN o un estado imposible la dejan usada (`PAG-031`). La reserva es
-atómica, aparta 1 MiB, no caduca mientras la acción corre y devuelve una ficha: `Guardar` y `Liberar`
-solo tocan la reserva de esa ficha. La identidad es `Authorization`, porque C# aún no tiene sesiones.
-Que una ruta sea de aviso lo dice la ruta resuelta. Nada de lo que había cambia de firma. `pagos.py`
-da 31 vectores y 2 no aplican contra `Conforme`: esos dos usan `/pagos/protegido`, y C# aún no tiene
+`CryptographicOperations.FixedTimeEquals`. Si la acción empezó, la clave se gastó: lo que respondió,
+también un 5xx o el 500 de una respuesta que Cero no pudo formar, se guarda hasta 64 KiB y se repite;
+por eso `IAlmacenIdempotente` no tiene `Liberar`. La reserva es atómica, aparta 64 KiB, no caduca
+mientras la acción corre y devuelve una ficha: `Guardar` solo toca la reserva de esa ficha. La
+identidad es `Authorization`, porque C# aún no tiene sesiones. Que una ruta sea de aviso lo dice la
+ruta resuelta. Nada de lo que había cambia de firma. `pagos.py` da 32 vectores y 2 no aplican contra `Conforme`: esos dos usan `/pagos/protegido`, y C# aún no tiene
 sesiones ni CSRF. Las pruebas citan de `PAG-001` a `PAG-033`.
 
 ### PHP: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)
