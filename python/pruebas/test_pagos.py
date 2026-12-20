@@ -542,6 +542,30 @@ class Reservas(unittest.TestCase):
                                (500, lambda: self.lanzar(RuntimeError("falla a propósito")))):
             self.assertEqual(self.repetir(accion).estado, estado)
 
+    def test_pag_020_un_cuerpo_mutable_reutilizado_no_cambia_lo_guardado(self):
+        for tipo in (bytearray, lambda datos: memoryview(bytearray(datos))):
+            bufer = tipo(b"cobro-0")
+
+            def accion(p):
+                bufer[-1:] = p.cuerpo
+                return Respuesta(200, [], bufer)
+            app = Servidor().idempotente().post("/x", accion)
+            pagar = lambda n: bytes(app.responder(peticion("POST", "/x", ("Idempotency-Key", "k" + n),
+                                                           cuerpo=n.encode())).cuerpo)
+            self.assertEqual([pagar(n) for n in "1212"], [b"cobro-1", b"cobro-2", b"cobro-1", b"cobro-2"])
+
+    def test_pag_013_un_aviso_con_respuesta_imposible_no_queda_visto(self):
+        for mala in (Respuesta(200, [("X", "a\r\nb")]), Respuesta(200, [("X", "€")]), Respuesta(200, None),
+                     Respuesta(600), Respuesta(200, [], None)):
+            with self.subTest(mala=mala):
+                respuestas = [mala, Respuesta(200)]
+                app = Servidor(registro=Registro(self.lineas.append)).aviso("/a", SECRETO, lambda p: respuestas.pop(0))
+                cuerpo = evento()
+                firma = firmar(cuerpo)
+                estados = [app.responder(peticion("POST", "/a", ("Firma", firma), cuerpo=cuerpo)).estado
+                           for _ in range(3)]
+                self.assertEqual((estados, respuestas), ([500, 200, 200], []))
+
     def test_pag_024_una_redireccion_se_repite_con_su_location(self):
         self.assertEqual(cabeceras(self.repetir(lambda: redirigir("/recibo/1", 303)))["location"], "/recibo/1")
 

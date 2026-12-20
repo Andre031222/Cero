@@ -99,3 +99,8 @@ def serializar(respuesta, sin_cuerpo=False, conexion=None):
         lineas.append(f"Connection: {conexion}")
     cabeza = ("\r\n".join(lineas) + "\r\n\r\n").encode("latin-1")
     return cabeza + respuesta.cuerpo if lleva_cuerpo and not sin_cuerpo else cabeza
+
+
+def comprobar_envio(respuesta):
+    comprobar(respuesta)
+    serializar(respuesta, sin_cuerpo=True)

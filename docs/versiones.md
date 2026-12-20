@@ -841,7 +841,7 @@ empezó, la clave se gastó: también un 5xx se guarda y se repite, hasta 64 KiB
 propio tiene `reservar(clave, huella, ficha)` y `guardar(clave, ficha, respuesta)`, y uno compartido
 además `arriendo` y `renovar(clave, ficha)`; `liberar` ya no existe. 34 de 34 en
 `spec/banco/pagos.py`, 27 de 27 en el banco, 21 de 21 en `ataques.py` y h2spec 145 de 146, igual que
-antes; 516 pruebas, que citan `PAG-001` a `PAG-033`.
+antes; 518 pruebas, que citan `PAG-001` a `PAG-033`.
 
 ---
 

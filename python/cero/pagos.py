@@ -9,7 +9,7 @@ from collections import deque
 from contextlib import contextmanager
 
 from cero.peticion import Rechazo
-from cero.respuesta import Respuesta, como_respuesta, comprobar, error_interno, serializar, texto
+from cero.respuesta import Respuesta, como_respuesta, comprobar_envio, error_interno, texto
 from cero.sesion import id_de_cookie
 
 TOLERANCIA = 300
@@ -88,7 +88,7 @@ class Aviso:
             self.vistos[visto] = False
         try:
             respuesta = como_respuesta(self.accion(peticion))
-            comprobar(respuesta)
+            comprobar_envio(respuesta)
         except BaseException:
             self._terminar(visto, False)
             raise
@@ -200,8 +200,7 @@ class Idempotencia:
                 self._guardar(peticion, llave, ficha, error_interno(peticion))
                 raise
             try:
-                comprobar(respuesta)
-                serializar(respuesta, sin_cuerpo=True)
+                comprobar_envio(respuesta)
             except Exception as fallo:
                 self._anotar(peticion, "respuesta imposible de enviar", fallo)
                 respuesta = error_interno(peticion)
