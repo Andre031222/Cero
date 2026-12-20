@@ -309,6 +309,7 @@ jobs:
           for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8777/ && break || sleep 1; done
           python3 ../spec/banco/correr.py 127.0.0.1 8777
           python3 ../spec/banco/ataques.py python3 -B -m cero.conforme
+          python3 ../spec/banco/limite.py python3 -B -m cero.conforme
 
           curl -fsSL -o h2spec.tar.gz \
             https://github.com/summerwind/h2spec/releases/download/v2.6.0/h2spec_linux_amd64.tar.gz

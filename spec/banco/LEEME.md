@@ -154,3 +154,20 @@ lo que guardó la anterior.
 | `PAG-030` | un cobro con `relleno` de 60 000 octetos y otro de 70 000, cada uno dos veces con su clave | el primero se repite entero; el segundo, 200 y después 409; la acción, una vez cada uno |
 | `PAG-031` | un cobro `irrepresentable`, dos veces con la misma clave | 500 y el mismo 500 repetido, con la acción una vez |
 | `PAG-032` | un aviso con firma mala y una `Idempotency-Key`, y después bien firmado con la misma | 401 y 200 |
+
+## El límite de peticiones: `limite.py`
+
+Tres vectores para `SEG-020`, `SEG-021` y `SEG-022` de [`spec/seguridad.md`](../seguridad.md). Arranca el servidor de conformidad con la variable de entorno `CERO_CUPO=5` (ventana de 60 s) y manda cada petición por su propia conexión:
+
+```bash
+(cd python && python3 ../spec/banco/limite.py python3 -B -m cero.conforme)
+(cd go && python3 ../spec/banco/limite.py ./conforme)
+(cd csharp && python3 ../spec/banco/limite.py dotnet Conforme/bin/Release/net10.0/Conforme.dll)
+(cd typescript && python3 ../spec/banco/limite.py node conforme.ts)
+```
+
+| Vector | Lo que se manda | Lo que se espera |
+|---|---|---|
+| `SEG-021` | cinco `GET /` por conexiones distintas | 200 con `X-RateLimit-Limit: 5` y `X-RateLimit-Remaining` de 4 a 0 |
+| `SEG-020` | una sexta `GET /` | 429 con `X-RateLimit-Remaining: 0` y `Retry-After` entre 1 y 60 |
+| `SEG-022` | siete rutas y verbos fijos (incluidos `/nada` y `OPTIONS *`) y 2000 peticiones al azar (`CERO_AZAR` los cambia) | todas 429 |
