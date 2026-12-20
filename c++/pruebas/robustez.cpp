@@ -33,7 +33,7 @@ using namespace cero;
 
 namespace {
 
-unsigned short base() { return static_cast<unsigned short>(30'000 + getpid() % 15'000); }
+unsigned short base() { return static_cast<unsigned short>(11'000 + getpid() % 2'000 * 10); }
 
 Servidor servidor_grande() {
     return Servidor{}.get("/", [](const Contexto&) { return string(8 << 20, 'x'); });
@@ -59,7 +59,7 @@ int conectar(unsigned short puerto) {
 }
 
 PRUEBA(sin_hilos_se_cierra_esa_conexion_y_el_proceso_sigue) {
-    const auto puerto = static_cast<unsigned short>(base() + 15'000);
+    const auto puerto = static_cast<unsigned short>(base() + 5);
     thread{[puerto] {
         (void)servidor_grande()
             .plazos({.sin_avance = 30s, .escritura = 30s, .inactividad = 30s})

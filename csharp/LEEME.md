@@ -5,7 +5,7 @@ escribe contra los requisitos numerados y no traduciendo el código de otro leng
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: en marcha, hito 1, y pagos.** HTTP/1.1, ruteo, avisos firmados e idempotencia. **27 de 27
-vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican
+vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los nueve de HTTP/2 no aplican
 todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **88 requisitos citados** por 134
 pruebas.
 

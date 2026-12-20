@@ -87,17 +87,17 @@ benchmarks/           mide, no especifica
 ## El banco ya no es una idea
 
 [`spec/banco/`](banco/) corre los 27 vectores de HTTP/1.1 contra cualquier servidor que escuche,
-en el lenguaje que sea, y los veintidós ataques de plazos, topes, memoria, arranque, parada y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
+en el lenguaje que sea, y los veintitrés ataques de plazos, topes, memoria, arranque, parada y HTTP/2 Bomb (tres de ellos legítimos, contra el exceso de defensa) contra el binario que se le
 dé, que arranca él mismo con plazos cortos. Y h2spec, que lo escribió otra gente, juzga HTTP/2
 igual de ciego.
 
 | Implementación | Banco HTTP/1.1 | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|
-| `java/` | 27 de 27 | 22 de 22 | 145 de 146 | los 196 |
-| `rust/` | 27 de 27 | 22 de 22 | 145 de 146 | los 190 aplicables |
-| `c++/` | 27 de 27 | 22 de 22 | 145 de 146 | los 188 aplicables |
-| `python/` | 27 de 27 | 22 de 22 | 145 de 146 | 190 de 190 aplicables |
-| `php/` | 27 de 27 | 22 de 22 | 145 de 146 | los 191 aplicables |
+| `java/` | 27 de 27 | 23 de 23 | 145 de 146 | los 196 |
+| `rust/` | 27 de 27 | 23 de 23 | 145 de 146 | los 190 aplicables |
+| `c++/` | 27 de 27 | 23 de 23 | 145 de 146 | los 188 aplicables |
+| `python/` | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
+| `php/` | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
 | `go/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 50 citados en pruebas |
 | `csharp/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 55 citados en pruebas |
 | `typescript/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 54 citados en pruebas |

@@ -201,7 +201,7 @@ arrancado con plazos cortos.
 | `H2-028` | Un PING sin ACK DEBE contestarse con la misma carga y el ACK puesto. | 9113 §6.7 |
 | `H2-029` | Los flujos DEBEN atenderse en paralelo, no en fila. | 9113 §5 |
 | `H2-030` | Un flujo anulado NO DEBE afectar a los demás de esa conexión. | 9113 §5.1 |
-| `H2-031` | La ventana de un flujo nuevo DEBE ser la negociada, no la del RFC. | 9113 §6.9.2 |
+| `H2-031` | La ventana de un flujo nuevo DEBE ser la negociada, no la del RFC. Un `SETTINGS` que la cambia DEBE ajustar la de los flujos abiertos, y una respuesta parada por falta de ventana DEBE seguir en cuanto el cliente la abre, con `WINDOW_UPDATE` o con `SETTINGS`. | 9113 §6.9.2 |
 | `H2-032` | Un bloque de cabeceras mayor que una trama DEBE continuar en CONTINUATION. | 9113 §6.10 |
 | `H2-033` | Los nombres de campo de la respuesta DEBEN ir en minúscula. | 9113 §8.2.1 |
 | `H2-034` | Las cabeceras de conexión NO DEBEN emitirse en la respuesta. | 9113 §8.2.2 |

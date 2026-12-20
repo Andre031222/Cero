@@ -776,7 +776,7 @@ PRUEBA(h2c_la_peticion_ascendida_llega_como_http2) {
 
 unsigned short puerto() {
     static const unsigned short p = [] {
-        const auto elegido = static_cast<unsigned short>(20'000 + getpid() % 20'000);
+        const auto elegido = static_cast<unsigned short>(20'000 + getpid() % 11'000);
         thread{[elegido] {
             cero::Servidor{}
                 .get("/", [](const cero::Contexto&) { return "cero"; })

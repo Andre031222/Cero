@@ -23,7 +23,7 @@ using namespace cero;
 
 namespace {
 
-unsigned short base() { return static_cast<unsigned short>(47'500 + getpid() % 490); }
+unsigned short base() { return static_cast<unsigned short>(31'500 + getpid() % 490); }
 
 int conectar_una_vez(unsigned short puerto) {
     const int d = socket(AF_INET, SOCK_STREAM, 0);

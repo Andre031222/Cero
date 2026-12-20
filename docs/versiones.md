@@ -36,6 +36,11 @@ al ritmo del cliente. Quien lee a tiempo no nota nada. En C#, `Cero.dll` lleva d
 de depuración: .NET abría `Cero.pdb` con cada excepción y, con pocos descriptores libres, el proceso
 moría.
 
+### Java: una respuesta HTTP/2 parada ya no espera de más (`H2-031`)
+
+Con la ventana a 0, si el cliente la abría con `SETTINGS` nadie avisaba al hilo que esperaba, y la
+respuesta tardaba hasta 5 s en seguir. Ahora sigue en el acto.
+
 ### Cambios incompatibles y de comportamiento en Java
 
 Lo de arriba no es lo único que rompe. Quien actualice desde la 0.8.0 tiene que mirar esto:

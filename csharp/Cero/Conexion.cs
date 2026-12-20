@@ -45,7 +45,10 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         return n;
     }
 
-    public async ValueTask<string?> Linea(int maximo, int estadoSiLarga)
+    public async ValueTask<string?> Linea(int maximo, int estadoSiLarga) =>
+        await Octetos(maximo, estadoSiLarga) is { } linea ? Encoding.Latin1.GetString(linea.Span) : null;
+
+    public async ValueTask<ReadOnlyMemory<byte>?> Octetos(int maximo, int estadoSiLarga)
     {
         var vistos = 0;
         while (true)
@@ -58,7 +61,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
                     throw new Rechazo(estadoSiLarga, "línea demasiado larga");
                 if (largo < 2 || buffer[i - 1] != '\r')
                     throw new Rechazo(400, "la línea no termina en CRLF");
-                var linea = Encoding.Latin1.GetString(buffer, inicio, largo - 2);
+                var linea = buffer.AsMemory(inicio, largo - 2);
                 inicio = i + 1;
                 return linea;
             }

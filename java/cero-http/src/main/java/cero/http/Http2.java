@@ -696,7 +696,7 @@ final class Http2 implements Watchdog.Vigilada {
                     int delta = (int) valor - ventanaInicialFlujo;
                     ventanaInicialFlujo = (int) valor;
                     for (Flujo f : flujos.values()) {
-                        f.ventana.addAndGet(delta);
+                        ensanchar(f.ventana, delta);
                     }
                 }
                 case 0x5 -> {
@@ -752,10 +752,7 @@ final class Http2 implements Watchdog.Vigilada {
                     flujos.remove(flujo);
                     return;
                 }
-                f.ventana.addAndGet(incremento);
-                synchronized (f.ventana) {
-                    f.ventana.notifyAll();
-                }
+                ensanchar(f.ventana, incremento);
             }
         }
     }
@@ -871,6 +868,13 @@ final class Http2 implements Watchdog.Vigilada {
         }
     }
 
+    private static void ensanchar(AtomicInteger ventana, int octetos) {
+        synchronized (ventana) {
+            ventana.addAndGet(octetos);
+            ventana.notifyAll();
+        }
+    }
+
     private void devolver(int octetos) {
         ventanaSalida.addAndGet(octetos);
         synchronized (ventanaSalida) {
@@ -928,9 +932,11 @@ final class Http2 implements Watchdog.Vigilada {
                 throw new IOException("sin crédito en el plazo");
             }
             try {
-                Object cerrojo = conexion <= 0 ? ventanaSalida : flujo.ventana;
+                Number cerrojo = conexion <= 0 ? ventanaSalida : flujo.ventana;
                 synchronized (cerrojo) {
-                    cerrojo.wait(Math.min(queda, 5_000));
+                    if (cerrojo.longValue() <= 0 && vivo && !flujo.cortado) {
+                        cerrojo.wait(Math.min(queda, 5_000));
+                    }
                 }
             } catch (InterruptedException cortado) {
                 Thread.currentThread().interrupt();

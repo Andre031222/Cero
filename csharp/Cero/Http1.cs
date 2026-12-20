@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 
 namespace Cero;
@@ -8,6 +9,8 @@ static class Http1
     public const int LimiteCabeceras = 100;
     public const int PresupuestoCabeceras = 32 * 1024;
     public const long Trozos = -1;
+    const int Porcion = 64 * 1024;
+    static readonly SearchValues<byte> Hexadecimales = SearchValues.Create("0123456789abcdefABCDEF"u8);
 
     public static readonly string[] Metodos = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"];
 
@@ -147,26 +150,20 @@ static class Http1
         var acumulado = new MemoryStream();
         if (forma != Trozos)
         {
-            await Copiar(conexion, acumulado, forma);
+            await Copiar(conexion, acumulado, forma, new byte[Math.Min(forma, Porcion)]);
             return acumulado.ToArray();
         }
         var cierre = new byte[2];
+        var porcion = new byte[Porcion];
         while (true)
         {
-            var linea = await conexion.Linea(LimiteLinea, 400) ?? throw new Rechazo(400, "la conexión se cerró en un trozo");
-            var puntoYComa = linea.IndexOf(';');
-            var cifra = puntoYComa < 0 ? linea : linea[..puntoYComa].TrimEnd(' ', '\t');
-            if (cifra.Length == 0 || !cifra.All(char.IsAsciiHexDigit) || linea.Any(EsControl))
-                throw new Rechazo(400, "línea de trozo mal formada");
-            var significativa = cifra.TrimStart('0');
-            if (significativa.Length > 15)
-                throw new Rechazo(413, "cuerpo demasiado grande");
-            var tamano = significativa.Length == 0 ? 0 : long.Parse(significativa, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+            var linea = await conexion.Octetos(LimiteLinea, 400) ?? throw new Rechazo(400, "la conexión se cerró en un trozo");
+            var tamano = Tamano(linea.Span);
             if (acumulado.Length + tamano > limite)
                 throw new Rechazo(413, "cuerpo demasiado grande");
             if (tamano == 0)
                 break;
-            await Copiar(conexion, acumulado, tamano);
+            await Copiar(conexion, acumulado, tamano, porcion);
             await conexion.Leer(cierre);
             if (cierre is not [(byte)'\r', (byte)'\n'])
                 throw new Rechazo(400, "trozo sin CRLF al final");
@@ -175,9 +172,23 @@ static class Http1
         return acumulado.ToArray();
     }
 
-    static async ValueTask Copiar(Conexion conexion, MemoryStream destino, long octetos)
+    static long Tamano(ReadOnlySpan<byte> linea)
     {
-        var porcion = new byte[Math.Min(octetos, 64 * 1024)];
+        var puntoYComa = linea.IndexOf((byte)';');
+        var cifra = puntoYComa < 0 ? linea : linea[..puntoYComa].TrimEnd(" \t"u8);
+        if (cifra.IsEmpty || cifra.ContainsAnyExcept(Hexadecimales))
+            throw new Rechazo(400, "línea de trozo mal formada");
+        foreach (var octeto in linea)
+            if (EsControl((char)octeto))
+                throw new Rechazo(400, "línea de trozo mal formada");
+        var significativa = cifra.TrimStart((byte)'0');
+        if (significativa.Length > 15)
+            throw new Rechazo(413, "cuerpo demasiado grande");
+        return significativa.IsEmpty ? 0 : long.Parse(significativa, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+    }
+
+    static async ValueTask Copiar(Conexion conexion, MemoryStream destino, long octetos, byte[] porcion)
+    {
         while (octetos > 0)
         {
             var parte = (int)Math.Min(octetos, porcion.Length);

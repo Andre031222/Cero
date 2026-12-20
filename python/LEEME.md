@@ -6,7 +6,7 @@ los mismos vectores de conformidad, que son bytes sobre un socket y no saben en 
 escrito quien responde.
 
 **Estado: hito 7.** HTTP/1.1 y HTTP/2, ruteo y despacho, sesiones, seguridad transversal,
-observabilidad y pagos. **27 de 27 vectores del banco**, **34 de 34 de pagos**, **22 de 22 ataques**,
+observabilidad y pagos. **27 de 27 vectores del banco**, **34 de 34 de pagos**, **23 de 23 ataques**,
 **h2spec 145 de 146**, 502 pruebas propias y 190 requisitos citados de los 190 que le aplican, más
 los 33 de pagos.
 Medido en un Apple M1 Pro con
@@ -122,7 +122,7 @@ h2spec -h 127.0.0.1 -p 8777 --timeout 5            # con el servidor del banco a
 ```
 
 `ataques.py` arranca el servidor él mismo, con plazos de un segundo, y corre los quince vectores:
-siete de HTTP/1.1 y ocho de HTTP/2. h2spec da **145 de 146**; el que falla es el `3.5.2`, el mismo
+catorce de HTTP/1.1 y nueve de HTTP/2. h2spec da **145 de 146**; el que falla es el `3.5.2`, el mismo
 que en las otras cuatro, por lo que explica [`spec/http2.md`](../spec/http2.md).
 
 ## Usar librerías de terceros con Cero

@@ -223,6 +223,24 @@ def h2_052(puerto: int):
     return ok, f"un octeto de crédito cada {PLAZO / 4:.2f} s, corte a los {tardo:.1f} s (plazo {PLAZO:.0f} s): {c.visto()}"
 
 
+def h2_031(puerto: int):
+    tardanzas = []
+    for nombre, abrir in (("SETTINGS", trama(SETTINGS, 0, 0, struct.pack(">HI", VENTANA_INICIAL, 1))),
+                          ("WINDOW_UPDATE", trama(WINDOW_UPDATE, 0, 1, struct.pack(">I", 1)))):
+        c = H2(puerto, struct.pack(">HI", VENTANA_INICIAL, 0))
+        c.mandar(trama(HEADERS, FIN_CABECERAS | FIN_FLUJO, 1, get("/")))
+        c.vigilar(2, lambda t: t.tipo == HEADERS)
+        time.sleep(0.3 * PLAZO)
+        desde = time.monotonic()
+        c.mandar(abrir)
+        t = c.vigilar(0.4 * PLAZO, lambda t: t.tipo == DATA)
+        if t is None:
+            return False, f"con la ventana a 0 y abierta con {nombre}, la respuesta no sigue: {c.visto()}"
+        tardanzas.append(f"{nombre} en {(time.monotonic() - desde) * 1000:.0f} ms")
+        c.cerrar()
+    return True, "la respuesta parada sigue al abrir la ventana con " + " y con ".join(tardanzas)
+
+
 def h2_053(puerto: int):
     c = H2(puerto)
     sin_trabajo = (trama(PING, 0, 0, b"latido!!") + trama(WINDOW_UPDATE, 0, 0, struct.pack(">I", 1))
@@ -801,6 +819,7 @@ VECTORES = [
     ("H2-050", "más de 256 campos, con cookies partidas", h2_050),
     ("H2-051", "el tope de lista anunciado es el que se aplica", h2_051),
     ("H2-052", "ventana a 0 y goteo de un octeto: el flujo se corta", h2_052),
+    ("H2-031", "una respuesta parada sigue en cuanto se abre la ventana", h2_031),
     ("H2-053", "PING, WINDOW_UPDATE, SETTINGS y PRIORITY no reinician la inactividad", h2_053),
     ("H2-054", "presupuesto de respuestas en vuelo por conexión", h2_054),
     ("H2-055", "un cuerpo de más de 10 MiB: 413 o RST_STREAM NO_ERROR", h2_055),

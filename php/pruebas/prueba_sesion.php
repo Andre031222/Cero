@@ -600,14 +600,11 @@ function prueba_la_tabla_tiene_tope_y_echa_la_menos_usada(): void
     igual(null, $tabla->recuperar($ids[0]), 'la de tocada más vieja se va');
     cierto($tabla->recuperar($ids[4]) !== null, 'la más nueva sigue');
     $llena = new Tabla($ruta, maximo: 100);
-    $inicio = microtime(true);
-    $creadas = 0;
-    while (microtime(true) - $inicio < 1) {
-        guardada($llena);
-        $creadas++;
+    for ($creadas = 1; $creadas <= 250; $creadas++) {
+        $nueva = guardada($llena);
         cierto(filas($ruta) <= 100, "no pasa del tope tras $creadas");
     }
-    cierto($creadas > 200, "se siguen creando: $creadas");
+    cierto($llena->recuperar($nueva->id) !== null, 'llena, se siguen creando');
     $otra = guardada($llena);
     $otra->invalidar();
     $ultimas = array_map(fn() => guardada($llena)->id, range(1, 99));

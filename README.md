@@ -110,17 +110,17 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | los 196 |
-| [Rust](rust/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | 190 de 190 aplicables |
-| [C++](c++/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | los 188 aplicables |
-| [Python](python/) | sin TLS ni ALPN | 27 de 27 | 22 de 22 | 145 de 146 | 190 de 190 aplicables |
-| [PHP](php/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | los 191 aplicables |
+| [Java](java/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 196 |
+| [Rust](rust/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
+| [C++](c++/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 188 aplicables |
+| [Python](python/) | sin TLS ni ALPN | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
+| [PHP](php/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
 | [Go](go/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 50 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 55 citados en pruebas |
 | [TypeScript](typescript/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 54 citados en pruebas |
 
 - **Banco:** 27 vectores de conformidad con HTTP/1.1 (RFC 9112), cuatro de ellos de `RUT-038`.
-- **Ataques:** 22 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
+- **Ataques:** 23 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
 - **h2spec:** el único fallo es el mismo en las cinco, porque la prueba asume un puerto dedicado a h2c.
 - **Rust** no tiene el cambio por `Upgrade: h2c`, así que no le aplican `H2-056` a `H2-061`, de
