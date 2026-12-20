@@ -40,6 +40,12 @@ void plazo(int descriptor, int opcion, chrono::milliseconds cuanto) {
     setsockopt(descriptor, SOL_SOCKET, opcion, &espera, sizeof espera);
 }
 
+bool cortar_en_seco(int descriptor) {
+    const linger ya{.l_onoff = 1, .l_linger = 0};
+    setsockopt(descriptor, SOL_SOCKET, SO_LINGER, &ya, sizeof ya);
+    return false;
+}
+
 }
 
 void sin_sigpipe([[maybe_unused]] int descriptor) {
@@ -61,12 +67,12 @@ bool mandar_todo(int descriptor, string_view datos, const Plazos& plazos) {
         while (!trozo.empty()) {
             const auto queda = chrono::duration_cast<chrono::milliseconds>(
                 hasta - chrono::steady_clock::now());
-            if (queda < chrono::milliseconds{1}) return false;
+            if (queda < chrono::milliseconds{1}) return cortar_en_seco(descriptor);
             plazo(descriptor, SO_SNDTIMEO, min(queda, plazos.sin_avance));
             const auto pieza = min(trozo.size(), kPieza);
             const auto escritos = send(descriptor, trozo.data(), pieza, kSinSenal);
             if (escritos < 0 && errno == EINTR) continue;
-            if (escritos <= 0) return false;
+            if (escritos <= 0) return cortar_en_seco(descriptor);
             trozo.remove_prefix(static_cast<size_t>(escritos));
         }
     }

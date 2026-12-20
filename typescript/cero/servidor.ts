@@ -35,7 +35,10 @@ const CONTINUAR = Buffer.from("HTTP/1.1 100 Continue\r\n\r\n")
 
 function enviar(socket: Socket, porcion: Buffer, plazo: number): Promise<void> {
   return new Promise((listo, mal) => {
-    const reloj = setTimeout(() => mal(new Agotado()), plazo)
+    const reloj = setTimeout(() => {
+      socket.resetAndDestroy()
+      mal(new Agotado())
+    }, plazo)
     socket.write(porcion, (fallo) => {
       clearTimeout(reloj)
       fallo ? mal(fallo) : listo()

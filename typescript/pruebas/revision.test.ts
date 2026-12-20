@@ -288,9 +288,13 @@ test("un fallo de la aplicación se anota con el verbo, el patrón y la clase, s
   assert.doesNotMatch(r.cuerpo.toString(), /SECRETO/)
 })
 
-async function descargar(puerto: number, pausa: number): Promise<number> {
+async function descargar(puerto: number, pausa: number) {
   const socket = await conectar(puerto)
   let recibidos = 0
+  let enSeco = false
+  socket.on("error", (fallo: NodeJS.ErrnoException) => {
+    enSeco = fallo.code === "ECONNRESET"
+  })
   socket.on("data", (trozo) => {
     recibidos += trozo.length
     if (!pausa) return
@@ -298,15 +302,17 @@ async function descargar(puerto: number, pausa: number): Promise<number> {
     setTimeout(() => socket.resume(), pausa)
   })
   socket.write("GET /descarga HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-  await once(socket, "close")
-  return recibidos
+  await new Promise((listo) => socket.once("close", listo))
+  return { recibidos, enSeco }
 }
 
 test("HTTP-030 quien lee despacio no sostiene la respuesta, y quien lee al ritmo la recibe entera", async () => {
   const total = 16 << 20
   await conServidor((s) => s.get("/descarga", () => Buffer.alloc(total)), async (p) => {
-    assert.ok((await descargar(p, 60)) < total)
-    assert.ok((await descargar(p, 0)) > total)
+    const lento = await descargar(p, 60)
+    assert.ok(lento.recibidos < total && lento.enSeco)
+    const normal = await descargar(p, 0)
+    assert.ok(normal.recibidos > total && !normal.enSeco)
   }, { espera: 500 })
 })
 

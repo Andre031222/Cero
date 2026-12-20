@@ -90,7 +90,7 @@ conexiones, y mucho más que lo que cuesta atenderlas. En Windows no hay `ps`, y
 | `HTTP-027` (legítimo) | 4 MiB a `/eco` con `Content-Length` y otros 4 en trozos de 64 KiB | los dos vuelven enteros |
 | `HTTP-025` | arrancar con un plazo de 0 y de -1 | el proceso termina con error y nadie escucha |
 | `HTTP-029` | `POST /eco` en HTTP/1.0 con `Connection: keep-alive` y `Transfer-Encoding: chunked`, y otra petición por la misma conexión | la conexión se cierra tras la primera respuesta |
-| `HTTP-030` | `GET /descarga` leído a 512 KiB/s durante 5 s, y después deprisa | la conexión se cierra, pasado al menos un plazo, sin que lleguen los 32 MiB; una respuesta parada con la conexión abierta no vale |
+| `HTTP-030` | `GET /descarga` leído a 512 KiB/s durante 5 s, y después deprisa | la conexión se corta con un RST, pasado al menos un plazo, sin que lleguen los 32 MiB; una respuesta parada con la conexión abierta no vale |
 | `HTTP-031` | arrancar sin argumentos con `PUERTO` a `abc`, `0`, `65536`, `-1`, vacío y un puerto libre con `+` delante, con un espacio delante, con uno detrás y en dígitos árabes; y con ese puerto bien escrito | los nueve terminan con error y un mensaje que nombra `PUERTO`; el bueno escucha en `127.0.0.1` |
 | `HTTP-032` | con un plazo de 10 s, un `GET /` y, por la misma conexión, la mitad de un cuerpo a `/eco`; `SIGTERM` y, cuando deja de aceptar o a los 5 s, la otra mitad | la conexión nueva se rechaza, el eco vuelve entero y el proceso sale con 0 |
 

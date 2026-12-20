@@ -353,6 +353,9 @@ func (s *Aplicacion) mandar(conexion net.Conn, cabeza, cuerpo []byte) error {
 		tramo := net.Buffers{cabeza, cuerpo[:n]}
 		conexion.SetWriteDeadline(time.Now().Add(s.plazos.Escritura))
 		if _, err := tramo.WriteTo(conexion); err != nil {
+			if tcp, ok := conexion.(*net.TCPConn); ok {
+				tcp.SetLinger(0)
+			}
 			return err
 		}
 		cabeza, cuerpo = nil, cuerpo[n:]

@@ -49,6 +49,28 @@ const TROZO: usize = 1 << 20;
 const PIEZA: usize = 4 * 1024;
 
 pub fn mandar_todo(socket: &mut TcpStream, datos: &[u8], plazos: &Plazos) -> io::Result<()> {
+    mandar(socket, datos, plazos).inspect_err(|_| cortar_en_seco(socket))
+}
+
+#[cfg(unix)]
+fn cortar_en_seco(socket: &TcpStream) {
+    use std::os::fd::AsRawFd;
+
+    const LINUX: bool = cfg!(any(target_os = "linux", target_os = "android"));
+    const SOL_SOCKET: i32 = if LINUX { 1 } else { 0xffff };
+    const SO_LINGER: i32 = if LINUX { 13 } else { 0x80 };
+
+    unsafe extern "C" {
+        fn setsockopt(descriptor: i32, nivel: i32, opcion: i32, valor: *const [i32; 2], largo: u32) -> i32;
+    }
+
+    unsafe { setsockopt(socket.as_raw_fd(), SOL_SOCKET, SO_LINGER, &[1, 0], 8) };
+}
+
+#[cfg(not(unix))]
+fn cortar_en_seco(_: &TcpStream) {}
+
+fn mandar(socket: &mut TcpStream, datos: &[u8], plazos: &Plazos) -> io::Result<()> {
     for trozo in datos.chunks(TROZO) {
         let hasta = Instant::now() + plazos.escritura;
         let mut resto = trozo;

@@ -585,7 +585,7 @@ def http_029(puerto: int):
 
 
 def http_030(puerto: int):
-    total, ritmo = 32 << 20, (1 << 19) / PLAZO
+    total, ritmo, en_seco = 32 << 20, (1 << 19) / PLAZO, False
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)
         s.settimeout(30)
@@ -607,13 +607,13 @@ def http_030(puerto: int):
         except socket.timeout:
             return False, f"se queda parada con {recibidos >> 10} KiB de {total >> 10} y la conexión abierta"
         except OSError:
-            pass
+            en_seco = True
         tardo = time.monotonic() - pedida
     if tardo < PLAZO:
         return False, f"se corta a los {tardo:.1f} s con {recibidos >> 10} KiB, antes de que pase un plazo"
-    ok = recibidos < total
-    return ok, (f"lee 512 KiB por plazo durante {5 * PLAZO:.0f} s y después deprisa: "
-                f"{'se corta' if ok else 'sale entera'} con {recibidos >> 10} KiB de {total >> 10}")
+    fin = "sale entera" if recibidos >= total else "se corta en seco" if en_seco else "se cierra sin RST"
+    return recibidos < total and en_seco, (f"lee 512 KiB por plazo durante {5 * PLAZO:.0f} s y después deprisa: "
+                f"{fin} con {recibidos >> 10} KiB de {total >> 10}")
 
 
 def subida_legitima(puerto: int):

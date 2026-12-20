@@ -28,6 +28,14 @@ Salen `cero-view` (el motor de plantillas), `ViewRenderer`, `Live`, `Cero.views(
 `cero-http`. `ejemplo` pasa a ser una API JSON, y `cero new` genera un proyecto que depende solo
 de `cero-core`.
 
+### Quien lee despacio se corta en seco (`HTTP-030`)
+
+En los ocho lenguajes, una respuesta que no avanza al ritmo mínimo termina con un RST y no con un
+cierre normal. Con el cierre normal, Linux se quedaba varios MiB por conexión y los seguía entregando
+al ritmo del cliente. Quien lee a tiempo no nota nada. En C#, `Cero.dll` lleva dentro su información
+de depuración: .NET abría `Cero.pdb` con cada excepción y, con pocos descriptores libres, el proceso
+moría.
+
 ### Cambios incompatibles y de comportamiento en Java
 
 Lo de arriba no es lo único que rompe. Quien actualice desde la 0.8.0 tiene que mirar esto:

@@ -594,6 +594,9 @@ final class Servidor
     private function cerrar(array &$abiertas, int $id): void
     {
         [$socket, $conexion] = $abiertas[$id];
+        if ($conexion->pendiente() && function_exists('socket_import_stream') && ($crudo = @socket_import_stream($socket))) {
+            socket_set_option($crudo, SOL_SOCKET, SO_LINGER, ['l_onoff' => 1, 'l_linger' => 0]);
+        }
         $conexion->soltar();
         fclose($socket);
         unset($abiertas[$id]);
