@@ -231,4 +231,18 @@ public static class PagosRevision
         Afirmar.Igual(409, ((Respuesta)(await repetido)!).Estado, "PAG-009 PAG-010");
         Afirmar.Igual(200, ((Respuesta)(await primero)!).Estado, "PAG-009");
     }
+
+    public static async Task Pag_013_un_2xx_que_no_se_puede_mandar_no_cuenta_como_visto()
+    {
+        foreach (var imposible in new object[] { Respuesta.Texto("ok").Con("X", "a\r\nb"), Respuesta.Texto("ok").Con("mala cabecera", "x"), Respuesta.Texto("ok", 2000), new { n = double.NaN } })
+        {
+            var corridas = 0;
+            using var servidor = Banco.Nuevo(s => s.Aviso("/aviso", Secreto, _ => ++corridas == 1 ? imposible : "ok"));
+            var aviso = Aviso("{}", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var crudo = $"POST /aviso HTTP/1.1\r\nHost: x\r\nFirma: {aviso.Cabecera("firma")}\r\nContent-Length: 2\r\n\r\n{{}}";
+            Afirmar.Igual(500, (await Cliente.Pedir(servidor.Puerto, crudo)).Estado, "PAG-013 el proveedor recibe un 500");
+            Afirmar.Igual(200, (await Cliente.Pedir(servidor.Puerto, crudo)).Estado, "PAG-013 el reintento");
+            Afirmar.Igual(2, corridas, "PAG-013 el reintento vuelve a ejecutar la acción");
+        }
+    }
 }
