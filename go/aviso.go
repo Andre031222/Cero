@@ -131,8 +131,7 @@ func (a *aviso) envolver(accion Accion) Accion {
 		}
 		resumen := sha256.Sum256(p.Cuerpo)
 		clave := strconv.FormatInt(t, 10) + "." + hex.EncodeToString(resumen[:])
-		propia := ficha()
-		previa, nueva, err := a.vistos.Reservar(clave, Entrada{Ficha: propia})
+		previa, nueva, err := a.vistos.Reservar(clave, Entrada{})
 		switch {
 		case err != nil:
 			return Estado(503, "la memoria de avisos está llena").Con("Retry-After", "60")
@@ -141,20 +140,16 @@ func (a *aviso) envolver(accion Accion) Accion {
 		case !nueva:
 			return Estado(200, map[string]bool{"repetido": true})
 		}
-		bien := false
-		defer func() {
-			if bien {
-				a.vistos.Guardar(clave, Entrada{Ficha: propia, Fase: Guardada, Vence: time.Unix(t, 0).Add(a.tolerancia)})
-			} else {
-				a.vistos.Liberar(clave, propia)
-			}
-		}()
+		var hasta time.Time
+		defer func() { a.vistos.Guardar(clave, Entrada{Fase: Guardada, Vence: hasta}) }()
 		v := accion(p)
 		if _, esError := v.(error); esError {
 			return v
 		}
 		r := comoRespuesta(v)
-		bien = r.Estado >= 200 && r.Estado < 300
+		if _, vale := r.cabeza(false); vale && r.Estado >= 200 && r.Estado < 300 {
+			hasta = time.Unix(t, 0).Add(a.tolerancia)
+		}
 		return r
 	}
 }

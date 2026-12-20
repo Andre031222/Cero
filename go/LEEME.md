@@ -5,8 +5,8 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: hito 1, más pagos.** HTTP/1.1, ruteo, plazos, avisos firmados e idempotencia. **27 de 27
-vectores del banco**, 13 de 13 ataques de HTTP/1.1, 31 de 33 en `pagos.py` (los otros dos no
-aplican: sin CSRF ni sesiones) y 114 pruebas propias, que citan 82 requisitos.
+vectores del banco**, 13 de 13 ataques de HTTP/1.1, 32 de 34 en `pagos.py` (los otros dos no
+aplican: sin CSRF ni sesiones) y 116 pruebas propias, que citan 82 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -108,16 +108,19 @@ cero.Servidor().
   antes de leer el cuerpo entero.
 - `Idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` repetido reciba la primera
   respuesta (`PAG-017` a `PAG-033`). La memoria tiene tope de 100 000 claves y 256 MiB, contando las
-  cabeceras guardadas y 1 MiB por clave en curso; llena, da 503 con `Retry-After` antes de la acción.
+  cabeceras guardadas y 64 KiB por clave en curso, así que caben unos 4000 cobros a la vez (con
+  `Conexiones` subido a esa cifra); llena, da 503 con `Retry-After` antes de la acción.
   Una clave en curso no vence: vive hasta que la acción termina.
 - Las rutas de `Aviso` no pasan por `Idempotente()`. Cuenta la ruta que resuelve la petición, no el
   camino: `Post("/pagos/cobro")` junto a `Aviso("/pagos/{proveedor}")` sigue siendo idempotente.
 - La identidad es `Authorization`, sin distinguir mayúsculas en el esquema. Las cookies no cuentan
   mientras Go no tenga sesiones: una aplicación que identifica a su cliente con una cookie propia
   necesita claves que no se repitan entre clientes, como un UUID.
-- Un 5xx de la acción libera la clave; cualquier respuesta menor que 500 se guarda sin `Set-Cookie`,
-  también un 4xx. Si la acción terminó y su respuesta no se puede formar (un `NaN`, un estado 600,
-  una cabecera con un salto de línea), sale 500 y repetir la clave da 409.
+- Si la acción empezó, la clave se gastó. Lo que respondió se guarda con sus cabeceras, menos
+  `Set-Cookie`, y se repite: un 4xx, un 5xx, un `error`, un `panic` o el 500 de una respuesta que no
+  se puede formar (un `NaN`, un estado 600, una cabecera con un salto de línea). Para intentarlo de
+  nuevo hace falta otra clave. Una respuesta de más de 64 KiB se entrega y no se guarda: repetirla
+  da 409.
 
 Con más de una instancia, `IdempotenteEn(almacen)` recibe un almacén compartido que cumpla
 `cero.Almacen`:
@@ -127,11 +130,10 @@ Con más de una instancia, `IdempotenteEn(almacen)` recibe un almacén compartid
 | `Reservar(clave, entrada)` | insertar si no existe, en una sola operación atómica; si existe, devolver la que hay |
 | `Renovar(clave, ficha, vence)` | mover el vencimiento, solo si la entrada sigue `EnCurso` con esa ficha |
 | `Guardar(clave, entrada)` | reemplazar la reserva, solo si sigue `EnCurso` con la ficha de la entrada |
-| `Liberar(clave, ficha)` | borrar la reserva, solo si sigue `EnCurso` con esa ficha |
 
 La reserva llega con un arriendo de 30 s y Cero la renueva cada 15 s mientras la acción corre, así
 que la caída de una instancia bloquea la clave 30 s como mucho. Si `Reservar` falla, la respuesta es
-503 y la acción no corre; si falla `Guardar` o `Liberar`, la respuesta se entrega y el fallo va al
+503 y la acción no corre; si falla `Guardar`, la respuesta se entrega y el fallo va al
 log. En ese caso la clave queda libre al vencer el arriendo. Los avisos vistos viven siempre en la
 memoria de cada proceso.
 
@@ -215,7 +217,7 @@ a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 0 o negativo sale con 1 sin escuchar.
 
 Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 27 de 27 vectores, 13 de 13 ataques de HTTP/1.1
-(los ocho de HTTP/2 salen «n/a») y 114 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
+(los ocho de HTTP/2 salen «n/a») y 116 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
 ### Cien cuerpos de un octeto

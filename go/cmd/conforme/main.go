@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +46,7 @@ type pedido struct {
 	Espera          float64 `json:"espera"`
 	Falla           bool    `json:"falla"`
 	Irrepresentable bool    `json:"irrepresentable"`
+	Relleno         int     `json:"relleno"`
 }
 
 func cobrar(p *cero.Peticion) any {
@@ -57,7 +59,11 @@ func cobrar(p *cero.Peticion) any {
 	if d.Irrepresentable {
 		return map[string]float64{"cobro": math.NaN()}
 	}
-	return map[string]any{"cobro": n, "monto": d.Monto}
+	r := map[string]any{"cobro": n, "monto": d.Monto}
+	if d.Relleno > 0 {
+		r["relleno"] = strings.Repeat("a", d.Relleno)
+	}
+	return r
 }
 
 func cuenta(*cero.Peticion) any {
