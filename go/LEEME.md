@@ -5,15 +5,15 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones, CSRF, límite de peticiones,
-cabeceras de seguridad, CORS y saneado. **27 de 27 vectores del banco**, 14 de 14 ataques de
+cabeceras de seguridad, CORS, saneado y validación. **27 de 27 vectores del banco**, 14 de 14 ataques de
 HTTP/1.1, 34 de 34 en `pagos.py`, 3 de 3 en `limite.py`, 6 de 6 en `cabeceras.py`, 6 de 6 en
-`cors.py` y 171 pruebas propias, que citan 120 requisitos.
+`cors.py` y 173 pruebas propias, que citan 122 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 14 de 14 ataques · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012` · 12 pruebas, una de 50 000 pasos al azar contra un modelo |
-| 3 | Seguridad transversal | Cabeceras (`SEG-001`–`SEG-007`), CORS (`SEG-008`–`SEG-014`), CSRF (`SEG-015`–`SEG-019`), límite (`SEG-020`–`SEG-022`) y saneado (`SEG-023`–`SEG-026`); falta validación |
+| 3 | Seguridad transversal | completo: `SEG-001`–`SEG-028` |
 | 4 | Observabilidad | por empezar |
 | 5 | HTTP/2 | por empezar |
 
@@ -338,12 +338,12 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 120: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
-`SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-026` y `PAG-001`–`PAG-033`.
+Hoy son 122: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
+`SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-028` y `PAG-001`–`PAG-033`.
 
 ## Lo que falta
 
-- La validación de cuerpos (`SEG-027`–`SEG-028`) y la observabilidad (`OBS`).
+- La observabilidad (`OBS`), los manejadores de error y variables con tipo (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`) y HTTP/2.
 - El resto del despacho: conversión de variables, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
 - HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.
