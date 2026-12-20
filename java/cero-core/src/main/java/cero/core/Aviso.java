@@ -86,7 +86,7 @@ final class Aviso implements Endpoint {
             }
             return null;
         }
-        boolean atendido = false;
+        boolean terminada = false;
         try {
             try {
                 Json.read(new String(cuerpo, StandardCharsets.UTF_8));
@@ -94,12 +94,11 @@ final class Aviso implements Endpoint {
                 throw new HttpException(400, "el aviso no es JSON");
             }
             Object salida = accion.handle(contexto);
-            int estado = contexto.response().committed() ? contexto.response().status()
-                    : salida == null ? 204 : salida instanceof Result resultado ? resultado.statusCode() : 200;
-            atendido = estado >= 200 && estado < 300;
+            terminada = true;
+            Dispatcher.render(salida, contexto);
             return salida;
         } finally {
-            if (atendido) {
+            if (terminada && contexto.response().committed() && contexto.response().status() / 100 == 2) {
                 vistos.put(visto, marca + firma.toleranciaSegundos());
             } else {
                 vistos.remove(visto);

@@ -34,7 +34,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
             return previa.guardada();
         }
         quitar(clave);
-        var enCurso = new Guardada(huella, Guardada.EN_CURSO, null, null);
+        var enCurso = new Guardada(huella, Guardada.EN_CURSO);
         if (ahora >= purga && (entradas.size() >= maxEntradas || octetos + peso(clave, enCurso) > maxOctetos)) {
             purga = ahora + 5_000;
             entradas.values().removeIf(entrada -> entrada.vence() <= ahora);
@@ -53,26 +53,11 @@ final class IdempotenciaEnMemoria implements Idempotencia {
 
     @Override
     public synchronized void guardar(String clave, String ficha, Guardada respuesta) {
-        if (!enCurso(clave, ficha)) {
-            return;
-        }
-        quitar(clave);
-        if (octetos + peso(clave, respuesta) > maxOctetos) {
-            respuesta = new Guardada(respuesta.huella(), Guardada.NO_CUPO, null, null);
-        }
-        poner(clave, new Entrada(respuesta, ficha, System.currentTimeMillis() + retencionMillis));
-    }
-
-    @Override
-    public synchronized void liberar(String clave, String ficha) {
-        if (enCurso(clave, ficha)) {
-            quitar(clave);
-        }
-    }
-
-    private boolean enCurso(String clave, String ficha) {
         Entrada actual = entradas.get(clave);
-        return actual != null && actual.guardada().estado() == Guardada.EN_CURSO && actual.ficha().equals(ficha);
+        if (actual != null && actual.ficha().equals(ficha)) {
+            quitar(clave);
+            poner(clave, new Entrada(respuesta, ficha, System.currentTimeMillis() + retencionMillis));
+        }
     }
 
     private void poner(String clave, Entrada entrada) {
@@ -94,6 +79,6 @@ final class IdempotenciaEnMemoria implements Idempotencia {
 
     private static long peso(String clave, Guardada guardada) {
         long reserva = guardada.estado() == Guardada.EN_CURSO ? Idempotente.TOPE_RESPUESTA : 0;
-        return clave.length() + guardada.octetos() + reserva;
+        return clave.length() + guardada.huella().length() + guardada.octetos() + reserva;
     }
 }

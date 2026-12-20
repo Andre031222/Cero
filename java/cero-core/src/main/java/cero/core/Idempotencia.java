@@ -1,5 +1,7 @@
 package cero.core;
 
+import java.util.Map;
+
 public interface Idempotencia {
 
     long RETENCION_MILLIS = 24L * 60 * 60 * 1000;
@@ -9,8 +11,6 @@ public interface Idempotencia {
     void renovar(String clave, String ficha);
 
     void guardar(String clave, String ficha, Guardada respuesta);
-
-    void liberar(String clave, String ficha);
 
     default long concesionMillis() {
         return 30_000;
@@ -24,13 +24,21 @@ public interface Idempotencia {
         return new IdempotenciaEnMemoria(entradas, octetos, RETENCION_MILLIS);
     }
 
-    record Guardada(String huella, int estado, String tipo, byte[] cuerpo) {
+    record Guardada(String huella, int estado, Map<String, String> cabeceras, byte[] cuerpo) {
 
         public static final int EN_CURSO = 0;
         public static final int NO_CUPO = -1;
 
+        public Guardada(String huella, int estado) {
+            this(huella, estado, Map.of(), new byte[0]);
+        }
+
         public long octetos() {
-            return huella.length() + (tipo == null ? 0 : "Content-Type".length() + tipo.length()) + (cuerpo == null ? 0 : cuerpo.length);
+            long suma = cuerpo.length;
+            for (var cabecera : cabeceras.entrySet()) {
+                suma += cabecera.getKey().length() + cabecera.getValue().length();
+            }
+            return suma;
         }
     }
 }

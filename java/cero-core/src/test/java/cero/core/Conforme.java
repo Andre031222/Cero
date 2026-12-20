@@ -60,6 +60,9 @@ class Conforme {
                         ciclo.add(ciclo);
                         return ciclo;
                     }
+                    if (cobro.get("relleno") instanceof Number relleno) {
+                        return Map.of("cobro", numero, "monto", cobro.get("monto"), "relleno", "a".repeat(relleno.intValue()));
+                    }
                     return Map.of("cobro", numero, "monto", cobro.get("monto"));
                 })
                 .post("/pagos/protegido", c -> "protegido")

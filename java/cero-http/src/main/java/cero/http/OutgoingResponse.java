@@ -283,7 +283,7 @@ final class OutgoingResponse implements Response {
         head.writeTo(target);
     }
 
-    private static void rejectControlCharacters(String name, String value) {
+    static void rejectControlCharacters(String name, String value) {
         if (hasControlCharacter(name) || hasControlCharacter(value)) {
             throw new HttpException(500, "cabecera con caracteres de control: " + name);
         }
