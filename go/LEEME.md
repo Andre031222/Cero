@@ -4,10 +4,9 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones, CSRF, límite de peticiones,
-cabeceras de seguridad, CORS, saneado, validación, manejadores de error, variables con tipo y observabilidad. **27 de 27 vectores del banco**, 14 de 14 ataques de
-HTTP/1.1, 34 de 34 en `pagos.py`, 3 de 3 en `limite.py`, 6 de 6 en `cabeceras.py`, 6 de 6 en
-`cors.py` y 183 pruebas propias, que citan 149 requisitos.
+**Estado: en marcha.** HTTP/1.1, HTTP/2, ruteo, plazos, pagos, sesiones, CSRF, límite de peticiones,
+cabeceras de seguridad, CORS, saneado, validación, manejadores de error, variables con tipo y observabilidad. **27 de 27 vectores del banco**, **23 de 23 ataques** (HTTP/1.1 y HTTP/2), **145 de 146 en `h2spec`** (solo `3.5.2`), 34 de 34 en `pagos.py`, 3 de 3 en `limite.py`, 6 de 6 en `cabeceras.py`, 6 de 6 en
+`cors.py` y 186 pruebas propias, que citan 149 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -15,7 +14,7 @@ HTTP/1.1, 34 de 34 en `pagos.py`, 3 de 3 en `limite.py`, 6 de 6 en `cabeceras.py
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012` · 12 pruebas, una de 50 000 pasos al azar contra un modelo |
 | 3 | Seguridad transversal | completo: `SEG-001`–`SEG-028` |
 | 4 | Observabilidad | completo: `OBS-001`–`OBS-023` (salud, registro, métricas y acceso) |
-| 5 | HTTP/2 | por empezar |
+| 5 | HTTP/2 | conocimiento previo, `Upgrade: h2c`, HPACK, control de flujo · 23 de 23 ataques · `h2spec` 145/146 |
 
 ## El servidor es de Cero, no de `net/http`
 

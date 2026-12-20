@@ -371,18 +371,28 @@ func (s *Aplicacion) atender(conexion net.Conn, abiertas *enCurso) {
 			return nil
 		},
 	}
-	for {
+	for primeraVez := true; ; primeraVez = false {
 		l.hasta = time.Time{}
 		if abiertas.esperarPeticion(conexion, lectura.r, s.plazos.Inactividad) != nil {
 			return
 		}
 		l.esperar(0, s.plazos.SinAvance)
+		if primeraVez && esPreambuloH2(lectura.r) {
+			l.hasta = time.Time{}
+			s.atenderH2(conexion, lectura.r, abiertas, cliente, nil, nil, true)
+			return
+		}
 		p, err := lectura.peticion()
 		if err != nil {
 			s.rechazar(conexion, err)
 			return
 		}
 		p.Cliente = cliente
+		if ajustes, ok := ascensoH2(p); ok {
+			l.hasta = time.Time{}
+			s.atenderH2(conexion, lectura.r, abiertas, cliente, p, ajustes, false)
+			return
+		}
 		r := s.Responder(p)
 		cerrar := p.Version == "HTTP/1.0" || tieneToken(p.Cabecera("connection"), "close") || lectura.r.Buffered() == 0 && abiertas.seDetiene()
 		if s.escribir(conexion, r, p.Metodo == "HEAD", cerrar) != nil || cerrar {
