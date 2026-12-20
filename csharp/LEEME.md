@@ -6,7 +6,7 @@ mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escri
 
 **Estado: en marcha, hito 1, y pagos.** HTTP/1.1, ruteo, avisos firmados e idempotencia. **27 de 27
 vectores del banco**, **13 de 13 en los ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican
-todavía), **31 de los pagos** (2 no aplican sin sesiones ni CSRF) y **87 requisitos citados** por 133
+todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **87 requisitos citados** por 133
 pruebas.
 
 | Hito | Qué cubre | Estado |
@@ -144,7 +144,7 @@ new Servidor()
 | Tolerancia del reloj | 300 s | `.Aviso(..., tolerancia: TimeSpan.FromMinutes(2))` |
 | Cuerpo de un aviso | 1 MiB, 413 antes de leerlo, por patrón de ruta | fijo |
 | Secreto | 16 octetos como mínimo, si no, `ArgumentException` al registrar | — |
-| Almacén de claves | en memoria, 100 000 claves y 256 MiB contando clave, huella, cabeceras y cuerpo, y 1 MiB por cada clave en curso; lleno, 503 con `Retry-After` antes de la acción | `.Idempotente(almacen)` con un `IAlmacenIdempotente` |
+| Almacén de claves | en memoria, 100 000 claves y 256 MiB contando clave, huella, cabeceras y cuerpo, y 64 KiB por cada clave en curso, unos 4000 cobros a la vez; lleno, 503 con `Retry-After` antes de la acción | `.Idempotente(almacen)` con un `IAlmacenIdempotente` |
 | Retención | 24 h desde que terminó la acción | fijo |
 | Marca «en curso» | en memoria, vive hasta que la acción termina; en un almacén compartido, la renueva Cero cada media `Concesion` | la `Concesion` del almacén |
 
@@ -155,10 +155,11 @@ cuenta como visto. Lo visto y lo que está en curso viven en un solo mapa: marca
 curso es un único insertar si no existe, así que dos copias a la vez no corren la acción dos veces.
 Un JSON con claves repetidas es 400, como en `Peticion.Json()`. La tolerancia es de 1 s como mínimo.
 
-Todo lo que da la acción por debajo de 500 se guarda y gasta la clave, también un `Rechazo(402)` o el
-400 de un JSON que la acción leyó; un 5xx de la acción la libera. Si la acción terminó y Cero no pudo
-formar la respuesta (un NaN, un JSON demasiado hondo, un estado fuera de 200 a 599, también el de un
-`Rechazo`) o la respuesta pasa de 1 MiB, la clave queda usada y la repetición da 409. `Set-Cookie` no se guarda. Las rutas de `.Aviso()` no pasan por
+**Si la acción empezó, la clave se gastó.** Lo que respondió se guarda con su estado, su cuerpo y sus
+cabeceras menos `Set-Cookie`, y se repite: también un `Rechazo(402)`, una redirección, un 5xx devuelto
+o lanzado y el 500 que sale cuando Cero no puede formar la respuesta (un NaN, un estado fuera de 200 a
+599). La acción no vuelve a correr con esa clave. Una respuesta de más de 64 KiB, cabeceras incluidas,
+se entrega sin guardarla y la repetición da 409. Las rutas de `.Aviso()` no pasan por
 `.Idempotente()`: lo decide la ruta resuelta, así que un `PATCH` en el mismo camino que un aviso sí
 pasa por `.Idempotente()` y por el tope de cuerpo de siempre.
 
@@ -167,21 +168,20 @@ principal que sumar, y las demás cookies no cuentan: una cookie de un balancead
 un intento y su reintento no los vuelve dos cobros. Cuando lleguen las sesiones, la identidad será
 `Authorization`, el valor de la cookie de sesión y el principal autenticado.
 
-`IAlmacenIdempotente` tiene cuatro operaciones y una propiedad:
+`IAlmacenIdempotente` tiene tres operaciones y una propiedad:
 
 | Qué | Hace |
 |---|---|
 | `Reservar(clave, huella)` | insertar si no existe, en una sola operación (`SET NX` en Redis). Devuelve `Reserva.Hecha` con una ficha, `Reserva.Ocupada` con lo guardado o `Reserva.Llena` |
 | `Guardar(clave, ficha, guardada, retencion)` | guarda la respuesta, o la marca de usada, solo si la reserva sigue siendo la de esa ficha |
-| `Liberar(clave, ficha)` | borra la reserva, solo si sigue siendo la de esa ficha |
 | `Renovar(clave, ficha)` | alarga la marca «en curso» de un almacén compartido, solo si sigue en curso y es la de esa ficha: puede llegar a la vez que `Guardar` y no debe acortar lo guardado |
 | `Concesion` | lo que dura la marca en un almacén compartido; `null` en uno del proceso, donde no caduca |
 
-Con la ficha, una acción que termina tarde no borra ni pisa la reserva de otra petición. Si el almacén
+Con la ficha, una acción que termina tarde no pisa la reserva de otra petición. Si el almacén
 falla al reservar, la respuesta es 503 sin ejecutar la acción; si falla al guardar, la respuesta de
 la acción llega igual y el fallo se anota en el log.
 
-`pagos.py` da 31 vectores y 2 no aplican contra `Conforme`: `PAG-023` con cookies partidas y
+`pagos.py` da 32 vectores y 2 no aplican contra `Conforme`: `PAG-023` con cookies partidas y
 `PAG-024` con el 403 de CSRF usan `/pagos/protegido`, que necesita sesiones y CSRF.
 
 ## Pruebas, banco y ataques
