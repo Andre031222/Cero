@@ -4,18 +4,18 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha, hito 1, y pagos.** HTTP/1.1, ruteo, avisos firmados e idempotencia. **27 de 27
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones y CSRF. **27 de 27
 vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los nueve de HTTP/2 no aplican
-todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **88 requisitos citados** por 134
+todavía), **34 de los 34 de pagos** y **104 requisitos citados** por 151
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 14 de 14 · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
-| 2 | Sesiones | por hacer |
-| 3 | Seguridad transversal | por hacer |
+| 2 | Sesiones | `SES-001`–`SES-010` y `SES-012`, con 50 000 pasos al azar contra un modelo |
+| 3 | Seguridad transversal | CSRF, `SEG-015`–`SEG-019`; faltan cabeceras, CORS, límite de peticiones y saneado |
 | 4 | Observabilidad | por hacer |
-| 5 | Middleware, manejo de fallos y el resto del ruteo | por hacer |
+| 5 | Manejo de fallos y el resto del ruteo | por hacer; los medios ya están |
 | 6 | HTTP/2 | por hacer |
 
 ## Su propio servidor
@@ -163,10 +163,8 @@ se entrega sin guardarla y la repetición da 409. Las rutas de `.Aviso()` no pas
 `.Idempotente()`: lo decide la ruta resuelta, así que un `PATCH` en el mismo camino que un aviso sí
 pasa por `.Idempotente()` y por el tope de cuerpo de siempre.
 
-**La identidad es `Authorization`.** C# todavía no tiene sesiones, así que no hay cookie de sesión ni
-principal que sumar, y las demás cookies no cuentan: una cookie de un balanceador que cambia entre
-un intento y su reintento no los vuelve dos cobros. Cuando lleguen las sesiones, la identidad será
-`Authorization`, el valor de la cookie de sesión y el principal autenticado.
+**La identidad es `Authorization` y la cookie de sesión.** Las demás cookies no cuentan: la de un
+balanceador que cambia entre un intento y su reintento no los vuelve dos cobros.
 
 `IAlmacenIdempotente` tiene tres operaciones y una propiedad:
 
@@ -181,8 +179,40 @@ Con la ficha, una acción que termina tarde no pisa la reserva de otra petición
 falla al reservar, la respuesta es 503 sin ejecutar la acción; si falla al guardar, la respuesta de
 la acción llega igual y el fallo se anota en el log.
 
-`pagos.py` da 32 vectores y 2 no aplican contra `Conforme`: `PAG-023` con cookies partidas y
-`PAG-024` con el 403 de CSRF usan `/pagos/protegido`, que necesita sesiones y CSRF.
+`pagos.py` da 34 de 34 contra `Conforme`.
+
+## Sesiones y CSRF
+
+```csharp
+new Servidor()
+    .Csrf("/api/publica")
+    .Get("/token", p => p.TokenCsrf())
+    .Post("/entrar", p =>
+    {
+        var s = p.Sesion();
+        s.Rotar();
+        s.Poner("usuario", "ana");
+        return "dentro";
+    })
+    .Get("/quien", p => p.Sesion().Leer("usuario"))
+    .Escuchar();
+```
+
+- `Sesion()` da la que trae la cookie o una nueva. Una nueva en la que no se escribe nada no se guarda
+  ni manda cookie.
+- Se guarda una vez, al final. Si la acción acaba en 5xx no se guarda nada, tampoco la rotación.
+  `Invalidar()` borra en el acto.
+- **Llama a `Rotar()` al iniciar sesión**, para que una cookie plantada antes del login no sirva después.
+  Rotar también descarta el token CSRF.
+- En memoria caben 100 000 sesiones de 30 minutos de inactividad; `new SesionesEnMemoria(plazo, maximo)`
+  lo cambia y `.Sesiones(almacen)` acepta uno compartido con `IAlmacenSesiones`. Cambiar una sesión
+  borrada no debe revivirla.
+- Con `.Csrf(...)`, escribir sin el token de la sesión es un 403. Va en `X-CSRF-Token` o en el campo
+  `_csrf` de un formulario. Las exenciones casan por segmentos enteros.
+- La cookie no lleva `Secure`, porque el servidor no habla TLS: detrás de un proxy con TLS, un medio puede
+  poner `p.Segura = true`.
+- `.Usar(async (p, siguiente) => …)` envuelve toda petición, también los 404.
+- `SES-011` y `SES-013` no aplican: el primero no se ve desde fuera y no hay tabla que nombrar.
 
 ## Pruebas, banco y ataques
 
@@ -231,8 +261,8 @@ valiendo y la consulta no cuenta: `/x?a=//b` es 200.
 ## Lo que falta
 
 - HTTP/2, y con él los ocho ataques de HTTP/2 Bomb y h2spec.
-- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`).
+- El resto de la seguridad transversal y la observabilidad (`SEG`, `OBS`).
 - Del ruteo: conversión de variables a tipos (`RUT-014` a `RUT-016`), cabeceras vinculadas
-  (`RUT-018`), descargas con nombre (`RUT-022`), manejadores de error, middleware y manejador por
+  (`RUT-018`), descargas con nombre (`RUT-022`), manejadores de error y manejador por
   defecto (`RUT-027` a `RUT-031`) y el contenedor de dependencias.
 - TLS, y un paquete en NuGet.

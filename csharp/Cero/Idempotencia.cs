@@ -108,7 +108,7 @@ sealed class Idempotencia(IAlmacenIdempotente almacen)
             clave = clave[1..^1];
         if (clave.Length is 0 or > 255 || !clave.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':'))
             return Respuesta.Texto("Idempotency-Key inválida", 400);
-        var llave = Resumen(peticion.Cabecera("authorization") ?? "") + ":" + clave;
+        var llave = Resumen(peticion.Cabecera("authorization") ?? "", Sesion.IdDe(peticion.Todas("cookie")) ?? "") + ":" + clave;
         var huella = Resumen(peticion.Verbo, peticion.Camino, peticion.Consulta, Convert.ToHexString(SHA256.HashData(peticion.Cuerpo)));
         Reserva reserva;
         try

@@ -12,6 +12,14 @@ var servidor = new Servidor()
     .Get("/descarga", _ => new byte[32 << 20])
     .Get("/rut/a/{x}", c => "x=" + c.Variable("x"))
     .Get("/falla/excepcion", _ => throw new InvalidOperationException("SECRETO-7f3"))
+    .Usar((c, siguiente) =>
+    {
+        if (c.Camino == "/pagos/protegido")
+            c.TokenCsrf();
+        return siguiente();
+    })
+    .Csrf("/eco", "/cabecera", "/pagos/cobro")
+    .Post("/pagos/protegido", _ => "protegido")
     .Aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", async c =>
     {
         var evento = c.Json();

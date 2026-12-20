@@ -28,6 +28,30 @@ public sealed class Peticion
     public byte[] Cuerpo { get; internal set; }
     internal IReadOnlyDictionary<string, string> Variables { get; set; } = new Dictionary<string, string>();
     internal string Ruta { get; set; } = "";
+    public bool Segura { get; set; }
+    internal IAlmacenSesiones? Sesiones { get; set; }
+    internal Sesion? Abierta { get; set; }
+
+    public Sesion Sesion() => SesionAbierta() ?? (Abierta = new Sesion(Sesiones!, null, []));
+
+    public string TokenCsrf()
+    {
+        var sesion = Sesion();
+        if (sesion.Leer(Cero.Sesion.Csrf) is { } token)
+            return token;
+        token = Cero.Sesion.Identificador();
+        sesion.Poner(Cero.Sesion.Csrf, token);
+        return token;
+    }
+
+    internal Sesion? SesionAbierta()
+    {
+        if (Sesiones is null)
+            throw new InvalidOperationException("esta petición no tiene sesiones: un aviso no las usa");
+        if (Abierta is null && Cero.Sesion.IdDe(Todas("cookie")) is { } id && Sesiones.Abrir(id) is { } datos)
+            Abierta = new Sesion(Sesiones, id, datos);
+        return Abierta;
+    }
 
     public IEnumerable<string> Todas(string nombre)
     {

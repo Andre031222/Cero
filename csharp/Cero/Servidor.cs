@@ -15,7 +15,10 @@ public sealed class Servidor : IDisposable
     static readonly byte[] Continuar = "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray();
 
     readonly Router router = new();
+    readonly List<Func<Peticion, Func<Task<Respuesta>>, Task<Respuesta>>> medios = [];
     Idempotencia? idempotencia;
+    IAlmacenSesiones sesiones = new SesionesEnMemoria();
+    Csrf? csrf;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -68,6 +71,24 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
+    public Servidor Sesiones(IAlmacenSesiones almacen)
+    {
+        sesiones = almacen;
+        return this;
+    }
+
+    public Servidor Csrf(params string[] exentas)
+    {
+        csrf = new Csrf(exentas);
+        return this;
+    }
+
+    public Servidor Usar(Func<Peticion, Func<Task<Respuesta>>, Task<Respuesta>> medio)
+    {
+        medios.Add(medio);
+        return this;
+    }
+
     public Servidor Direccion(string ip)
     {
         direccion = IPAddress.Parse(ip).ToString();
@@ -115,6 +136,28 @@ public sealed class Servidor : IDisposable
             return Respuesta.Vacia(200).Con("Allow", string.Join(", ", Http1.Metodos));
         if (!peticion.Camino.StartsWith('/') || peticion.Camino.Contains("//"))
             return Respuesta.Texto("camino mal formado", 400);
+        (peticion.Sesiones, peticion.Abierta) = (sesiones, null);
+        var respuesta = await Ejecutar(peticion, async _ => await Encadenar(0, peticion, resultado));
+        if (peticion.Abierta is not { } sesion || respuesta.Estado >= 500)
+            return respuesta;
+        try
+        {
+            return sesion.Guardar(peticion.Segura) is { } galleta
+                ? respuesta with { Cabeceras = [.. respuesta.Cabeceras, ("Set-Cookie", galleta)] }
+                : respuesta;
+        }
+        catch (Exception fallo)
+        {
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: no se pudo guardar la sesión: {fallo.Message}");
+            return Respuesta.Texto("error interno", 500);
+        }
+    }
+
+    Task<Respuesta> Encadenar(int i, Peticion peticion, Resultado resultado) =>
+        i < medios.Count ? medios[i](peticion, () => Encadenar(i + 1, peticion, resultado)) : Despachar(peticion, resultado);
+
+    async Task<Respuesta> Despachar(Peticion peticion, Resultado resultado)
+    {
         if (resultado is NoEncontrado)
             return Respuesta.Texto("no encontrado", 404);
         if (resultado is NoPermitido noPermitido)
@@ -122,6 +165,10 @@ public sealed class Servidor : IDisposable
         var resuelto = (Resuelto)resultado;
         peticion.Variables = resuelto.Variables;
         peticion.Ruta = resuelto.Patron;
+        if (resuelto.Aviso)
+            (peticion.Sesiones, peticion.Abierta) = (null, null);
+        else if (csrf?.Admite(peticion) is false)
+            return Respuesta.Texto("token CSRF ausente o inválido", 403);
         if (idempotencia is not null && !resuelto.Aviso && Idempotencia.Aplica(peticion))
             return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
         return await Ejecutar(peticion, resuelto.Accion);
