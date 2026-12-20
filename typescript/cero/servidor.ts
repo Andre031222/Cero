@@ -2,7 +2,7 @@ import { createServer, type AddressInfo, type Server, type Socket } from "node:n
 import { Agotado, Rechazo } from "./errores.ts"
 import { Lector, ahora } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
-import { Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
+import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
 import { TOPE_AVISO, aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
@@ -173,16 +173,19 @@ export class Servidor {
       return texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
     }
     peticion.variables = resuelta.variables
-    try {
-      if (this.almacen && resuelta.topeAviso === undefined) {
-        return await idempotencia(this.almacen, peticion, resuelta.accion, this.avisar)
+    const { accion, patron, topeAviso } = resuelta
+    const { almacen } = this
+    const ejecutar = async (hacer: Accion) => {
+      try {
+        return comoRespuesta(await hacer(peticion))
+      } catch (fallo) {
+        if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)
+        this.avisar(`cero: ${peticion.verbo} ${patron} falló: ${fallo instanceof Imposible ? fallo.message : clase(fallo)}`)
+        return texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
       }
-      return comoRespuesta(await resuelta.accion(peticion))
-    } catch (fallo) {
-      if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)
-      this.avisar(`cero: ${peticion.verbo} ${resuelta.patron} falló: ${clase(fallo)}`)
-      return texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
     }
+    if (!almacen || topeAviso !== undefined) return ejecutar(accion)
+    return ejecutar(() => idempotencia(almacen, peticion, () => ejecutar(accion), this.avisar))
   }
 
   escuchar(puerto = puertoDelEntorno()): Promise<number> {
@@ -295,15 +298,7 @@ export class Servidor {
     }
     const seguir = peticion.persistente() && !(this.parando && !lector.quedan())
     const modo = !seguir ? "close" : peticion.version === "HTTP/1.0" ? "keep-alive" : undefined
-    let datos: Buffer[]
-    try {
-      datos = serializar(respuesta, peticion.verbo === "HEAD", modo)
-    } catch (fallo) {
-      this.avisar(`cero: ${peticion.verbo}: respuesta imposible de enviar: ${(fallo as Error).message}`)
-      await cortar(socket, texto("error interno", 500), espera)
-      return false
-    }
-    await escribir(socket, datos, espera)
+    await escribir(socket, serializar(respuesta, peticion.verbo === "HEAD", modo), espera)
     lector.ociosa = !lector.quedan()
     return seguir && !(this.parando && lector.ociosa)
   }

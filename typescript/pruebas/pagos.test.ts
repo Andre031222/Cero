@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto"
 import { test } from "node:test"
 import { Memoria, RETENCION, TOPE_GUARDADA } from "../cero/pagos.ts"
 import { Peticion } from "../cero/peticion.ts"
-import { Rechazo, Respuesta, servidor, type Almacen } from "../cero/indice.ts"
+import { Rechazo, Respuesta, redirigir, servidor, type Almacen } from "../cero/indice.ts"
 import { arrancar, conectar, leerRespuesta } from "./ayuda.ts"
 
 const SECRETO = "secreto-de-prueba-largo"
@@ -124,11 +124,9 @@ function conCobro() {
     const pedido = JSON.parse(p.cuerpo.toString() || "{}")
     if (pedido.falla) throw new Error("falla")
     if (pedido.rechazo) throw new Rechazo(400, "no")
-    if (pedido.ciclo) {
-      const ciclo: Record<string, unknown> = {}
-      ciclo["a"] = ciclo
-      return ciclo
-    }
+    if (pedido.estadoRaro) throw new Rechazo(700, "no")
+    if (pedido.caida) return new Respuesta(503, [["Retry-After", "5"]])
+    if (pedido.desvio) return redirigir("/recibo", 303)
     if (pedido.galleta) return new Respuesta(200, [["Set-Cookie", "s=1"]])
     return { cobro: cuenta.veces }
   }).get("/cobro", () => "ok")
@@ -192,13 +190,18 @@ test("PAG-023 otra Authorization es otra operación", async () => {
   assert.equal(cuenta.veces, 3)
 })
 
-test("PAG-024 un 5xx libera la clave y un 4xx de la acción la gasta", async () => {
+test("PAG-024 lo que dio la acción se guarda y se repite, también un fallo, un 4xx y un 5xx devuelto", async () => {
   const { cuenta, cobrar } = conCobro()
-  assert.equal((await cobrar('{"falla":true}', [clave("f")])).estado, 500)
-  assert.equal((await cobrar('{"falla":true}', [clave("f")])).estado, 500)
-  assert.equal((await cobrar('{"rechazo":true}', [clave("r")])).estado, 400)
-  assert.deepEqual((await cobrar('{"rechazo":true}', [clave("r")])).cabeceras.at(-1), ["Idempotent-Replayed", "true"])
-  assert.equal(cuenta.veces, 3)
+  const casos = { falla: 500, rechazo: 400, caida: 503, estadoRaro: 500, desvio: 303 }
+  for (const [caso, estado] of Object.entries(casos)) {
+    const primera = await cobrar(`{"${caso}":true}`, [clave(caso)])
+    const segunda = await cobrar(`{"${caso}":true}`, [clave(caso)])
+    assert.equal(primera.estado, estado, caso)
+    assert.equal(segunda.estado, estado, caso)
+    assert.deepEqual(segunda.cuerpo, primera.cuerpo)
+    assert.deepEqual(segunda.cabeceras, [...primera.cabeceras, ["Idempotent-Replayed", "true"]])
+  }
+  assert.equal(cuenta.veces, 5)
 })
 
 test("PAG-025 PAG-026 PAG-027 el almacén vence, se puede cambiar y lleno responde 503", async () => {
@@ -221,20 +224,48 @@ test("PAG-025 PAG-026 PAG-027 el almacén vence, se puede cambiar y lleno respon
   assert.equal(justa.reservar("b", "h"), "lleno")
 })
 
-test("PAG-030 una respuesta de más de 1 MiB se entrega y no se guarda", async () => {
+test("PAG-030 una respuesta de más de 64 KiB, cabeceras incluidas, se entrega y no se guarda", async () => {
   const avisos: string[] = []
-  const app = servidor().idempotente().post("/c", () => Buffer.alloc(TOPE_GUARDADA + 1))
+  assert.equal(TOPE_GUARDADA, 65536)
+  const app = servidor().idempotente().post("/c", (p) => new Respuesta(200, [["A", "bcd"]], Buffer.alloc(Number(p.cuerpo))))
   app.avisar = (mensaje) => avisos.push(mensaje)
-  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).cuerpo.length, TOPE_GUARDADA + 1)
-  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).estado, 409)
+  for (const [largo, repetida] of [[65532, 200], [65533, 409]] as const) {
+    const enviar = () => app.responder(pedir("POST", "/c", [clave(`k${largo}`)], String(largo)))
+    assert.equal((await enviar()).cuerpo.length, largo)
+    assert.equal((await enviar()).estado, repetida)
+  }
   assert.equal(avisos.length, 1)
 })
 
-test("PAG-031 si la respuesta no se puede formar, 500 y después 409", async () => {
-  const { cuenta, cobrar } = conCobro()
-  assert.equal((await cobrar('{"ciclo":true}', [clave("c")])).estado, 500)
-  assert.equal((await cobrar('{"ciclo":true}', [clave("c")])).estado, 409)
-  assert.equal(cuenta.veces, 1)
+test("PAG-031 una respuesta imposible de formar es un 500 que se guarda y se repite", async () => {
+  const ciclo: Record<string, unknown> = {}
+  ciclo["a"] = ciclo
+  for (const valor of [ciclo, new Respuesta(700), new Respuesta(200, [["mal nombre", "x"]])]) {
+    let veces = 0
+    const avisos: string[] = []
+    const app = servidor().idempotente().post("/c", () => {
+      veces++
+      return valor
+    })
+    app.avisar = (mensaje) => avisos.push(mensaje)
+    const primera = await app.responder(pedir("POST", "/c", [clave("k")]))
+    const segunda = await app.responder(pedir("POST", "/c", [clave("k")]))
+    assert.deepEqual([primera.estado, segunda.estado, veces, avisos.length], [500, 500, 1, 1])
+    assert.deepEqual(segunda.cuerpo, primera.cuerpo)
+    assert.deepEqual(segunda.cabeceras.at(-1), ["Idempotent-Replayed", "true"])
+  }
+})
+
+test("PAG-013 un aviso con una respuesta imposible no queda visto", async () => {
+  let veces = 0
+  const app = servidor().aviso("/aviso", SECRETO, () => {
+    veces++
+    return new Respuesta(200, [["mal nombre", "x"]])
+  })
+  app.avisar = () => {}
+  const firma = firmar("{}")
+  for (let i = 0; i < 2; i++) assert.equal((await avisar(app, "{}", firma)).estado, 500)
+  assert.equal(veces, 2)
 })
 
 test("PAG-032 un aviso no pasa por idempotente(), tampoco con variables", async () => {
@@ -273,15 +304,11 @@ test("PAG-026 la marca en curso no caduca mientras la acción corre, aunque pase
   assert.equal(veces, 1)
 })
 
-test("PAG-026 guardar o liberar solo tocan la reserva propia", async () => {
+test("PAG-026 guardar solo toca la reserva propia", () => {
   const memoria = new Memoria()
   const primera = memoria.reservar("k", "h")
   assert.ok(primera !== "lleno" && "ficha" in primera)
-  memoria.liberar("k", primera.ficha)
-  const segunda = memoria.reservar("k", "h")
-  assert.ok(segunda !== "lleno" && "ficha" in segunda)
-  memoria.liberar("k", primera.ficha)
-  memoria.guardar("k", primera.ficha, "h", new Respuesta(201))
+  memoria.guardar("k", "ajena", "h", new Respuesta(201))
   const ahora = memoria.reservar("k", "h")
   assert.ok(ahora !== "lleno" && "guardada" in ahora && ahora.guardada === "en curso")
 })
@@ -291,7 +318,6 @@ test("PAG-026 un almacén asíncrono mantiene la acción única", async () => {
   const lento: Almacen = {
     reservar: async (c, h) => memoria.reservar(c, h),
     guardar: async (c, f, h, r) => memoria.guardar(c, f, h, r),
-    liberar: async (c, f) => memoria.liberar(c, f),
   }
   let veces = 0
   const app = servidor().idempotente(lento).post("/c", async () => {
@@ -313,7 +339,6 @@ test("PAG-026 un almacén compartido renueva su arriendo mientras la acción cor
     reservar: (c, h) => memoria.reservar(c, h),
     renovar: () => { renovadas++ },
     guardar: (c, f, h, r) => memoria.guardar(c, f, h, r),
-    liberar: (c, f) => memoria.liberar(c, f),
   }
   const app = servidor().idempotente(compartido).post("/c", () => dormir(130).then(() => "ok"))
   await app.responder(pedir("POST", "/c", [clave("k")]))
@@ -334,38 +359,26 @@ test("PAG-023 dos Authorization con clave: 400 sin ejecutar", async () => {
   assert.equal(cuenta.veces, 0)
 })
 
-test("PAG-027 cien acciones en curso caben en el almacén por omisión", async () => {
+test("PAG-027 cuatro mil acciones en curso caben en el almacén por omisión", async () => {
   const app = servidor().idempotente().post("/c", () => dormir(20).then(() => "ok"))
-  const estados = await Promise.all(Array.from({ length: 100 }, (_, i) => app.responder(pedir("POST", "/c", [clave(`e${i}`)]))))
+  const estados = await Promise.all(Array.from({ length: 4000 }, (_, i) => app.responder(pedir("POST", "/c", [clave(`e${i}`)]))))
   assert.ok(estados.every((r) => r.estado === 200))
 })
 
 test("PAG-027 si el almacén falla antes de la acción, 503; después, la respuesta sale igual", async () => {
-  const roto: Almacen = { reservar: () => { throw new Error("caído") }, guardar: () => {}, liberar: () => {} }
+  const roto: Almacen = { reservar: () => { throw new Error("caído") }, guardar: () => {} }
   let veces = 0
   const antes = servidor().idempotente(roto).post("/c", () => ++veces)
   antes.avisar = () => {}
   assert.equal((await antes.responder(pedir("POST", "/c", [clave("k")]))).estado, 503)
   assert.equal(veces, 0)
   const memoria = new Memoria()
-  const tarde: Almacen = { reservar: (c, h) => memoria.reservar(c, h), guardar: () => { throw new Error("caído") }, liberar: () => {} }
+  const tarde: Almacen = { reservar: (c, h) => memoria.reservar(c, h), guardar: () => { throw new Error("caído") } }
   const avisos: string[] = []
   const despues = servidor().idempotente(tarde).post("/c", () => "ok")
   despues.avisar = (m) => avisos.push(m)
   assert.equal((await despues.responder(pedir("POST", "/c", [clave("k")]))).estado, 200)
   assert.equal(avisos.length, 1)
-})
-
-test("PAG-031 un estado imposible es un fallo de forma: 500 y después 409", async () => {
-  let veces = 0
-  const app = servidor().idempotente().post("/c", () => {
-    veces++
-    return new Respuesta(700)
-  })
-  app.avisar = () => {}
-  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).estado, 500)
-  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).estado, 409)
-  assert.equal(veces, 1)
 })
 
 test("PAG-032 un PATCH en el patrón de un aviso pasa por idempotente()", async () => {
