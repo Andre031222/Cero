@@ -500,8 +500,8 @@ jobs:
           N=$(grep -rhoiE --include='*.cs' '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' Pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 125 ]; then
-            echo "::error::Las pruebas de C# citan $N requisitos; eran 125."
+          if [ "$N" -lt 127 ]; then
+            echo "::error::Las pruebas de C# citan $N requisitos; eran 127."
             exit 1
           fi
 
