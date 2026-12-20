@@ -462,7 +462,16 @@ public sealed class Servidor : IDisposable
         {
             socket.NoDelay = true;
             var conexion = new Conexion(socket, espera);
-            while (await conexion.Asomar(inactividad, apagado.Token) && await Una(conexion))
+            if (!await conexion.Asomar(inactividad, apagado.Token))
+                return;
+            conexion.Plazo(plazoCabecera);
+            if (await conexion.EsPreambulo(Http2.Preambulo))
+            {
+                await Http2.Atender(this, socket, conexion.Cliente, conexion.Resto(), null, null, true,
+                    espera, plazoCabecera, plazoCuerpo, inactividad, limiteCuerpo, cabeceras, apagado.Token);
+                return;
+            }
+            while (await Una(conexion) && await conexion.Asomar(inactividad, apagado.Token))
             {
             }
         }
@@ -516,6 +525,12 @@ public sealed class Servidor : IDisposable
             return false;
         }
 
+        if (Http2.Ascenso(peticion) is { } ajustesH2)
+        {
+            await Http2.Atender(this, conexion.Socket, conexion.Cliente, conexion.Resto(), peticion, ajustesH2, false,
+                espera, plazoCabecera, plazoCuerpo, inactividad, limiteCuerpo, cabeceras, apagado.Token);
+            return false;
+        }
         var respuesta = await Responder(peticion, resultado);
         var seguir = Persistente(peticion) && (!apagado.IsCancellationRequested || conexion.Pendiente);
         var modo = !seguir ? "close" : peticion.Version == "HTTP/1.0" ? "keep-alive" : null;

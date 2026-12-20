@@ -14,6 +14,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
     int inicio, fin;
     long limite = long.MaxValue;
 
+    public Socket Socket => socket;
     public string Cliente { get; } = (socket.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
 
     public void Plazo(TimeSpan duracion) => limite = Environment.TickCount64 + (long)duracion.TotalMilliseconds;
@@ -94,6 +95,29 @@ sealed class Conexion(Socket socket, TimeSpan espera)
     }
 
     public bool Pendiente => fin > inicio || socket.Available > 0;
+
+    public ReadOnlyMemory<byte> Resto()
+    {
+        var datos = buffer.AsMemory(inicio, fin - inicio).ToArray();
+        inicio = fin = 0;
+        return datos;
+    }
+
+    public async ValueTask<bool> EsPreambulo(ReadOnlyMemory<byte> preambulo)
+    {
+        var n = 0;
+        while (n < preambulo.Length)
+        {
+            if (fin - inicio <= n && await Rellenar(espera) == 0)
+                return false;
+            var comparar = Math.Min(fin - inicio, preambulo.Length);
+            if (!buffer.AsSpan(inicio, comparar).SequenceEqual(preambulo.Span[..comparar]))
+                return false;
+            n = comparar;
+        }
+        inicio += preambulo.Length;
+        return true;
+    }
 
     public async ValueTask<bool> Asomar(TimeSpan inactividad, CancellationToken apagado)
     {

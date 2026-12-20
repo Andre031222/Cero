@@ -4,9 +4,8 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad, CORS, saneado, validación, manejadores de error, variables con tipo, métricas, registro y salud. **27 de 27
-vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los nueve de HTTP/2 no aplican
-todavía), **34 de los 34 de pagos**, **3 de 3 en `limite.py`**, **6 de 6 en `cabeceras.py`**, **6 de 6 en `cors.py`** y **154 requisitos citados** por 201
+**Estado: en marcha.** HTTP/1.1, HTTP/2, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad, CORS, saneado, validación, manejadores de error, variables con tipo, métricas, registro y salud. **27 de 27
+vectores del banco**, **23 de 23 ataques** (HTTP/1.1 y HTTP/2), **145 de 146 en `h2spec`** (solo `3.5.2`), **34 de los 34 de pagos**, **3 de 3 en `limite.py`**, **6 de 6 en `cabeceras.py`**, **6 de 6 en `cors.py`** y **154 requisitos citados** por 201
 pruebas.
 
 | Hito | Qué cubre | Estado |

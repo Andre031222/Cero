@@ -4,7 +4,7 @@ using Cero;
 var avisos = 0;
 var cobros = 0;
 var servidor = new Servidor()
-    .Get("/", _ => "ok")
+    .Get("/", _ => "cero, conforme\n")
     .Get("/eco", c => c.Cuerpo)
     .Post("/eco", c => c.Cuerpo)
     .Post("/cabecera", c => Respuesta.Texto("ok").Con("X-Valor", c.Texto()))

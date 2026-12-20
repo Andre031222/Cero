@@ -22,7 +22,7 @@ static class Http1
     static bool EsVersion(string texto) =>
         texto.Length == 8 && texto.StartsWith("HTTP/") && char.IsAsciiDigit(texto[5]) && texto[6] == '.' && char.IsAsciiDigit(texto[7]);
 
-    static (string Destino, string? Autoridad) Destino(string verbo, string destino)
+    internal static (string Destino, string? Autoridad) Destino(string verbo, string destino)
     {
         if (destino == "*")
             return verbo == "OPTIONS" ? (destino, null) : throw new Rechazo(400, "el destino * solo vale para OPTIONS");
