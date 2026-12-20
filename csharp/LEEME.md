@@ -62,7 +62,7 @@ esto.
 
 El tope de conexiones nunca pasa de lo que el sistema deja abrir: al arrancar, Cero lee el límite de
 descriptores del proceso (`ulimit -n`) y, si el tope configurado más los 16 rechazos y una reserva de
-64 no caben, lo baja y lo dice por la salida de errores. Así, con `ulimit -n 256`, atiende 176
+128 no caben, lo baja y lo dice por la salida de errores. Así, con `ulimit -n 256`, atiende 112
 conexiones y no se queda sin descriptores para el runtime. HTTP/1.0 con `Transfer-Encoding` se
 responde y se cierra, como pide RFC 9112 §6.1 (`HTTP-029`), y `close` entre los tokens de `Connection`
 cierra siempre, aunque también esté `keep-alive` (`HTTP-028`). El `Host`, y la autoridad de un destino en
