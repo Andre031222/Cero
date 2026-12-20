@@ -428,12 +428,14 @@ final class PagosTests {
 
         compartido();
 
-        var porOmision = Idempotencia.enMemoria();
+        var porOmision = Idempotencia.enMemoria(100_000, IdempotenciaEnMemoria.tope(4L << 30));
         for (int i = 0; i < 4_000; i++) {
             porOmision.reservar("k".repeat(64) + i, "h".repeat(200), "f");
         }
         Check.equal("PAG-027: por omisión caben 4000 claves en curso, cada una con sus 64 KiB",
                 porOmision.reservar("k".repeat(64) + 3_999, "h", "f").estado(), Idempotencia.Guardada.EN_CURSO);
+        Check.equal("PAG-027: con -Xmx64m el almacén se queda en la cuarta parte",
+                IdempotenciaEnMemoria.tope(64L << 20), 16L << 20);
         Check.equal("PAG-027: los octetos cuentan el nombre y el valor de la cabecera",
                 new Idempotencia.Guardada("h", 200, Map.of("Content-Type", "text/plain"), new byte[3]).octetos(),
                 (long) ("Content-Type".length() + "text/plain".length() + 3));

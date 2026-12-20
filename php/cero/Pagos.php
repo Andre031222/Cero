@@ -217,8 +217,12 @@ final class MemoriaDeClaves implements Claves
     private int $turno = 0;
     private float $barrido = 0;
 
-    public function __construct(private readonly int $maximo = 100000, private readonly int $tope = 256 << 20)
+    private readonly int $tope;
+
+    public function __construct(private readonly int $maximo = 100000, ?int $tope = null)
     {
+        $limite = octetos((string) ini_get('memory_limit'));
+        $this->tope = $tope ??= min(256 << 20, $limite > 0 ? intdiv($limite, 4) : PHP_INT_MAX);
         positivos(['maximo' => $maximo, 'tope' => $tope], ' de las claves de idempotencia');
     }
 

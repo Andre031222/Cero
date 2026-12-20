@@ -532,7 +532,7 @@ function prueba_pag_026_un_tardio_no_toca_la_reserva_de_otro(): void
 
 function prueba_pag_027_caben_4000_en_vuelo_y_lo_guardado_cuenta_con_cabeceras(): void
 {
-    $memoria = new MemoriaDeClaves();
+    $memoria = new MemoriaDeClaves(tope: 256 << 20);
     for ($i = 0; $i < 4000; $i++) {
         cierto(is_string($memoria->tomar("k$i", 'h', 1.0)), "PAG-027: $i en vuelo");
     }
@@ -545,6 +545,20 @@ function prueba_pag_027_caben_4000_en_vuelo_y_lo_guardado_cuenta_con_cabeceras()
     $memoria->guardar('a', $memoria->tomar('a', 'h', 1.0), [200, [['X-Grande', str_repeat('x', 64000)]], ''], 1.0 + VIGENCIA);
     $memoria->guardar('b', $memoria->tomar('b', 'h', 1.0), [200, [], 'corta'], 1.0 + VIGENCIA);
     lanza(Rechazo::class, fn() => $memoria->tomar('c', 'h', 1.0), 'PAG-027: las cabeceras guardadas cuentan');
+}
+
+function prueba_pag_027_por_omision_el_almacen_no_pasa_de_un_cuarto_de_memory_limit(): void
+{
+    $antes = ini_set('memory_limit', '1G');
+    foreach (['256M' => 1008, '-1' => 4032] as $limite => $caben) {
+        ini_set('memory_limit', (string) $limite);
+        $memoria = new MemoriaDeClaves();
+        for ($i = 0; $i < $caben; $i++) {
+            $memoria->tomar("k$i", 'h', 1.0);
+        }
+        lanza(Rechazo::class, fn() => $memoria->tomar('una más', 'h', 1.0), "PAG-027: con memory_limit $limite caben $caben");
+    }
+    ini_set('memory_limit', $antes);
 }
 
 function prueba_pag_021_la_huella_no_confunde_camino_y_consulta(): void

@@ -262,7 +262,7 @@ impl Operaciones for Memoria {
                 None => Reserva::EnCurso,
             });
         }
-        if self.lleno(&estado) && estado.purgado.elapsed() >= PURGA {
+        if estado.purgado.elapsed() >= PURGA {
             estado.purgado = Instant::now();
             let vencidas: Vec<String> =
                 estado.entradas.iter().filter(|(_, e)| self.vencida(e)).map(|(k, _)| k.clone()).collect();

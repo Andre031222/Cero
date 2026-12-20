@@ -86,7 +86,8 @@ Sin `Authorization` y sin sesión, todos los clientes son la misma identidad: co
 
 Caben unos 4000 cobros en curso a la vez: cada uno aparta 64 KiB de los 256 MiB del almacén, que es
 una cuenta y no memoria reservada. Antes manda el tope de conexiones del servidor, que en Go, C#,
-TypeScript, Python y PHP es de 256 por omisión: para más, se sube ahí.
+TypeScript, Python y PHP es de 256 por omisión: para más, se sube ahí. En Java y PHP el almacén usa
+como mucho la cuarta parte de `-Xmx` o de `memory_limit`: con 64 MB son 16 MiB, unos 250 cobros.
 
 Lo guardado dura 24 h. Por omisión vive en memoria, así que con más de una instancia hay que
 darle el mismo almacén compartido que a las sesiones.

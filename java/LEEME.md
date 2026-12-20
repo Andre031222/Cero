@@ -62,7 +62,7 @@ Cero.app()
   reciben la misma `ficha` y solo deben actuar si la entrada sigue siendo de ella. En uno compartido
   la marca debe durar `concesionMillis()` (30 s, se puede redefinir): Cero llama a `renovar` cada
   mitad de ese tiempo mientras la acción corre.
-- **El de memoria**, `Idempotencia.enMemoria()`, admite 100 000 claves y 256 MiB. La marca en curso
+- **El de memoria**, `Idempotencia.enMemoria()`, admite 100 000 claves y la cuarta parte del montón, hasta 256 MiB. La marca en curso
   no vence: vive hasta que la acción termina, aunque pase `handlerTimeoutMillis`. Cada clave en
   curso aparta 64 KiB, así que caben unos 4000 cobros a la vez. Lleno, una clave nueva es 503 con
   `Retry-After: 60` antes de la acción, y nunca olvida una clave que todavía vale.

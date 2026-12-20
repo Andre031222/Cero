@@ -10,6 +10,8 @@ final class IdempotenciaEnMemoria implements Idempotencia {
     private record Entrada(Guardada guardada, String ficha, long vence) {
     }
 
+    private static final int FILA = 512;
+
     private final int maxEntradas;
     private final long maxOctetos;
     private final Map<String, Entrada> entradas = new HashMap<>();
@@ -26,6 +28,10 @@ final class IdempotenciaEnMemoria implements Idempotencia {
         this.retencionMillis = retencionMillis;
     }
 
+    static long tope(long memoria) {
+        return Math.min(256L << 20, memoria / 4);
+    }
+
     @Override
     public synchronized Guardada reservar(String clave, String huella, String ficha) {
         long ahora = System.currentTimeMillis();
@@ -35,7 +41,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
         }
         quitar(clave);
         var enCurso = new Guardada(huella, Guardada.EN_CURSO);
-        if (ahora >= purga && (entradas.size() >= maxEntradas || octetos + peso(clave, enCurso) > maxOctetos)) {
+        if (ahora >= purga) {
             purga = ahora + 5_000;
             entradas.values().removeIf(entrada -> entrada.vence() <= ahora);
             recontar();
@@ -79,6 +85,6 @@ final class IdempotenciaEnMemoria implements Idempotencia {
 
     private static long peso(String clave, Guardada guardada) {
         long reserva = guardada.estado() == Guardada.EN_CURSO ? Idempotente.TOPE_RESPUESTA : 0;
-        return clave.length() + guardada.huella().length() + guardada.octetos() + reserva;
+        return FILA + clave.length() + guardada.huella().length() + guardada.octetos() + reserva;
     }
 }

@@ -1219,7 +1219,7 @@ anota un `AVISO` sin la clave.
 
 | Almacén | Para qué |
 |---|---|
-| `MemoriaDeClaves(maximo: 100000, tope: 256 << 20)` | un proceso; cada clave en vuelo cuenta 64 KiB, sin reservar la memoria (caben unas 4000 a la vez); lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
+| `MemoriaDeClaves(maximo: 100000, tope: null)` | un proceso; sin `tope`, la cuarta parte de `memory_limit`, hasta 256 MiB; cada clave en vuelo cuenta 64 KiB, sin reservar la memoria (unas 500 a la vez con los 128 MB de siempre); lleno, 503 con `Retry-After` antes de la acción, sin olvidar claves vivas |
 | `TablaDeClaves($archivo, tabla: 'idempotencia')` | SQLite compartido entre procesos de una máquina; «en curso» se mira y se inserta dentro de un `BEGIN IMMEDIATE` |
 
 «En curso» no vence mientras viva el proceso que corre la acción, por lenta que sea. Una acción de PHP

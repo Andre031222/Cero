@@ -17,7 +17,7 @@ public interface Idempotencia {
     }
 
     static Idempotencia enMemoria() {
-        return enMemoria(100_000, 256L << 20);
+        return enMemoria(100_000, IdempotenciaEnMemoria.tope(Runtime.getRuntime().maxMemory()));
     }
 
     static Idempotencia enMemoria(int entradas, long octetos) {
