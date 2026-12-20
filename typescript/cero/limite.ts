@@ -89,11 +89,18 @@ function expandirIpv6(direccion: string): number[] {
 }
 
 export function conCabeceras(respuesta: Respuesta, extra: Cabeceras): Respuesta {
-  const faltan = extra.filter(([nombre]) => {
+  const lista: Cabeceras = respuesta.cabeceras.map(([n, v]) => [n, v])
+  let cambiado = false
+  for (const [nombre, valor] of extra) {
     const buscado = nombre.toLowerCase()
-    return !respuesta.cabeceras.some(([n]) => n.toLowerCase() === buscado)
-  })
-  return faltan.length === 0
-    ? respuesta
-    : new Respuesta(respuesta.estado, [...respuesta.cabeceras, ...faltan], respuesta.cuerpo)
+    const i = lista.findIndex(([n]) => n.toLowerCase() === buscado)
+    if (i < 0) {
+      lista.push([nombre, valor])
+      cambiado = true
+    } else if (buscado === "vary") {
+      lista[i] = [lista[i]![0], `${lista[i]![1]}, ${valor}`]
+      cambiado = true
+    }
+  }
+  return cambiado ? new Respuesta(respuesta.estado, lista, respuesta.cuerpo) : respuesta
 }

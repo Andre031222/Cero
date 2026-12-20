@@ -4,8 +4,8 @@ Octava implementación del contrato de [`spec/`](../spec), escrita contra los re
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones y cabeceras de seguridad. Pasa los 27 vectores del banco, los 14
-ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py` y los 6 de `cabeceras.py`, y sus pruebas citan 113 requisitos. Todavía no habla HTTP/2.
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad y CORS. Pasa los 27 vectores del banco, los 14
+ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py`, los 6 de `cabeceras.py` y los 6 de `cors.py`, y sus pruebas citan 120 requisitos. Todavía no habla HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
@@ -13,6 +13,7 @@ ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py` y los 6 de `cabeceras
 | 2 | Sesiones y CSRF | `SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-019`, con 50 000 pasos al azar contra un modelo |
 | 3 | Límite de peticiones | `SEG-020`–`SEG-022`, con 20 000 pasos al azar contra un modelo y 3 de 3 en `limite.py` |
 | 4 | Cabeceras de seguridad | `SEG-001`–`SEG-007`, con 2000 pasos al azar y 6 de 6 en `cabeceras.py` |
+| 5 | CORS | `SEG-008`–`SEG-014`, con 6 de 6 en `cors.py` |
 
 ## Cómo se usa
 
@@ -299,6 +300,16 @@ servidor()
   Si la acción pone una cabecera, gana la suya sin duplicarse ni mutar la respuesta. Pasa
   `spec/banco/cabeceras.py` (6 de 6).
 
+## CORS
+
+- `.cors(origenes, { credenciales, metodos, cabeceras, maxAge })` responde
+  `Access-Control-Allow-Origin` y `Vary: Origin` (combinado si ya existe `Vary`), deja pasar la
+  petición simple ajena sin permiso, rechaza el preflight ajeno o no admitido con 403 y atiende el
+  admitido con 204 (`SEG-008`–`SEG-014`).
+- El comodín `*` con `credenciales: true` lanza `RangeError`.
+- El servidor de conformidad activa CORS cuando existe `CERO_CORS=https://app.pe` y pasa
+  `spec/banco/cors.py` (6 de 6).
+
 ## Pruebas
 
 ```bash
@@ -306,6 +317,7 @@ node --test "pruebas/*.test.ts"
 python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts
 python3 ../spec/banco/limite.py node conforme.ts
 python3 ../spec/banco/cabeceras.py node conforme.ts
+python3 ../spec/banco/cors.py node conforme.ts
 node conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/pagos.py 127.0.0.1 8777
 ```
@@ -322,11 +334,12 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 113: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+Da 120: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
 `RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`;
 en `pruebas/sesiones.test.ts`, de `SES-001` a `SES-010`, `SES-012` y de `SEG-015` a `SEG-019`;
 en `pruebas/limite.test.ts`, de `SEG-020` a `SEG-022`;
-en `pruebas/cabeceras.test.ts`, de `SEG-001` a `SEG-007`.
+en `pruebas/cabeceras.test.ts`, de `SEG-001` a `SEG-007`;
+en `pruebas/cors.test.ts`, de `SEG-008` a `SEG-014`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,

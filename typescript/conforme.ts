@@ -72,4 +72,9 @@ if (textoCupo !== undefined) {
   servidor.limite(cupo, 60_000)
 }
 
+const textoCors = process.env["CERO_CORS"]
+if (textoCors) {
+  servidor.cors(textoCors.split(",").map((o) => o.trim()).filter(Boolean))
+}
+
 console.error(`cero escucha en 127.0.0.1:${await (puerto === undefined ? servidor.escuchar() : servidor.escuchar(Number(puerto)))}`)

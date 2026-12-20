@@ -549,8 +549,8 @@ jobs:
           N=$(grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas \
               | tr a-z_ A-Z- | sort -u | wc -l)
           echo "$N requisitos distintos"
-          if [ "$N" -lt 113 ]; then
-            echo "::error::Las pruebas de TypeScript citan $N requisitos; eran 113."
+          if [ "$N" -lt 120 ]; then
+            echo "::error::Las pruebas de TypeScript citan $N requisitos; eran 120."
             exit 1
           fi
 
@@ -567,6 +567,7 @@ jobs:
           python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts
           python3 ../spec/banco/limite.py node conforme.ts
           python3 ../spec/banco/cabeceras.py node conforme.ts
+          python3 ../spec/banco/cors.py node conforme.ts
 
       - name: Los pagos
         working-directory: typescript

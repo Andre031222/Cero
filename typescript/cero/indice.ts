@@ -1,4 +1,5 @@
 export { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
+export { Cors, type OpcionesCors } from "./cors.ts"
 export { Limitador } from "./limite.ts"
 export { Rechazo } from "./errores.ts"
 export { Peticion } from "./peticion.ts"

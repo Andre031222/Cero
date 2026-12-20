@@ -6,6 +6,7 @@ import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respue
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
 import { Csrf, Sesion, Sesiones, idDeGalleta, type AlmacenSesiones } from "./sesion.ts"
 import { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
+import { Cors, type OpcionesCors } from "./cors.ts"
 import { Limitador, conCabeceras } from "./limite.ts"
 import { TOPE_AVISO, aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
@@ -138,6 +139,7 @@ export class Servidor {
   private almacenSesiones: AlmacenSesiones = new Sesiones()
   private guardia: Csrf | undefined
   limitador: Limitador | undefined
+  private politicaCors: Cors | undefined
   private cabecerasSeg = new Cabeceras()
   private medios: Medio[] = []
   avisar = (mensaje: string) => console.error(mensaje)
@@ -185,6 +187,11 @@ export class Servidor {
     return this
   }
 
+  cors(origenes: string | string[], opciones?: OpcionesCors): this {
+    this.politicaCors = new Cors(origenes, opciones)
+    return this
+  }
+
   limite(cupo: number, ventanaMs: number): this {
     this.limitador = new Limitador(cupo, ventanaMs)
     return this
@@ -205,15 +212,25 @@ export class Servidor {
   }
 
   async responder(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
-    let respuesta: Respuesta
-    if (!this.limitador) {
-      respuesta = await this.contestar(peticion, resuelta)
-    } else {
-      const { admitida, cabeceras } = this.limitador.pedir(peticion.cliente)
-      respuesta = admitida ? await this.contestar(peticion, resuelta) : texto("demasiadas peticiones", 429)
-      respuesta = conCabeceras(respuesta, cabeceras)
+    const extra: [string, string][] = []
+    let corte: Respuesta | undefined
+    if (this.limitador) {
+      const veredicto = this.limitador.pedir(peticion.cliente)
+      extra.push(...veredicto.cabeceras)
+      if (!veredicto.admitida) corte = texto("demasiadas peticiones", 429)
     }
-    return conCabeceras(respuesta, this.cabecerasSeg.para(peticion.segura))
+    if (this.politicaCors) {
+      const decision = this.politicaCors.decidir(
+        peticion.verbo,
+        peticion.cabecera("origin"),
+        peticion.cabecera("access-control-request-method"),
+        peticion.cabecera("access-control-request-headers"),
+      )
+      extra.push(...decision.cabeceras)
+      if (!corte && decision.estado !== undefined) corte = new Respuesta(decision.estado)
+    }
+    const respuesta = corte ?? (await this.contestar(peticion, resuelta))
+    return conCabeceras(conCabeceras(respuesta, extra), this.cabecerasSeg.para(peticion.segura))
   }
 
   private async contestar(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
