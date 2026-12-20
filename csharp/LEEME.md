@@ -4,16 +4,16 @@ Séptima implementación del contrato de [`spec/`](../spec), en C# sobre .NET 10
 escribe contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad y CORS. **27 de 27
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad, CORS y saneado. **27 de 27
 vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los nueve de HTTP/2 no aplican
-todavía), **34 de los 34 de pagos**, **3 de 3 en `limite.py`**, **6 de 6 en `cabeceras.py`**, **6 de 6 en `cors.py`** y **121 requisitos citados** por 184
+todavía), **34 de los 34 de pagos**, **3 de 3 en `limite.py`**, **6 de 6 en `cabeceras.py`**, **6 de 6 en `cors.py`** y **125 requisitos citados** por 189
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 14 de 14 · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012`, con 50 000 pasos al azar contra un modelo |
-| 3 | Seguridad transversal | Cabeceras, `SEG-001`–`SEG-007`; CORS, `SEG-008`–`SEG-014`; CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan saneado y validación |
+| 3 | Seguridad transversal | Cabeceras (`SEG-001`–`SEG-007`), CORS (`SEG-008`–`SEG-014`), CSRF (`SEG-015`–`SEG-019`), límite (`SEG-020`–`SEG-022`) y saneado (`SEG-023`–`SEG-026`); falta validación |
 | 4 | Observabilidad | por hacer |
 | 5 | Manejo de fallos y el resto del ruteo | por hacer; los medios ya están |
 | 6 | HTTP/2 | por hacer |
@@ -251,6 +251,15 @@ new Servidor()
 - El servidor de conformidad activa CORS cuando existe `CERO_CORS=https://app.pe` y pasa
   `spec/banco/cors.py` (6 de 6).
 
+## Saneado
+
+- `Saneado.Html(entrada)` aplica lista blanca de etiquetas y atributos, bloquea `javascript:` y
+  otros esquemas peligrosos (tras decodificar entidades), descarta el contenido de `script`, `style`,
+  `iframe` y similares, limita la profundidad a 100 y equilibra las etiquetas (`SEG-023`–`SEG-024`).
+- `Saneado.Texto(entrada)` quita toda etiqueta sin dejar contenido de `script` (`SEG-025`).
+- `Saneado.Nombre(entrada)` quita rutas y separadores de Unix y Windows, evita nombres vacíos y
+  protege los reservados de Windows (`SEG-026`).
+
 ## Pruebas, banco y ataques
 
 Las pruebas son un programa de consola con un ejecutor propio de unas 30 líneas: cada método público y
@@ -290,8 +299,8 @@ pruebas, con el guion bajo leído como guion.
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*.cs' Pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 121: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`,
-`RUT-038`, `SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-022` y `PAG-001`–`PAG-033`.
+Da 125: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`,
+`RUT-038`, `SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-026` y `PAG-001`–`PAG-033`.
 
 **Un camino sin barra inicial o con barras dobles es 400 (`RUT-038`).** `Responder` lo comprueba
 antes de buscar la ruta, así que `//admin` no llega a la acción de `/admin` ni esquiva la que mira
