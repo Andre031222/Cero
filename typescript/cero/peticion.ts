@@ -1,5 +1,6 @@
 import { Rechazo } from "./errores.ts"
 import { Acumulado, type Lector } from "./lector.ts"
+import type { Sesion } from "./sesion.ts"
 
 export const METODOS = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"]
 export const LIMITE_LINEA = 8192
@@ -45,6 +46,8 @@ export class Peticion {
   cabeceras: Cabeceras
   cuerpo: Buffer
   variables: Record<string, string> = {}
+  segura = false
+  abierta: Sesion | undefined
 
   constructor(verbo: string, destino: string, cabeceras: Cabeceras = [], cuerpo = VACIO, version = "HTTP/1.1") {
     const [camino, consulta] = partir(verbo, destino)
@@ -55,6 +58,11 @@ export class Peticion {
     this.version = version
     this.cabeceras = cabeceras.map(([nombre, valor]) => [nombre.toLowerCase(), valor])
     this.cuerpo = cuerpo
+  }
+
+  sesion(): Sesion {
+    if (!this.abierta) throw new Error("esta petición no tiene sesión: un aviso no la usa")
+    return this.abierta
   }
 
   todas(nombre: string): string[] {

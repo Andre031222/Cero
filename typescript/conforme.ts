@@ -25,6 +25,12 @@ servidor
   .get("/falla", () => {
     throw new Error("SECRETO-7f3")
   })
+  .usar((p, siguiente) => {
+    if (p.camino === "/pagos/protegido") p.sesion().tokenCsrf()
+    return siguiente()
+  })
+  .csrf("/eco", "/cabecera", "/pagos/cobro")
+  .post("/pagos/protegido", () => "protegido")
   .aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", async (p) => {
     const evento: { id?: unknown; espera?: unknown; tipo?: unknown } = JSON.parse(p.cuerpo.toString("utf8"))
     if (typeof evento.espera === "number") await dormir(evento.espera)

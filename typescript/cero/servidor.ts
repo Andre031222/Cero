@@ -4,6 +4,7 @@ import { Lector, ahora } from "./lector.ts"
 import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } from "./peticion.ts"
 import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
+import { Csrf, Sesion, Sesiones, idDeGalleta, type AlmacenSesiones } from "./sesion.ts"
 import { TOPE_AVISO, aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
 export type Ajustes = {
@@ -16,6 +17,8 @@ export type Ajustes = {
   plazoAccion: number
   apagado: number
 }
+
+export type Medio = (peticion: Peticion, siguiente: () => Promise<Respuesta>) => Respuesta | Promise<Respuesta>
 
 const DEFECTO: Ajustes = {
   maximoConexiones: 256,
@@ -130,6 +133,9 @@ export class Servidor {
   private parando = false
   private llegadas = 0
   private almacen: Almacen | undefined
+  private almacenSesiones: AlmacenSesiones = new Sesiones()
+  private guardia: Csrf | undefined
+  private medios: Medio[] = []
   avisar = (mensaje: string) => console.error(mensaje)
 
   constructor(ajustes: Partial<Ajustes> = {}) {
@@ -160,6 +166,21 @@ export class Servidor {
     return this
   }
 
+  sesiones(almacen: AlmacenSesiones): this {
+    this.almacenSesiones = almacen
+    return this
+  }
+
+  csrf(...exentas: string[]): this {
+    this.guardia = new Csrf(exentas)
+    return this
+  }
+
+  usar(medio: Medio): this {
+    this.medios.push(medio)
+    return this
+  }
+
   direccion(anfitrion: string): this {
     this.anfitrion = anfitrion
     return this
@@ -171,6 +192,35 @@ export class Servidor {
 
   async responder(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
     if (peticion.destino === "*") return new Respuesta(200, [["Allow", METODOS.join(", ")]])
+    const almacen = this.almacenSesiones
+    const conSesion = !(resuelta.tipo === "resuelta" && resuelta.topeAviso !== undefined)
+    const patron = resuelta.tipo === "resuelta" ? resuelta.patron : peticion.camino
+    return this.aSalvo(peticion, patron, async () => {
+      const id = conSesion ? idDeGalleta(peticion) : undefined
+      const datos = id && (await almacen.abrir(id))
+      peticion.abierta = conSesion ? (datos ? new Sesion(id, datos) : new Sesion()) : undefined
+      const respuesta = await this.aSalvo(peticion, patron, () => this.encadenar(0, peticion, resuelta))
+      const galleta = await peticion.abierta?.guardar(almacen, respuesta.estado >= 500, peticion.segura)
+      return galleta ? new Respuesta(respuesta.estado, [...respuesta.cabeceras, ["Set-Cookie", galleta]], respuesta.cuerpo) : respuesta
+    })
+  }
+
+  private async aSalvo(peticion: Peticion, patron: string, hacer: Accion): Promise<Respuesta> {
+    try {
+      return comoRespuesta(await hacer(peticion))
+    } catch (fallo) {
+      if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)
+      this.avisar(`cero: ${peticion.verbo} ${patron} falló: ${fallo instanceof Imposible ? fallo.message : clase(fallo)}`)
+      return texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
+    }
+  }
+
+  private async encadenar(i: number, peticion: Peticion, resuelta: Resolucion): Promise<Respuesta> {
+    const medio = this.medios[i]
+    return medio ? medio(peticion, () => this.encadenar(i + 1, peticion, resuelta)) : this.despachar(peticion, resuelta)
+  }
+
+  private async despachar(peticion: Peticion, resuelta: Resolucion): Promise<Respuesta> {
     if (resuelta.tipo === "no-encontrada") return texto("no encontrado", 404)
     if (resuelta.tipo === "no-permitida") {
       return texto("método no permitido", 405).con("Allow", resuelta.verbos.join(", "))
@@ -178,17 +228,10 @@ export class Servidor {
     peticion.variables = resuelta.variables
     const { accion, patron, topeAviso } = resuelta
     const { almacen } = this
-    const ejecutar = async (hacer: Accion) => {
-      try {
-        return comoRespuesta(await hacer(peticion))
-      } catch (fallo) {
-        if (fallo instanceof Rechazo) return texto(fallo.message, fallo.estado)
-        this.avisar(`cero: ${peticion.verbo} ${patron} falló: ${fallo instanceof Imposible ? fallo.message : clase(fallo)}`)
-        return texto(`error interno en ${peticion.verbo} ${peticion.camino}`, 500)
-      }
-    }
-    if (!almacen || topeAviso !== undefined) return ejecutar(accion)
-    return ejecutar(() => idempotencia(almacen, peticion, () => ejecutar(accion), this.avisar))
+    const esAviso = topeAviso !== undefined
+    if (!esAviso && this.guardia?.admite(peticion) === false) return texto("token CSRF ausente o inválido", 403)
+    const ejecutar = () => this.aSalvo(peticion, patron, accion)
+    return almacen && !esAviso ? idempotencia(almacen, peticion, ejecutar, this.avisar) : ejecutar()
   }
 
   escuchar(puerto = puertoDelEntorno()): Promise<number> {

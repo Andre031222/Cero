@@ -4,13 +4,13 @@ Octava implementación del contrato de [`spec/`](../spec), escrita contra los re
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: hito 1, HTTP/1.1 y ruteo.** Pasa los 27 vectores del banco y los ocho ataques de
-HTTP/1.1, los cinco de `HTTP-027` incluidos, y sus pruebas citan 53 requisitos. Todavía no habla
-HTTP/2.
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones y CSRF. Pasa los 27 vectores del banco, los 14
+ataques de HTTP/1.1 y los 34 de pagos, y sus pruebas citan 103 requisitos. Todavía no habla HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 27 de 27 vectores · 14 de 14 ataques de HTTP/1.1 · 54 requisitos citados |
+| 2 | Sesiones y CSRF | `SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-019`, con 50 000 pasos al azar contra un modelo |
 
 ## Cómo se usa
 
@@ -234,12 +234,41 @@ estado imposible), que son un 500. Lo guardado comparte los octetos del cuerpo e
 y lleva todas las cabeceras menos `Set-Cookie`. Una respuesta de más de 64 KiB, cabeceras incluidas,
 se entrega y se anota, pero no se guarda: repetir la clave da 409. Si el almacén falla antes de la
 acción, 503; si falla después, la respuesta sale igual y queda anotado. La identidad es la cabecera
-`Authorization`, que tiene que llegar una sola vez: TypeScript no tiene sesiones, así que ninguna
-cookie cuenta. Tampoco tiene limitador todavía: un cliente anónimo que manda claves nuevas sin parar
+`Authorization`, que tiene que llegar una sola vez, y la cookie de sesión; las demás no cuentan.
+Todavía no tiene limitador: un cliente anónimo que manda claves nuevas sin parar
 llena el almacén y los demás reciben 503 hasta que vencen.
 
-`python3 ../spec/banco/pagos.py` da 32 de 34 contra `conforme.ts`, y los otros dos «no aplican»:
-piden `/pagos/protegido`, una ruta con CSRF y sesión, y esta implementación no tiene ninguna de las dos.
+`python3 ../spec/banco/pagos.py` da 34 de 34 contra `conforme.ts`.
+
+## Sesiones y CSRF
+
+```ts
+servidor()
+  .csrf("/api/publica")
+  .get("/token", (p) => p.sesion().tokenCsrf())
+  .post("/entrar", (p) => {
+    const s = p.sesion()
+    s.rotar()
+    s.poner("usuario", "ana")
+    return "dentro"
+  })
+  .get("/quien", (p) => p.sesion().leer("usuario") ?? "nadie")
+```
+
+- `sesion()` da la que trae la cookie o una nueva. Una nueva en la que no se escribe nada no se guarda ni
+  manda cookie.
+- Se guarda una vez, al final. Si la acción acaba en 5xx no se guarda nada; `invalidar()` sí vale siempre.
+- **Llama a `rotar()` al iniciar sesión**, para que una cookie plantada antes del login no sirva después.
+  Rotar también descarta el token CSRF.
+- En memoria caben 100 000 sesiones de 30 minutos de inactividad; `new Sesiones({ inactividad, maximo })`
+  lo cambia, y `.sesiones(almacen)` acepta otro que cumpla `AlmacenSesiones`, también asíncrono. Cambiar
+  una sesión borrada no debe revivirla.
+- Con `.csrf(...)`, escribir sin el token de la sesión es un 403. Va en `X-CSRF-Token` o en el campo
+  `_csrf` de un formulario. Las exenciones casan por segmentos enteros.
+- La cookie no lleva `Secure`, porque el servidor no habla TLS: detrás de un proxy con TLS, un medio puede
+  poner `p.segura = true`.
+- `.usar((p, siguiente) => …)` envuelve toda petición, también los 404.
+- `SES-011` y `SES-013` no aplican: el primero no se ve desde fuera y no hay tabla que nombrar.
 
 ## Pruebas
 
@@ -262,8 +291,9 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 87: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
-`RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`.
+Da 103: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+`RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`;
+en `pruebas/sesiones.test.ts`, de `SES-001` a `SES-010`, `SES-012` y de `SEG-015` a `SEG-019`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,
@@ -310,6 +340,6 @@ python3 ../benchmarks/memoria-abuso.py lentos 100 24702 node conforme.ts
 
 ## Lo que falta
 
-Un requisito en `spec/` para el plazo de la acción. HTTP/2, sesiones, seguridad transversal, observabilidad, middleware y manejadores de error
+Un requisito en `spec/` para el plazo de la acción. HTTP/2, el resto de la seguridad transversal, observabilidad y manejadores de error
 (`RUT-027` a `RUT-031`), la conversión de variables a tipos (`RUT-014` a `RUT-018`) y el saneado de
 nombres de descarga (`RUT-022`).

@@ -1,3 +1,4 @@
+import { idDeGalleta } from "./sesion.ts"
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { Rechazo } from "./errores.ts"
 import type { Peticion } from "./peticion.ts"
@@ -178,7 +179,7 @@ export async function idempotencia(
   const clave = leerClave(valores)
   const autorizacion = peticion.todas("authorization")
   if (autorizacion.length > 1) throw new Rechazo(400, "Authorization repetida")
-  const llave = `${resumen(autorizacion[0] ?? "")}:${clave}`
+  const llave = `${resumen(autorizacion[0] ?? "", idDeGalleta(peticion) ?? "")}:${clave}`
   const huella = resumen(peticion.verbo, peticion.camino, peticion.consulta, peticion.cuerpo)
   const lugar = `${peticion.verbo} ${peticion.camino}`
   let reserva: Reserva | Previa | "lleno"
