@@ -4,14 +4,15 @@ Octava implementación del contrato de [`spec/`](../spec), escrita contra los re
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF y límite de peticiones. Pasa los 27 vectores del banco, los 14
-ataques de HTTP/1.1, los 34 de pagos y los 3 de `limite.py`, y sus pruebas citan 106 requisitos. Todavía no habla HTTP/2.
+**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones y cabeceras de seguridad. Pasa los 27 vectores del banco, los 14
+ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py` y los 6 de `cabeceras.py`, y sus pruebas citan 113 requisitos. Todavía no habla HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 27 de 27 vectores · 14 de 14 ataques de HTTP/1.1 · 54 requisitos citados |
 | 2 | Sesiones y CSRF | `SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-019`, con 50 000 pasos al azar contra un modelo |
 | 3 | Límite de peticiones | `SEG-020`–`SEG-022`, con 20 000 pasos al azar contra un modelo y 3 de 3 en `limite.py` |
+| 4 | Cabeceras de seguridad | `SEG-001`–`SEG-007`, con 2000 pasos al azar y 6 de 6 en `cabeceras.py` |
 
 ## Cómo se usa
 
@@ -286,12 +287,25 @@ servidor()
 - El servidor de conformidad activa `.limite(n, 60_000)` cuando existe `CERO_CUPO=n`, y pasa
   `spec/banco/limite.py` (3 de 3).
 
+## Cabeceras de seguridad
+
+- Por defecto, toda respuesta (incluidos 404, 405, 429, 500, 503 y los rechazos del parser) lleva
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin` y
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()` (`SEG-001`–`SEG-004`).
+- Sin TLS (`peticion.segura === false`) no se envía `Strict-Transport-Security` (`SEG-005`), y sin
+  declarar una política no se inventa `Content-Security-Policy` (`SEG-006`).
+- `.cabeceras({ enmarcado, csp, hsts })` permite cambiar cualquiera sin tocar el resto (`SEG-007`).
+  Si la acción pone una cabecera, gana la suya sin duplicarse ni mutar la respuesta. Pasa
+  `spec/banco/cabeceras.py` (6 de 6).
+
 ## Pruebas
 
 ```bash
 node --test "pruebas/*.test.ts"
 python3 ../spec/banco/ataques.py --solo-http1 node conforme.ts
 python3 ../spec/banco/limite.py node conforme.ts
+python3 ../spec/banco/cabeceras.py node conforme.ts
 node conforme.ts 8777 & python3 ../spec/banco/correr.py 127.0.0.1 8777
 python3 ../spec/banco/pagos.py 127.0.0.1 8777
 ```
@@ -308,10 +322,11 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 106: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+Da 113: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
 `RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`;
 en `pruebas/sesiones.test.ts`, de `SES-001` a `SES-010`, `SES-012` y de `SEG-015` a `SEG-019`;
-en `pruebas/limite.test.ts`, de `SEG-020` a `SEG-022`.
+en `pruebas/limite.test.ts`, de `SEG-020` a `SEG-022`;
+en `pruebas/cabeceras.test.ts`, de `SEG-001` a `SEG-007`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y
 `@types/node` instalados en otra carpeta, y `strict`, `noUnusedLocals`, `noUnusedParameters`,

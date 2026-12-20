@@ -132,7 +132,7 @@ test("SES-008 SES-009 la cookie sale una vez y con sus banderas", async () => {
   const segura = new Peticion("POST", "/poner/a/1")
   segura.segura = true
   assert.match(puesta(await ana.servidor.responder(segura))!, /; Secure$/)
-  assert.equal((await ana.pedir("POST", "/propia")).cabeceras.length, 2, "la cookie de la aplicación no se pierde")
+  assert.equal((await ana.pedir("POST", "/propia")).cabeceras.filter(([n]) => n === "Set-Cookie").length, 2, "la cookie de la aplicación no se pierde")
   assert.equal(fija.cabeceras.length, 1, "ni se ensucia una respuesta compartida")
 })
 

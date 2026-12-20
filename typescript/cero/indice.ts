@@ -1,3 +1,4 @@
+export { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
 export { Limitador } from "./limite.ts"
 export { Rechazo } from "./errores.ts"
 export { Peticion } from "./peticion.ts"

@@ -5,6 +5,7 @@ import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } 
 import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
 import { Csrf, Sesion, Sesiones, idDeGalleta, type AlmacenSesiones } from "./sesion.ts"
+import { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
 import { Limitador, conCabeceras } from "./limite.ts"
 import { TOPE_AVISO, aviso, idempotencia, Memoria, type Almacen, type OpcionesAviso } from "./pagos.ts"
 
@@ -137,6 +138,7 @@ export class Servidor {
   private almacenSesiones: AlmacenSesiones = new Sesiones()
   private guardia: Csrf | undefined
   limitador: Limitador | undefined
+  private cabecerasSeg = new Cabeceras()
   private medios: Medio[] = []
   avisar = (mensaje: string) => console.error(mensaje)
 
@@ -178,6 +180,11 @@ export class Servidor {
     return this
   }
 
+  cabeceras(opciones: OpcionesCabeceras): this {
+    this.cabecerasSeg = new Cabeceras(opciones)
+    return this
+  }
+
   limite(cupo: number, ventanaMs: number): this {
     this.limitador = new Limitador(cupo, ventanaMs)
     return this
@@ -198,10 +205,15 @@ export class Servidor {
   }
 
   async responder(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
-    if (!this.limitador) return this.contestar(peticion, resuelta)
-    const { admitida, cabeceras } = this.limitador.pedir(peticion.cliente)
-    const respuesta = admitida ? await this.contestar(peticion, resuelta) : texto("demasiadas peticiones", 429)
-    return conCabeceras(respuesta, cabeceras)
+    let respuesta: Respuesta
+    if (!this.limitador) {
+      respuesta = await this.contestar(peticion, resuelta)
+    } else {
+      const { admitida, cabeceras } = this.limitador.pedir(peticion.cliente)
+      respuesta = admitida ? await this.contestar(peticion, resuelta) : texto("demasiadas peticiones", 429)
+      respuesta = conCabeceras(respuesta, cabeceras)
+    }
+    return conCabeceras(respuesta, this.cabecerasSeg.para(peticion.segura))
   }
 
   private async contestar(peticion: Peticion, resuelta = this.resolver(peticion)): Promise<Respuesta> {
@@ -308,7 +320,7 @@ export class Servidor {
     socket.on("error", () => socket.destroy())
     if (this.abiertas.size >= this.ajustes.maximoConexiones) {
       socket.resume()
-      cortar(socket, texto("demasiadas conexiones", 503), 50).catch(() => {}).finally(() => despedir(socket, 50))
+      cortar(socket, conCabeceras(texto("demasiadas conexiones", 503), this.cabecerasSeg.para(false)), 50).catch(() => {}).finally(() => despedir(socket, 50))
       return
     }
     const lector = new Lector(socket)
@@ -346,8 +358,8 @@ export class Servidor {
       }
       peticion.cuerpo = await leerCuerpo(lector, forma, tope)
     } catch (fallo) {
-      if (fallo instanceof Rechazo) await cortar(socket, texto(fallo.message, fallo.estado), espera)
-      else if (fallo instanceof Agotado) await cortar(socket, texto("la petición tardó demasiado", 408), espera)
+      if (fallo instanceof Rechazo) await cortar(socket, conCabeceras(texto(fallo.message, fallo.estado), this.cabecerasSeg.para(false)), espera)
+      else if (fallo instanceof Agotado) await cortar(socket, conCabeceras(texto("la petición tardó demasiado", 408), this.cabecerasSeg.para(false)), espera)
       else throw fallo
       return false
     }

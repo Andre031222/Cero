@@ -155,7 +155,7 @@ test("PAG-019 claves inválidas o repetidas: 400; entre comillas es la misma", a
   for (const mala of ["", "a".repeat(256), "a b", "ñ", "a/b"]) assert.equal((await cobrar("{}", [clave(mala)])).estado, 400)
   assert.equal((await cobrar("{}", [clave("a"), clave("b")])).estado, 400)
   assert.equal((await cobrar("{}", [clave("a".repeat(255))])).estado, 200)
-  assert.equal((await cobrar("{}", [clave('"' + "a".repeat(255) + '"')])).cabeceras.at(-1)?.[1], "true")
+  assert.equal((await cobrar("{}", [clave('"' + "a".repeat(255) + '"')])).cabeceras.find(([n]) => n === "Idempotent-Replayed")?.[1], "true")
 })
 
 test("PAG-020 PAG-021 la misma clave repite; otro cuerpo es 422", async () => {
@@ -163,7 +163,7 @@ test("PAG-020 PAG-021 la misma clave repite; otro cuerpo es 422", async () => {
   const primera = await cobrar('{"m":1}', [clave("k")])
   const segunda = await cobrar('{"m":1}', [clave("k")])
   assert.deepEqual(segunda.cuerpo, primera.cuerpo)
-  assert.deepEqual(segunda.cabeceras.at(-1), ["Idempotent-Replayed", "true"])
+  assert.deepEqual(segunda.cabeceras.find(([n]) => n === "Idempotent-Replayed"), ["Idempotent-Replayed", "true"])
   assert.equal((await cobrar('{"m":2}', [clave("k")])).estado, 422)
   assert.equal(cuenta.veces, 1)
 })
@@ -199,7 +199,11 @@ test("PAG-024 lo que dio la acción se guarda y se repite, también un fallo, un
     assert.equal(primera.estado, estado, caso)
     assert.equal(segunda.estado, estado, caso)
     assert.deepEqual(segunda.cuerpo, primera.cuerpo)
-    assert.deepEqual(segunda.cabeceras, [...primera.cabeceras, ["Idempotent-Replayed", "true"]])
+    assert.deepEqual(
+      segunda.cabeceras.filter(([n]) => n !== "Idempotent-Replayed"),
+      primera.cabeceras,
+    )
+    assert.deepEqual(segunda.cabeceras.find(([n]) => n === "Idempotent-Replayed"), ["Idempotent-Replayed", "true"])
   }
   assert.equal(cuenta.veces, 5)
 })
@@ -264,7 +268,7 @@ test("PAG-031 una respuesta imposible de formar es un 500 que se guarda y se rep
     const segunda = await app.responder(pedir("POST", "/c", [clave("k")]))
     assert.deepEqual([primera.estado, segunda.estado, veces, avisos.length], [500, 500, 1, 1])
     assert.deepEqual(segunda.cuerpo, primera.cuerpo)
-    assert.deepEqual(segunda.cabeceras.at(-1), ["Idempotent-Replayed", "true"])
+    assert.deepEqual(segunda.cabeceras.find(([n]) => n === "Idempotent-Replayed"), ["Idempotent-Replayed", "true"])
   }
 })
 
@@ -339,7 +343,7 @@ test("PAG-026 un almacén asíncrono mantiene la acción única", async () => {
   })
   const [a, b] = await Promise.all([1, 2].map(() => app.responder(pedir("POST", "/c", [clave("k")]))))
   assert.deepEqual([a!.estado, b!.estado].sort(), [200, 409])
-  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).cabeceras.at(-1)?.[1], "true")
+  assert.equal((await app.responder(pedir("POST", "/c", [clave("k")]))).cabeceras.find(([n]) => n === "Idempotent-Replayed")?.[1], "true")
   assert.equal(veces, 1)
 })
 
