@@ -25,6 +25,8 @@ type Peticion struct {
 	Version   string
 	Cuerpo    []byte
 	Cliente   string
+	Usuario   string
+	patron    string
 	cabeceras map[string]string
 	repetidas map[string]bool
 	variables map[string]string

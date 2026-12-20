@@ -61,6 +61,8 @@ type Aplicacion struct {
 	cabeceras  CabecerasDeSeguridad
 	defecto    Accion
 	alFallar   ManejadorDeError
+	metricas   *Metricas
+	acceso     *Acceso
 	registro   *log.Logger
 }
 
@@ -146,6 +148,16 @@ func (s *Aplicacion) PorDefecto(accion Accion) *Aplicacion {
 
 func (s *Aplicacion) AlFallar(manejador ManejadorDeError) *Aplicacion {
 	s.alFallar = manejador
+	return s
+}
+
+func (s *Aplicacion) ConMetricas(m *Metricas) *Aplicacion {
+	s.metricas = m
+	return s
+}
+
+func (s *Aplicacion) ConAcceso(a *Acceso) *Aplicacion {
+	s.acceso = a
 	return s
 }
 
@@ -423,6 +435,8 @@ func (s *Aplicacion) mandar(conexion net.Conn, cabeza, cuerpo []byte) error {
 }
 
 func (s *Aplicacion) Responder(p *Peticion) Respuesta {
+	inicio := time.Now()
+	p.patron = ""
 	if len(s.malas) > 0 {
 		return conCabeceras(Estado(500, strings.Join(s.malas, "; ")), s.cabeceras.para(p.Segura))
 	}
@@ -455,7 +469,14 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	} else {
 		r = s.responder(p)
 	}
-	return conCabeceras(conCabeceras(r, extra), s.cabeceras.para(p.Segura))
+	r = conCabeceras(conCabeceras(r, extra), s.cabeceras.para(p.Segura))
+	if s.metricas != nil {
+		s.metricas.Anotar(p.patron, p.Camino(), r.Estado, float64(time.Since(inicio).Microseconds())/1000.0)
+	}
+	if s.acceso != nil {
+		s.acceso.Anotar(p, r.Estado, len(r.Cuerpo))
+	}
+	return r
 }
 
 func (s *Aplicacion) responder(p *Peticion) Respuesta {
@@ -498,6 +519,7 @@ func (s *Aplicacion) despachar(p *Peticion, camino string) Respuesta {
 		return Estado(404, "no encontrado")
 	}
 	p.variables = resolucion.variables
+	p.patron = resolucion.molde.String()
 	if resolucion.aviso {
 		p.sesiones, p.sesion = nil, nil
 	} else if s.conCsrf && !s.csrfAdmite(p) {
