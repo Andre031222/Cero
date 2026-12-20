@@ -24,7 +24,7 @@ dedicado a h2c y no aplica aquí.
 | 11 | Ruteo, fallos, dependencias y validación | 172 de los 173 requisitos · 36 pruebas |
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
 | 13 | Plazos, topes y HTTP/2 Bomb | **188 de 188** · 21 de 21 en `ataques.py` · 13 pruebas |
-| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-033` · 34 de 34 en `pagos.py` · 50 pruebas |
+| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-033` · 34 de 34 en `pagos.py` · 51 pruebas |
 
 **Los 189 requisitos que le aplican**, de los 195 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
@@ -115,7 +115,8 @@ servidor()
   crudo>` (401 con `WWW-Authenticate: Firma`, el mismo cuerpo siempre), la repetición (204 sin
   acción, o 409 si la primera sigue en curso) y el JSON (400). Dos campos con la cabecera de firma
   son 400 aunque el analizador los junte: `Peticion::repetidas` dice qué campos llegaron más de una
-  vez. La acción que falla o entra en pánico da 500 y el aviso no queda visto.
+  vez. La acción que falla, entra en pánico o da una respuesta que no puede salir es 500, y el
+  aviso no queda visto.
   No pide CSRF ni abre sesión. Para otro proveedor, el segundo argumento acepta una `Firma`:
   `Firma::nueva(&secreto).cabecera("Stripe-Signature").tolerancia(Duration::from_secs(600))`. Un
   secreto de menos de 16 octetos, o un nombre de cabecera que no es un token, hace fallar
@@ -149,7 +150,7 @@ servidor()
   (`guardar` recibe `None`), da 409 al repetir la clave y anota un aviso en el log sin clave ni
   cuerpo.
 
-`cargo test --test pagos` corre 50 pruebas que citan los 33 requisitos, y `conforme` sirve
+`cargo test --test pagos` corre 51 pruebas que citan los 33 requisitos, y `conforme` sirve
 `/pagos/aviso`, `/pagos/cobro`, `/pagos/protegido` y `/pagos/cuenta` con CSRF activo para el juez:
 
 ```bash

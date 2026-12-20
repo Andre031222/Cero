@@ -126,13 +126,13 @@ impl Aviso {
         }
         let hecho = catch_unwind(AssertUnwindSafe(|| f(c).en_respuesta()));
         let fallo = match hecho {
-            Ok(Ok(r)) if (200..300).contains(&r.estado) => {
+            Ok(Ok(r)) if (200..300).contains(&r.estado) && r.con_forma() => {
                 if let Ok(mut vistos) = self.vistos.lock() {
                     vistos.insert(esperada, (t, true));
                 }
                 return Ok(r);
             }
-            Ok(Ok(r)) => Fallo::nuevo(500, &format!("la acción del aviso respondió {}", r.estado)),
+            Ok(Ok(r)) => Fallo::nuevo(500, &format!("la acción del aviso no dio un 2xx que se pueda enviar: {}", r.estado)),
             Ok(Err(f)) => Fallo::nuevo(500, &f.mensaje),
             Err(_) => Fallo::nuevo(500, "pánico en la acción del aviso"),
         };

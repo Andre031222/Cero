@@ -779,6 +779,21 @@ fn pag_024_un_panico_o_un_estado_imposible_de_al_fallar_tambien_gasta_la_clave()
 }
 
 #[test]
+fn pag_013_un_aviso_cuya_respuesta_no_puede_salir_no_queda_visto() {
+    let corridas = Arc::new(AtomicU32::new(0));
+    let n = Arc::clone(&corridas);
+    let s = servidor().aviso("/aviso", SECRETO, move |_| match n.fetch_add(1, Ordering::SeqCst) {
+        0 => Respuesta::texto("ok").cabecera("X-Nota", "a\r\nb"),
+        1 => Respuesta::texto("ok").estado(700),
+        _ => Respuesta::texto("ok"),
+    });
+    let cuerpo = br#"{"id":"evt_13f"}"#;
+    let firma = firmar(ahora(), cuerpo);
+    let estados = [(); 4].map(|_| s.responder(&peticion("POST", "/aviso", &[("Firma", &firma)], cuerpo), "x").estado);
+    assert_eq!((estados, corridas.load(Ordering::SeqCst)), ([500, 500, 200, 204], 3), "PAG-013");
+}
+
+#[test]
 fn pag_024_una_redireccion_se_repite_como_redireccion() {
     let s = servidor().post("/cobro", |_| Respuesta::redirigir("/recibo")).idempotente();
     for repetida in [None, Some("true")] {
