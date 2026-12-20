@@ -2,6 +2,7 @@ package cero
 
 import (
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,31 +42,6 @@ func TestPAG_026_LaMarcaEnCursoNoCaducaConLaAccionCorriendo(t *testing.T) {
 	wg.Wait()
 	if veces.Load() != 1 {
 		t.Fatalf("la acción corrió %d veces", veces.Load())
-	}
-}
-
-func TestPAG_026_QuienTerminaTardeNoTocaLaReservaDeOtro(t *testing.T) {
-	var veces atomic.Int64
-	seguir := make(chan struct{})
-	s := silencio(Servidor().Apagado(50*time.Millisecond).Idempotente().Post("/cobro", func(p *Peticion) any {
-		if veces.Add(1) == 1 {
-			<-seguir
-			return Estado(500, "falla tarde")
-		}
-		time.Sleep(300 * time.Millisecond)
-		return "ok"
-	}))
-	var wg sync.WaitGroup
-	wg.Go(func() { cobrar(s, "k", "{}") })
-	time.Sleep(150 * time.Millisecond)
-	wg.Go(func() { cobrar(s, "k", "{}") })
-	time.Sleep(50 * time.Millisecond)
-	close(seguir)
-	time.Sleep(50 * time.Millisecond)
-	cobrar(s, "k", "{}")
-	wg.Wait()
-	if n := veces.Load(); n > 2 {
-		t.Fatalf("la acción corrió %d veces: un 5xx tardío borró la reserva de otro", n)
 	}
 }
 
@@ -109,34 +85,66 @@ func TestPAG_032_LaRutaDeAvisosEsLaResueltaNoElCaminoQueCasa(t *testing.T) {
 	}
 }
 
-func TestPAG_031_UnEstadoQueNoExisteGastaLaClave(t *testing.T) {
-	var veces atomic.Int64
-	s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
-		veces.Add(1)
-		return Respuesta{Estado: 600}
-	}))
-	if r := cobrar(s, "k", "{}"); r.Estado != 500 {
-		t.Fatalf("estado 600: %d", r.Estado)
-	}
-	if r := cobrar(s, "k", "{}"); r.Estado != 409 || veces.Load() != 1 {
-		t.Fatalf("el reintento dio %d y la acción corrió %d veces", r.Estado, veces.Load())
-	}
-	if !strings.Contains(string(cobrar(s, "k", "{}").Cuerpo), "no se pudo guardar") {
-		t.Fatal("el 409 no dice por qué")
+func TestPAG_031_UnaRespuestaImposibleSeRepiteComo500(t *testing.T) {
+	for _, mala := range []Respuesta{{Estado: 600}, Estado(200, "ok").Con("X-Mala", "a\r\nb")} {
+		var veces atomic.Int64
+		s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
+			veces.Add(1)
+			return mala
+		}))
+		a, b := cobrar(s, "k", "{}"), cobrar(s, "k", "{}")
+		if a.Estado != 500 || b.Estado != 500 || !replayed(b) || veces.Load() != 1 {
+			t.Fatalf("%d, %d y la acción corrió %d veces", a.Estado, b.Estado, veces.Load())
+		}
 	}
 }
 
-func TestPAG_031_UnaCabeceraQueNoSePuedeMandarGastaLaClave(t *testing.T) {
-	var veces atomic.Int64
-	s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
-		veces.Add(1)
-		return Estado(200, "ok").Con("X-Mala", "a\r\nb")
-	}))
-	if r := cobrar(s, "k", "{}"); r.Estado != 500 {
-		t.Fatalf("cabecera con un salto de línea: %d", r.Estado)
+func TestPAG_020_PAG_030_SeGuardaHasta64KiBConSusCabeceras(t *testing.T) {
+	const destino = "https://proveedor.example/pago"
+	justo := topeGuardable - len("Location") - len(destino) - len(tipoTexto)
+	for _, sobra := range []int{0, 1} {
+		var veces atomic.Int64
+		s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
+			veces.Add(1)
+			return Estado(303, strings.Repeat("x", justo+sobra)).Con("Location", destino).Con("Set-Cookie", "s=1")
+		}))
+		a, b := cobrar(s, "k", "{}"), cobrar(s, "k", "{}")
+		if len(a.Cuerpo) != justo+sobra || veces.Load() != 1 {
+			t.Fatalf("la primera trae %d octetos y la acción corrió %d veces", len(a.Cuerpo), veces.Load())
+		}
+		if sobra == 0 && (b.Estado != 303 || b.Cabeceras[0] != [2]string{"Location", destino} || &b.Cuerpo[0] != &a.Cuerpo[0]) {
+			t.Fatalf("la redirección no se repite o su cuerpo se copió: %d %v", b.Estado, b.Cabeceras)
+		}
+		if sobra == 1 && b.Estado != 409 {
+			t.Fatalf("un octeto de más: %d", b.Estado)
+		}
 	}
-	if r := cobrar(s, "k", "{}"); r.Estado != 409 || veces.Load() != 1 {
-		t.Fatalf("el reintento dio %d y la acción corrió %d veces", r.Estado, veces.Load())
+}
+
+func TestPAG_027_CuatroMilCobrosALaVezCaben(t *testing.T) {
+	var veces, llenos atomic.Int64
+	seguir := make(chan struct{})
+	s := silencio(Servidor().Idempotente().Post("/cobro", func(*Peticion) any {
+		if veces.Add(1) == 4000 {
+			close(seguir)
+		}
+		select {
+		case <-seguir:
+		case <-time.After(20 * time.Second):
+		}
+		return "ok"
+	}))
+	var wg sync.WaitGroup
+	for i := range 4000 {
+		wg.Go(func() {
+			if cobrar(s, strconv.Itoa(i), "{}").Estado != 200 {
+				llenos.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if veces.Load() != 4000 || llenos.Load() != 0 {
+		t.Fatalf("corrieron %d y %d no cupieron", veces.Load(), llenos.Load())
 	}
 }
 
@@ -162,18 +170,16 @@ func TestPAG_027_LosTopesPorOmision(t *testing.T) {
 	}
 }
 
-func TestPAG_026_GuardarYLiberarSoloConLaFichaPropia(t *testing.T) {
+func TestPAG_026_GuardarSoloConLaFichaPropia(t *testing.T) {
 	m := AlmacenEnMemoria().(*almacenMemoria)
 	m.Reservar("k", Entrada{Ficha: "b", Huella: "h"})
-	m.Liberar("k", "a")
-	m.Guardar("k", Entrada{Ficha: "a", Fase: Guardada, Estado: 200, Vence: time.Now().Add(time.Hour)})
+	m.Guardar("k", Entrada{Ficha: "a", Fase: Guardada, Respuesta: Respuesta{Estado: 200}, Vence: time.Now().Add(time.Hour)})
 	if e := m.entradas["k"]; e.Ficha != "b" || e.Fase != EnCurso {
 		t.Fatalf("una ficha ajena tocó la reserva: %+v", e)
 	}
-	m.Guardar("k", Entrada{Ficha: "b", Fase: Guardada, Estado: 201, Vence: time.Now().Add(time.Hour)})
-	m.Liberar("k", "b")
-	if e := m.entradas["k"]; e.Fase != Guardada || e.Estado != 201 {
-		t.Fatalf("liberar borró una respuesta guardada: %+v", e)
+	m.Guardar("k", Entrada{Ficha: "b", Fase: Guardada, Respuesta: Respuesta{Estado: 201}, Vence: time.Now().Add(time.Hour)})
+	if e := m.entradas["k"]; e.Fase != Guardada || e.Respuesta.Estado != 201 {
+		t.Fatalf("la ficha propia no guardó: %+v", e)
 	}
 }
 
@@ -239,20 +245,20 @@ func TestPAG_027_UnAlmacenQueFallaAntesDa503YDespuesEntregaLaRespuesta(t *testin
 	}
 }
 
-func TestPAG_027_LosOctetosCuentanCabecerasYLaReservaApartaUnMiB(t *testing.T) {
+func TestPAG_027_LosOctetosCuentanCabecerasYLaReservaAparta64KiB(t *testing.T) {
 	m := AlmacenEnMemoria().(*almacenMemoria)
 	m.Reservar("k", Entrada{Ficha: "a"})
 	if m.octetos < topeGuardable {
 		t.Fatalf("la reserva aparta %d octetos", m.octetos)
 	}
 	largo := strings.Repeat("v", 4096)
-	m.Guardar("k", Entrada{Ficha: "a", Fase: Guardada, Cabeceras: [][2]string{{"X-Larga", largo}}, Vence: time.Now().Add(time.Hour)})
+	m.Guardar("k", Entrada{Ficha: "a", Fase: Guardada, Respuesta: Respuesta{Cabeceras: [][2]string{{"X-Larga", largo}}}, Vence: time.Now().Add(time.Hour)})
 	if m.octetos < len(largo) || m.octetos >= topeGuardable {
 		t.Fatalf("guardada pesa %d octetos", m.octetos)
 	}
 	m.octetos = octetosIdempotente - topeGuardable
 	if _, _, err := m.Reservar("otra", Entrada{Ficha: "b"}); err != ErrAlmacenLleno {
-		t.Fatal("sin sitio para 1 MiB tiene que estar lleno")
+		t.Fatal("sin sitio para 64 KiB tiene que estar lleno")
 	}
 }
 
@@ -261,7 +267,7 @@ type almacenConArriendo struct {
 	mu          sync.Mutex
 	vence       time.Time
 	renovadas   int
-	seLibero    bool
+	guardada    bool
 	fichaPropia string
 }
 
@@ -285,10 +291,10 @@ func (a *almacenConArriendo) Renovar(_, ficha string, vence time.Time) error {
 	return nil
 }
 
-func (a *almacenConArriendo) Liberar(_, ficha string) error {
+func (a *almacenConArriendo) Guardar(_ string, e Entrada) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.seLibero = ficha == a.fichaPropia
+	a.guardada = e.Ficha == a.fichaPropia
 	return nil
 }
 
@@ -313,8 +319,8 @@ func TestPAG_026_ElArriendoSeRenuevaMientrasLaAccionCorre(t *testing.T) {
 		synctest.Wait()
 		renovadas := a.renovadas
 		time.Sleep(5 * time.Minute)
-		if veces.Load() != 1 || !a.seLibero || renovadas < 39 || a.renovadas != renovadas {
-			t.Errorf("veces %d, liberada %v, renovada %d y después %d", veces.Load(), a.seLibero, renovadas, a.renovadas)
+		if veces.Load() != 1 || !a.guardada || renovadas < 39 || a.renovadas != renovadas {
+			t.Errorf("veces %d, guardada %v, renovada %d y después %d", veces.Load(), a.guardada, renovadas, a.renovadas)
 		}
 	})
 }

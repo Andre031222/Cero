@@ -385,30 +385,25 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	if s.almacen != nil && (p.Metodo == "POST" || p.Metodo == "PATCH") && !resolucion.aviso {
 		return s.idempotente(resolucion, p)
 	}
-	r, _ := s.actuar(resolucion, p)
-	return r
+	return s.actuar(resolucion, p)
 }
 
-func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta, fallo bool) {
+func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta) {
 	patron := resolucion.molde.String()
 	defer func() {
 		if v := recover(); v != nil {
-			r, fallo = s.fallar(p, patron, v), true
+			r = s.fallar(p, patron, v)
 		}
 		if _, vale := r.cabeza(false); !vale {
 			s.registro.Printf("%s %s dio una respuesta inválida: estado %d o cabeceras que no se pueden mandar", p.Metodo, patron, r.Estado)
-			r, fallo = interno(patron), false
+			r = interno(patron)
 		}
-		fallo = fallo && r.Estado >= 500
 	}()
 	v := resolucion.accion(p)
-	switch v.(type) {
-	case error:
-		return s.fallar(p, patron, v), true
-	case Respuesta, *Respuesta:
-		return comoRespuesta(v), true
+	if err, ok := v.(error); ok {
+		return s.fallar(p, patron, err)
 	}
-	return comoRespuesta(v), false
+	return comoRespuesta(v)
 }
 
 func (s *Aplicacion) fallar(p *Peticion, patron string, v any) Respuesta {

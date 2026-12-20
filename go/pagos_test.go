@@ -197,6 +197,8 @@ type cobro struct {
 	Irrepresentable bool `json:"irrepresentable"`
 	Cuatro          bool `json:"cuatro"`
 	Grande          bool `json:"grande"`
+	Panico          bool `json:"panico"`
+	Quinientos      bool `json:"quinientos"`
 }
 
 func conCobro(veces *atomic.Int64) *Aplicacion {
@@ -206,6 +208,10 @@ func conCobro(veces *atomic.Int64) *Aplicacion {
 		switch {
 		case d.Falla:
 			return errors.New("falla")
+		case d.Panico:
+			panic("falla")
+		case d.Quinientos:
+			return Estado(503, "después").Con("Retry-After", "9")
 		case d.Irrepresentable:
 			return math.NaN()
 		case d.Cuatro:
@@ -320,15 +326,18 @@ func TestPAG_023_OtraIdentidadEsOtraOperacionYCookiesPartidas(t *testing.T) {
 	}
 }
 
-func TestPAG_024_PAG_025_Cuatrocientos_SeGuardanYCincoLibera(t *testing.T) {
+func TestPAG_024_PAG_025_LoQueDiceLaAccionGastaLaClave(t *testing.T) {
 	var veces atomic.Int64
 	s := conCobro(&veces)
-	cobrar(s, "f", `{"falla":true}`)
-	if r := cobrar(s, "f", `{"falla":true}`); r.Estado != 500 || veces.Load() != 2 {
-		t.Fatal("el 500 no liberó la clave")
+	for i, cuerpo := range []string{`{"falla":true}`, `{"panico":true}`, `{"quinientos":true}`, `{"irrepresentable":true}`} {
+		clave := "f" + strconv.Itoa(i)
+		a, b := cobrar(s, clave, cuerpo), cobrar(s, clave, cuerpo)
+		if a.Estado < 500 || replayed(a) || !replayed(b) || b.Estado != a.Estado || string(a.Cuerpo) != string(b.Cuerpo) || veces.Load() != int64(i+1) {
+			t.Fatalf("%s: %d, %d y la acción corrió %d veces", cuerpo, a.Estado, b.Estado, veces.Load())
+		}
 	}
 	cobrar(s, "c", `{"cuatro":true}`)
-	if r := cobrar(s, "c", `{"cuatro":true}`); r.Estado != 403 || !replayed(r) || veces.Load() != 3 {
+	if r := cobrar(s, "c", `{"cuatro":true}`); r.Estado != 403 || !replayed(r) || veces.Load() != 5 {
 		t.Fatal("el 403 de la acción no se guardó")
 	}
 	cobrar(s, "j", `{roto`)
@@ -356,7 +365,7 @@ func TestPAG_027_AlmacenLlenoDa503AntesDeLaAccion(t *testing.T) {
 	}
 }
 
-func TestPAG_028_PAG_029_PAG_030_PAG_031_GrandeOSinFormaQuedaUsada(t *testing.T) {
+func TestPAG_028_PAG_029_PAG_030_LaRespuestaGrandeGastaLaClaveYAvisaSinFiltrar(t *testing.T) {
 	var veces atomic.Int64
 	var registro strings.Builder
 	s := conCobro(&veces)
@@ -367,12 +376,6 @@ func TestPAG_028_PAG_029_PAG_030_PAG_031_GrandeOSinFormaQuedaUsada(t *testing.T)
 	}
 	if !strings.Contains(registro.String(), "no se guardó") || strings.Contains(registro.String(), "xxxx") || strings.Contains(registro.String(), `"g"`) {
 		t.Fatal("el log no avisa o filtra")
-	}
-	if r := cobrar(s, "i", `{"irrepresentable":true}`); r.Estado != 500 {
-		t.Fatalf("sin forma: %d", r.Estado)
-	}
-	if r := cobrar(s, "i", `{"irrepresentable":true}`); r.Estado != 409 || veces.Load() != 2 {
-		t.Fatalf("reintento sin forma: %d", r.Estado)
 	}
 	if strings.Contains(registro.String(), secretoPrueba) {
 		t.Fatal("secreto en el log")

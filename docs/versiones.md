@@ -230,13 +230,17 @@ necesitan CSRF y sesiones, que TypeScript no tiene.
 `Servidor()` suma `Aviso(camino, secreto, accion, opciones...)`, `Idempotente()` e
 `IdempotenteEn(almacen)`, con `CabeceraFirma`, `Tolerancia`, la interfaz `Almacen` y
 `AlmacenEnMemoria()`. Solo usa la biblioteca estándar. Varias líneas `Cookie` se unen ahora con `"; "`
-en vez de `", "`. Nada de lo que había cambia de firma. `pagos.py` da 31 de 33 y 2 que no aplican:
+en vez de `", "`. Nada de lo que había cambia de firma. `pagos.py` da 32 de 34 y 2 que no aplican:
 necesitan CSRF y sesiones, que Go no tiene.
 
 Tras una revisión independiente: la marca en curso no vence mientras la acción corre, y en un almacén
-compartido se renueva; guardar y liberar exigen la ficha de la reserva; la identidad es solo
+compartido se renueva; guardar exige la ficha de la reserva; la identidad es solo
 `Authorization`; ser aviso es de la ruta resuelta y no del camino; y una respuesta con un estado o una
 cabecera que no se puede mandar gasta la clave.
+
+Si la acción empezó, la clave se gastó: también un 5xx se guarda y se repite. Se guardan hasta 64 KiB
+por respuesta, con sus cabeceras, y eso aparta cada clave en curso, así que caben unos 4000 cobros a
+la vez. `Liberar` sale de la interfaz `Almacen`.
 
 ### C#: `Aviso()` e `Idempotente()` (`PAG-001` a `PAG-033`)
 
