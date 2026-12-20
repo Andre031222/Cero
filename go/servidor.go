@@ -21,6 +21,8 @@ type Accion func(*Peticion) any
 
 type Medio func(p *Peticion, siguiente func() Respuesta) Respuesta
 
+type ManejadorDeError func(*Peticion, error) Respuesta
+
 type Plazos struct {
 	SinAvance   time.Duration
 	Escritura   time.Duration
@@ -57,6 +59,8 @@ type Aplicacion struct {
 	limitador  *limitador
 	cors       *cors
 	cabeceras  CabecerasDeSeguridad
+	defecto    Accion
+	alFallar   ManejadorDeError
 	registro   *log.Logger
 }
 
@@ -132,6 +136,16 @@ func (s *Aplicacion) SesionesEn(almacen AlmacenDeSesiones) *Aplicacion {
 
 func (s *Aplicacion) Usar(medio Medio) *Aplicacion {
 	s.medios = append(s.medios, medio)
+	return s
+}
+
+func (s *Aplicacion) PorDefecto(accion Accion) *Aplicacion {
+	s.defecto = accion
+	return s
+}
+
+func (s *Aplicacion) AlFallar(manejador ManejadorDeError) *Aplicacion {
+	s.alFallar = manejador
 	return s
 }
 
@@ -472,6 +486,15 @@ func (s *Aplicacion) despachar(p *Peticion, camino string) Respuesta {
 		if len(resolucion.permitidos) > 0 {
 			return Estado(405, "método no admitido").Con("Allow", strings.Join(resolucion.permitidos, ", "))
 		}
+		if s.defecto != nil {
+			return s.aSalvo(p, camino, func() Respuesta {
+				v := s.defecto(p)
+				if err, ok := v.(error); ok {
+					return s.fallar(p, camino, err)
+				}
+				return comoRespuesta(v)
+			})
+		}
 		return Estado(404, "no encontrado")
 	}
 	p.variables = resolucion.variables
@@ -512,8 +535,13 @@ func (s *Aplicacion) aSalvo(p *Peticion, patron string, hacer func() Respuesta) 
 
 func (s *Aplicacion) fallar(p *Peticion, patron string, v any) Respuesta {
 	var f *fallo
-	if err, ok := v.(error); ok && errors.As(err, &f) {
-		return Estado(f.estado, f.mensaje)
+	if err, ok := v.(error); ok {
+		if errors.As(err, &f) {
+			return Estado(f.estado, f.mensaje)
+		}
+		if s.alFallar != nil {
+			return s.alFallar(p, err)
+		}
 	}
 	s.registro.Printf("%s %s falló: %v", p.Metodo, patron, v)
 	return interno(patron)
