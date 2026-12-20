@@ -102,7 +102,7 @@ function prueba_json_imposible_de_serializar_es_500(): void
     igual(500, pedir($servidor, 'GET', '/x')->estado);
 }
 
-function prueba_cabecera_de_respuesta_con_salto_de_linea_es_500(): void
+function prueba_http_033_cabecera_de_respuesta_con_salto_de_linea_es_500(): void
 {
     $servidor = callado()->get('/x', fn() => new Respuesta(200, [['X-A', "a\r\nSet-Cookie: b"]]));
     [$salida, $c] = conversar("GET /x HTTP/1.1\r\nHost: x\r\n\r\n", $servidor);

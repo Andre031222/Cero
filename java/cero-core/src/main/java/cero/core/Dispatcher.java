@@ -79,11 +79,12 @@ final class Dispatcher implements Handler {
                 if (fallback == null) {
                     throw new HttpException(404, "no existe " + ctx.path());
                 }
-                fallback.handle(ctx.request(), ctx.response());
-                return null;
+                return ejecutar(c -> {
+                    fallback.handle(c.request(), c.response());
+                    return null;
+                }, ctx);
             }
-            Endpoint accion = preparar(ctx.route(), ctx);
-            Object outcome = idempotente == null ? accion.handle(ctx) : idempotente.atender(ctx, accion);
+            Object outcome = ejecutar(preparar(ctx.route(), ctx), ctx);
             render(outcome, ctx);
             return outcome;
         };
@@ -94,6 +95,10 @@ final class Dispatcher implements Handler {
             built = ctx -> step.handle(ctx, next);
         }
         return built;
+    }
+
+    private Object ejecutar(Endpoint accion, Context ctx) throws Exception {
+        return idempotente == null ? accion.handle(ctx) : idempotente.atender(ctx, accion);
     }
 
     private Endpoint preparar(RouteEntry route, Context context) {

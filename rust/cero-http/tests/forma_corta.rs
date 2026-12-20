@@ -120,3 +120,13 @@ fn head_sobre_una_ruta_corta_get() {
     let s = servidor().get("/", |_| "hola");
     assert_eq!(pedir(&s, "HEAD", "/", "").0, 200);
 }
+
+#[test]
+fn http_033_una_cabecera_con_salto_de_linea_es_un_500() {
+    let s = servidor().post("/c", |c| {
+        Respuesta::texto("ok").cabecera("X-Valor", &String::from_utf8_lossy(&c.peticion.cuerpo))
+    });
+    for (valor, estado) in [("bien", 200), ("a\r\nX-Robo: 1", 500), ("a\nX-Robo: 1", 500), ("a\rb", 500), ("a\0b", 500)] {
+        assert_eq!(pedir(&s, "POST", "/c", valor).0, estado, "{valor:?}");
+    }
+}

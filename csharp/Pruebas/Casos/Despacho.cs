@@ -109,7 +109,7 @@ public static class Despacho
         Afirmar.Igual(400, Pedir("POST", "/eco").Estado, "sin cuerpo:");
     }
 
-    public static async Task Cabecera_de_respuesta_con_salto_de_linea_da_500()
+    public static async Task Http_033_cabecera_de_respuesta_con_salto_de_linea_da_500()
     {
         using var banco = Banco.Nuevo(s => s.Get("/inyeccion", _ => Respuesta.Texto("x").Con("X-A", "a\r\nSet-Cookie: b=1")));
         var visto = await Cliente.Get(banco.Puerto, "/inyeccion");

@@ -36,7 +36,7 @@ final class Idempotente {
     Object atender(Context contexto, Endpoint accion) throws Exception {
         HttpMethod metodo = contexto.method();
         if (metodo != HttpMethod.POST && metodo != HttpMethod.PATCH
-                || contexto.route().endpoint() instanceof Aviso) {
+                || contexto.route() != null && contexto.route().endpoint() instanceof Aviso) {
             return accion.handle(contexto);
         }
         List<String> valores = contexto.request().headers().all(CABECERA);

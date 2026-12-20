@@ -125,7 +125,7 @@ test("una acción asíncrona se espera, y la consulta se lee por nombre", async 
   assert.equal((await responder("GET", "/tarde?q=a%20b")).cuerpo.toString(), '{"q":"a b"}')
 })
 
-test("una cabecera de respuesta con salto de línea da 500 y no se envía", async () => {
+test("HTTP-033 una cabecera de respuesta con salto de línea da 500 y no se envía", async () => {
   await conServidor((s) => s.get("/", () => new Respuesta(200).con("X-A", "a\r\nSet-Cookie: x=1")), async (p) => {
     const r = await pedir(p, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
     assert.equal(r.estado, 500)

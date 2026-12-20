@@ -15,6 +15,7 @@ class Conforme {
     private static void rutas(Request peticion, Response respuesta) throws Exception {
         switch (peticion.path()) {
             case "/eco" -> respuesta.send(peticion.bodyBytes());
+            case "/cabecera" -> respuesta.header("X-Valor", peticion.bodyText()).text("ok");
             case "/grande" -> respuesta.text("x".repeat(1 << 20));
             case "/descarga" -> respuesta.text("x".repeat(32 << 20));
             default -> respuesta.text("cero, conforme\n");

@@ -221,7 +221,7 @@ PRUEBA(ses_012_dos_servidores_con_el_mismo_almacen_ven_lo_mismo) {
     COMPRUEBA(otra.responder(segunda).cuerpo == "ana", "SES-012");
 }
 
-PRUEBA(una_cabecera_con_salto_de_linea_no_parte_la_respuesta) {
+PRUEBA(http_033_una_cabecera_con_salto_de_linea_no_parte_la_respuesta) {
     const auto s = Servidor{}
                        .get("/ir", [](const Contexto& c) { return Respuesta::redirigir(*c.consulta("a")); })
                        .get("/nombre", [](const Contexto&) { return Respuesta::nada().cabecera("X A", "v"); });

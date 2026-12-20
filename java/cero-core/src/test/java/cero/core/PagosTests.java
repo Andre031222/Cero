@@ -428,6 +428,20 @@ final class PagosTests {
 
         compartido();
 
+        var sinRuta = new AtomicInteger();
+        Server suelto = Cero.app().port(0).quiet().idempotente()
+                .fallback((peticion, respuesta) -> respuesta.text("cobro " + sinRuta.incrementAndGet())).start();
+        puerto = suelto.port();
+        try {
+            String cobro = "POST /nada HTTP/1.1\r\nHost: x\r\nIdempotency-Key: k-24\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            Check.equal("PAG-024: la acción sin ruta también gasta la clave",
+                    pedir(cobro).estado() + " " + pedir(cobro).estado() + " " + sinRuta.get(), "200 409 1");
+            Check.equal("PAG-024: sin clave corre como siempre",
+                    pedir(cobro.replace("Idempotency-Key: k-24\r\n", "")).estado() + " " + sinRuta.get(), "200 2");
+        } finally {
+            suelto.stop();
+        }
+
         var porOmision = Idempotencia.enMemoria(100_000, IdempotenciaEnMemoria.tope(4L << 30));
         for (int i = 0; i < 4_000; i++) {
             porOmision.reservar("k".repeat(64) + i, "h".repeat(200), "f");

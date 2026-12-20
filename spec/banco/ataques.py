@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import random
+import re
 import signal
 import socket
 import struct
@@ -138,6 +140,7 @@ CUERPO_TOPE = 10 << 20
 CONEXIONES = 64
 HOLGURA = 64 << 20
 OCTETOS_SUELTOS = 2 << 20
+SOLO_HTTP1 = False
 PID = 0
 
 DIGITOS = {"00000": "0", "00001": "1", "00010": "2", "011001": "3", "011010": "4",
@@ -616,6 +619,65 @@ def http_030(puerto: int):
                 f"{fin} con {recibidos >> 10} KiB de {total >> 10}")
 
 
+INYECCIONES = ["a\r\nX-Robo: 1", "a\nX-Robo: 1", "a\rX-Robo: 1", "a\x00b", "\r\n\r\nX-Robo", "a\r\n X-Robo: 1"]
+AZAR = int(os.environ.get("CERO_AZAR", "2000"))
+
+
+def valor_al_azar(azar: random.Random) -> str:
+    piezas = ["\r\n", "\n", "\r", "\x00", "\u010d\u010a", "\u560d\u560a", "\u2028", "\x85", "\x0b", "\t", " ", ":",
+              "X-Robo: 1", "Set-Cookie: robo=1", "%0d%0a", "\\r\\n", "\x7f"]
+    return "".join(azar.choice(piezas) if azar.random() < 0.5 else chr(azar.randrange(33, 127))
+                   for _ in range(azar.randrange(1, 12)))
+
+
+def http_033(puerto: int):
+    s = None
+
+    def pedir(valor: str):
+        nonlocal s
+        cuerpo = valor.encode()
+        for intento in (1, 2):
+            if s is None:
+                s = socket.create_connection(("127.0.0.1", puerto), timeout=5)
+            try:
+                s.sendall(f"POST /cabecera HTTP/1.1\r\nHost: x\r\nContent-Length: {len(cuerpo)}\r\n\r\n".encode() + cuerpo)
+                cabeza, resto = leer_respuesta(s)
+            except OSError:
+                cabeza = b""
+            if not cabeza or b"connection: close" in cabeza.lower():
+                s.close()
+                s = None
+            if cabeza:
+                break
+        lineas = re.split(rb"\r\n|\r|\n", cabeza)
+        return lineas[0][9:12], {l.split(b":")[0].lower() for l in lineas[1:]}, cabeza
+
+    estado, normales, cabeza = pedir("bien")
+    if estado != b"200" or b"X-Valor: bien" not in cabeza:
+        return False, f"legítimo: X-Valor: bien no vuelve: {cabeza[:120]!r}"
+    azar = random.Random(33)
+    enviadas = 0
+    for valor in INYECCIONES + [valor_al_azar(azar) for _ in range(AZAR)]:
+        estado, nombres, cabeza = pedir(valor)
+        prohibido = any(c in valor for c in "\r\n\x00")
+        if estado != b"500" and (prohibido or estado != b"200" or nombres - normales or b"\x00" in cabeza):
+            return False, f"{valor!r} da {estado.decode()!r} con {cabeza[:160]!r}"
+        enviadas += estado == b"200"
+    por_h2 = ""
+    if not SOLO_HTTP1:
+        c = H2(puerto)
+        for i, valor in enumerate(["bien", *INYECCIONES[:4]]):
+            flujo, cuerpo = 2 * i + 1, valor.encode()
+            c.mandar(trama(HEADERS, FIN_CABECERAS, flujo, post("/cabecera", len(cuerpo))) + trama(DATA, FIN_FLUJO, flujo, cuerpo))
+            t = c.vigilar(3, lambda t: t.tipo in (HEADERS, RST_STREAM) and t.flujo == flujo or t.tipo == GOAWAY)
+            visto = estado_h2(t.carga) if t and t.tipo == HEADERS else c.visto()
+            if visto != ("200" if i == 0 else "500"):
+                return False, f"por HTTP/2, {valor!r} da {visto}"
+        c.cerrar()
+        por_h2 = "; por HTTP/2, igual"
+    return True, f"{len(INYECCIONES)} inyecciones y {AZAR} valores al azar: ninguna cabecera de más, {enviadas} salen limpias{por_h2}"
+
+
 def subida_legitima(puerto: int):
     total = 4 << 20
     with socket.create_connection(("127.0.0.1", puerto), timeout=10) as s:
@@ -754,13 +816,14 @@ VECTORES = [
     ("HTTP-027", "legítimo: 4 MiB con Content-Length y en trozos de 64 KiB vuelven enteros", subida_legitima),
     ("HTTP-029", "HTTP/1.0 con Transfer-Encoding: la conexión se cierra tras responder", http_029),
     ("HTTP-030", "quien lee despacio no alarga la respuesta más allá de su plazo", http_030),
+    ("HTTP-033", "una cabecera de respuesta con CR, LF o NUL es un 500, nunca otra cabecera", http_033),
 ]
 
 
 def main() -> int:
-    global PID
+    global PID, SOLO_HTTP1
     orden = sys.argv[1:]
-    solo_http1 = orden[:1] == ["--solo-http1"]
+    solo_http1 = SOLO_HTTP1 = orden[:1] == ["--solo-http1"]
     if solo_http1:
         orden = orden[1:]
     if not orden:

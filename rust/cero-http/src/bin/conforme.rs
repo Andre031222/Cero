@@ -28,6 +28,7 @@ fn main() -> io::Result<()> {
         .get("/", |_| "cero, conforme\n")
         .get("/eco", eco)
         .post("/eco", eco)
+        .post("/cabecera", |c| Respuesta::texto("ok").cabecera("X-Valor", &String::from_utf8_lossy(&c.peticion.cuerpo)))
         .get("/grande", |_| "x".repeat(1 << 20))
         .get("/descarga", |_| "x".repeat(32 << 20))
         .aviso("/pagos/aviso", SECRETO, move |c| {
@@ -67,7 +68,7 @@ fn main() -> io::Result<()> {
             siguiente(c)
         })
         .get("/pagos/cuenta", move |_| json!({"avisos": ca.load(Ordering::SeqCst), "cobros": cb.load(Ordering::SeqCst)}))
-        .csrf(&["/eco", "/pagos/cobro"])
+        .csrf(&["/eco", "/cabecera", "/pagos/cobro"])
         .idempotente()
         .plazos(plazos);
     match puerto {

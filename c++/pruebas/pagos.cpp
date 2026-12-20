@@ -598,6 +598,17 @@ PRUEBA(pag_033_set_cookie_no_se_repite) {
     COMPRUEBA(tiene(a, "Set-Cookie") && !tiene(c, "Set-Cookie") && tiene(c, "Idempotent-Replayed"), "PAG-033");
 }
 
+PRUEBA(pag_024_la_accion_sin_ruta_pasa_por_las_mismas_guardas) {
+    auto veces = make_shared<atomic<int>>(0);
+    const auto cobrar = [veces](const Contexto&) { return Json{Objeto{{"cobro", ++*veces}}}; };
+    const auto s = Servidor{}.por_defecto(cobrar).idempotente();
+    for (int i = 0; i < 2; ++i) s.responder(pedir("POST", "/nada", {{"idempotency-key", "k24"}}));
+    COMPRUEBA(*veces == 1, "PAG-024: sin ruta, la clave también vale");
+    const auto g = Servidor{}.por_defecto(cobrar).csrf({});
+    COMPRUEBA(g.responder(pedir("POST", "/nada", {})).estado == 403 && *veces == 1, "SEG-016: sin ruta y sin token, 403");
+    COMPRUEBA(g.responder(pedir("GET", "/nada", {})).estado == 200, "SEG-015: un GET sin ruta pasa");
+}
+
 }
 
 PRUEBAS_MAIN

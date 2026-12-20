@@ -5,13 +5,13 @@ escribe contra los requisitos numerados y no traduciendo el código de otro leng
 mismos vectores: bytes sobre un socket que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: en marcha, hito 1, y pagos.** HTTP/1.1, ruteo, avisos firmados e idempotencia. **27 de 27
-vectores del banco**, **13 de 13 en los ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican
-todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **87 requisitos citados** por 134
+vectores del banco**, **14 de 14 en los ataques de HTTP/1.1** (los ocho de HTTP/2 no aplican
+todavía), **32 de los pagos** (2 no aplican sin sesiones ni CSRF) y **88 requisitos citados** por 134
 pruebas.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 13 de 13 · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
+| 1 | HTTP/1.1, ruteo, petición, respuesta y JSON | 27 de 27 · 14 de 14 · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-017`, `RUT-019`–`RUT-021`, `RUT-023`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | por hacer |
 | 3 | Seguridad transversal | por hacer |
 | 4 | Observabilidad | por hacer |

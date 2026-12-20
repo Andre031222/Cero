@@ -5,12 +5,12 @@ contra los requisitos numerados y no traduciendo el código de otro lenguaje, y 
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
 **Estado: hito 1, más pagos.** HTTP/1.1, ruteo, plazos, avisos firmados e idempotencia. **27 de 27
-vectores del banco**, 13 de 13 ataques de HTTP/1.1, 32 de 34 en `pagos.py` (los otros dos no
+vectores del banco**, 14 de 14 ataques de HTTP/1.1, 32 de 34 en `pagos.py` (los otros dos no
 aplican: sin CSRF ni sesiones) y 116 pruebas propias, que citan 82 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 13 de 13 ataques · `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
+| 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 14 de 14 ataques · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | por empezar |
 | 3 | Seguridad transversal | por empezar |
 | 4 | Observabilidad | por empezar |
@@ -216,7 +216,7 @@ a `Escuchar()` y toma el puerto de `PUERTO`, con `/`, `/eco`,
 `/grande` y `/descarga` como pide [`spec/banco/LEEME.md`](../spec/banco/LEEME.md). Con un plazo de
 0 o negativo sale con 1 sin escuchar.
 
-Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 27 de 27 vectores, 13 de 13 ataques de HTTP/1.1
+Resultado en macOS 27.2.1 sobre arm64, con Go 1.27.4: 27 de 27 vectores, 14 de 14 ataques de HTTP/1.1
 (los ocho de HTTP/2 salen «n/a») y 116 pruebas que pasan también con `-race`. En el de 2 MiB en trozos
 de un octeto la memoria crece 4 MiB.
 
@@ -255,7 +255,7 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 82: `HTTP-001`–`HTTP-032`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` y
+Hoy son 83: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` y
 `PAG-001`–`PAG-033`.
 
 ## Lo que falta

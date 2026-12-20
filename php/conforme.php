@@ -37,6 +37,7 @@ $servidor = servidor()
     ->get('/', fn() => "cero, conforme\n")
     ->get('/eco', $eco)
     ->post('/eco', $eco)
+    ->post('/cabecera', fn(Peticion $p) => new Respuesta(200, [['X-Valor', $p->cuerpo]], 'ok'))
     ->get('/texto', fn() => 'texto')
     ->get('/rut/a/{x}', fn(Peticion $p) => 'x=' . $p->variable('x'))
     ->get('/grande', fn() => str_repeat('x', 1 << 20))
@@ -52,7 +53,7 @@ $servidor = servidor()
         $interruptores[$n] = $estado;
         return null;
     })
-    ->csrf(new Csrf(['/eco', '/control', '/pagos/cobro']))
+    ->csrf(new Csrf(['/eco', '/cabecera', '/control', '/pagos/cobro']))
     ->idempotente()
     ->aviso('/pagos/aviso', SECRETO_DE_AVISOS, function (Peticion $p) use (&$cuentas) {
         $evento = $p->json();

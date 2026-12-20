@@ -841,3 +841,18 @@ fn pag_027_una_reserva_en_curso_aparta_64_kib_y_las_cabeceras_cuentan() {
     m.guardar("a", 1, Some(Respuesta::nada().cabecera("X-Larga", &"v".repeat(100)))).unwrap();
     assert_eq!(m.reservar("b", "h"), Ok(Reserva::Lleno), "PAG-027: las cabeceras ocupan octetos");
 }
+
+#[test]
+fn pag_024_la_accion_sin_ruta_pasa_por_las_mismas_guardas() {
+    let veces = Arc::new(AtomicU32::new(0));
+    let v = Arc::clone(&veces);
+    let cobrar = move |_: &cero_http::Contexto| v.fetch_add(1, Ordering::SeqCst).to_string();
+    let s = servidor().por_defecto(cobrar.clone()).idempotente();
+    for _ in 0..2 {
+        s.responder(&peticion("POST", "/nada", &[("Idempotency-Key", "k24")], b""), "x");
+    }
+    assert_eq!(veces.load(Ordering::SeqCst), 1, "PAG-024: sin ruta, la clave también vale");
+    let g = servidor().por_defecto(cobrar).csrf(&[]);
+    assert_eq!(g.responder(&peticion("POST", "/nada", &[], b""), "x").estado, 403, "SEG-016: sin ruta y sin token");
+    assert_eq!(g.responder(&peticion("GET", "/nada", &[], b""), "x").estado, 200, "SEG-015: un GET sin ruta pasa");
+}

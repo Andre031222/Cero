@@ -87,6 +87,7 @@ optional<string> de_pares(string_view cadena, string_view nombre) {
     return nullopt;
 }
 
+constexpr string_view kSinPatron = "";
 constexpr string_view kImposible = "respondió un estado fuera de 100 a 599 o una cabecera con caracteres prohibidos";
 
 bool se_puede_escribir(const Respuesta& r) {
@@ -371,13 +372,12 @@ Respuesta Servidor::atender_ruta(const Contexto& ctx, string_view camino,
         return Respuesta::codigo(405).cabecera("Allow", lista);
     }
     const auto* hay = get_if<Encontrada>(&resolucion);
-    if (hay == nullptr) {
-        return por_defecto_ ? por_defecto_(ctx) : Respuesta::codigo(404, "no encontrado");
-    }
+    const string_view nombre = hay != nullptr ? string_view{hay->nombre} : kSinPatron;
+    if (hay == nullptr && !acciones_.contains(nombre)) return Respuesta::codigo(404, "no encontrado");
 
     const auto ruta = patron(p, camino);
-    if (const auto aviso = avisos_.find(hay->nombre); aviso != avisos_.end()) {
-        return avisar(ctx, aviso->second, hay->nombre, ruta);
+    if (const auto aviso = avisos_.find(nombre); aviso != avisos_.end()) {
+        return avisar(ctx, aviso->second, nombre, ruta);
     }
 
     if (csrf_activo_) {
@@ -398,7 +398,7 @@ Respuesta Servidor::atender_ruta(const Contexto& ctx, string_view camino,
         }
     }
 
-    return sin_repetir(ctx, hay->nombre, ruta);
+    return sin_repetir(ctx, nombre, ruta);
 }
 
 Respuesta Servidor::avisar(const Contexto& ctx, const Aviso& aviso, string_view nombre,

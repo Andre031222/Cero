@@ -471,7 +471,7 @@ final class Http2Tests {
                     c.respuestaDe(c.pedir("GET", "/mudado")).estado(), 301);
 
             Http2Cliente.Respuesta partida = c.respuestaDe(c.pedir("GET", "/cabecera-partida"));
-            Check.equal("una cabecera de respuesta con caracteres de control es 500",
+            Check.equal("HTTP-033: una cabecera de respuesta con caracteres de control es 500",
                     partida.cabeceras().get(":status") + " " + partida.cabeceras().get("x-mala"), "500 null");
             Http2Cliente.Respuesta conCab = c.respuestaDe(c.pedir("GET", "/cabeceras"));
             Check.equal("las cabeceras salen en minúscula",

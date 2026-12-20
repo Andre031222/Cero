@@ -12,7 +12,7 @@ garantiza que todos se portan igual.
 [![En vivo: cero.ginit.dev](https://img.shields.io/badge/en_vivo-cero.ginit.dev-555?style=flat-square&labelColor=000)](https://cero.ginit.dev)
 
 > [!NOTE]
-> **English** — Cero is a backend framework defined as a language-neutral contract: 195 numbered
+> **English** — Cero is a backend framework defined as a language-neutral contract: 196 numbered
 > requirements in [`spec/`](spec/), implemented in Java, Rust, C++, Python, PHP and Go, and checked by a
 > black-box test bench that only sees bytes on a socket. Zero runtime dependencies everywhere.
 > One install line per language is in the table below. Documentation in English lives at
@@ -92,7 +92,7 @@ empaquetar un WAR y confiar en la configuración del servidor. Por eso Cero trae
 HTTP/1.1 y HTTP/2, con TLS: `java -jar app.jar` y está corriendo.
 
 De ahí salió la idea que lo define: **lo que importa no es una implementación, sino el
-comportamiento**. Ese comportamiento está escrito en [`spec/`](spec/) como 195 requisitos numerados
+comportamiento**. Ese comportamiento está escrito en [`spec/`](spec/) como 196 requisitos numerados
 —rutas, pipeline, petición y respuesta, sesiones, seguridad, HTTP/2— y cada lenguaje lo implementa
 desde cero, sin copiar el código de otro.
 
@@ -110,34 +110,34 @@ Tres principios:
 
 | Implementación | Estado | Banco | Ataques | h2spec | Requisitos |
 |---|---|---|---|---|---|
-| [Java](java/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 195 |
-| [Rust](rust/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
-| [C++](c++/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 187 aplicables |
-| [Python](python/) | sin TLS ni ALPN | 27 de 27 | 21 de 21 | 145 de 146 | 189 de 189 aplicables |
-| [PHP](php/) | completa | 27 de 27 | 21 de 21 | 145 de 146 | los 190 aplicables |
-| [Go](go/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 49 citados en pruebas |
-| [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 87 citados en pruebas |
-| [TypeScript](typescript/) | en marcha, hito 1 | 27 de 27 | 13 de 13, sin HTTP/2 | todavía no | 53 citados en pruebas |
+| [Java](java/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | los 196 |
+| [Rust](rust/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | 190 de 190 aplicables |
+| [C++](c++/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | los 188 aplicables |
+| [Python](python/) | sin TLS ni ALPN | 27 de 27 | 22 de 22 | 145 de 146 | 190 de 190 aplicables |
+| [PHP](php/) | completa | 27 de 27 | 22 de 22 | 145 de 146 | los 191 aplicables |
+| [Go](go/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 50 citados en pruebas |
+| [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 55 citados en pruebas |
+| [TypeScript](typescript/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 54 citados en pruebas |
 
 - **Banco:** 27 vectores de conformidad con HTTP/1.1 (RFC 9112), cuatro de ellos de `RUT-038`.
-- **Ataques:** 21 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
+- **Ataques:** 22 vectores de abuso, inspirados en la familia HTTP/2 Bomb, más pruebas de que el
   tráfico legítimo grande no se castiga. Están en [`spec/banco/ataques.py`](spec/banco/ataques.py).
 - **h2spec:** el único fallo es el mismo en las cinco, porque la prueba asume un puerto dedicado a h2c.
 - **Rust** no tiene el cambio por `Upgrade: h2c`, así que no le aplican `H2-056` a `H2-061`, de
-  ahí 189.
+  ahí 190.
 - **C++** no cita siete requisitos que se retiran por no poderse observar desde fuera (`RUT-032` a
   `RUT-034`, `RUT-036`, `RUT-037`, `SES-011` y `SES-013`), ni `H2-059`, porque no termina TLS él
-  mismo; de ahí 187. `HTTP-027` y `HTTP-029` los cubre `ataques.py`, y las pruebas citan otros 182.
+  mismo; de ahí 188. `HTTP-027` lo cubre `ataques.py`; las pruebas citan los demás.
 - **Python** habla HTTP/1.1 y HTTP/2 en el mismo puerto, por conocimiento previo o por
   `Upgrade: h2c`, sin que la aplicación escriba nada. Le falta TLS, y con él ALPN: h2 solo entra en
   claro. No cita los cinco de `RUT-` que se retiran ni `H2-059`, porque no termina TLS;
-  de ahí 189. Le falta `RUT-038`: `//eco` recibe 200.
-- **PHP** cumple 187 de los 190 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
+  de ahí 190.
+- **PHP** cumple los 191 requisitos que le aplican, sobre un solo proceso con `stream_select`. No
   cita los cinco de inyección de dependencias que se retiran (`RUT-032` a `RUT-034`, `RUT-036`,
-  `RUT-037`); de ahí 190 y no 195. Sus 470 pruebas propias citan 190, y `HTTP-029` lo cubre `ataques.py`. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
+  `RUT-037`); de ahí 191 y no 196. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
   (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
-  `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
+  `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
 - **C#** tiene HTTP/1.1 con su propio servidor sobre `System.Net.Sockets`, sin Kestrel ni
   NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 44,8 MiB, medida como
   dice [su ejemplo](ejemplos/csharp/).

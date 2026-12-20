@@ -7,12 +7,12 @@ que es la parte donde una implementación descuidada se convierte en un agujero.
 `java/cero-http/src/test/java/cero/http/ConformidadTests.java`. Ninguno está inventado: el orden y
 la redacción se han pasado a forma normativa, pero lo que exigen es exactamente lo que la
 implementación en Java hace hoy y verifica en cada compilación. Los de plazos y topes, persistencia, arranque
-y parada (`HTTP-024` a `HTTP-032`) son posteriores y nacieron de un vector del banco o de una revisión,
+y parada (`HTTP-024` a `HTTP-033`) son posteriores y nacieron de un vector del banco o de una revisión,
 como los de HTTP/2 Bomb.
 
 **Cómo leerlo.** `DEBE` y `NO DEBE` en el sentido del RFC 2119. La columna «RFC» cita el apartado
 que lo obliga. Una implementación conforme cumple los 32: veintitrés se comprueban con
-los vectores de `banco/conformidad-http1.json` y los nueve de `HTTP-024` a `HTTP-032` con `banco/ataques.py`.
+los vectores de `banco/conformidad-http1.json` y los diez de `HTTP-024` a `HTTP-033` con `banco/ataques.py`.
 
 ## Forma de la petición
 
@@ -84,6 +84,13 @@ con abrir conexiones y no hablar.
 | `HTTP-026` | Una petición que declara un `Content-Length` mayor que el tope configurado, 10 MiB por defecto, DEBE recibir 413 antes de que corra la acción. Un cuerpo por trozos que pasa del tope DEBE dejar de leerse, y DEBE recibir 413 si la respuesta no ha empezado o cerrar la conexión si ya empezó. | 9110 §15.5.14 |
 | `HTTP-027` | La memoria que ocupa el cuerpo de una petición DEBE crecer con los octetos de datos que de verdad llegan, nunca con la longitud anunciada: un `Content-Length` o un tamaño de trozo dentro del tope NO DEBE hacer que se reserve ese tamaño antes de que lleguen los octetos. Un cuerpo en trozos diminutos NO DEBE ocupar por cada trozo más que sus datos, o DEBE recibir 413 al pasar un tope de octetos en el cable. | — |
 | `HTTP-030` | Una respuesta DEBE avanzar al menos 1 MiB, o lo que le falte, en cada plazo de escritura configurado, contado desde que empieza a escribirse: con un plazo de 60 s, unos 17 KiB/s. Si en un plazo no avanza eso, la conexión DEBE cortarse en seco, con un RST: un cierre normal deja al sistema con lo pendiente, varios MiB por conexión en Linux, entregándolo al mismo ritmo. Un cliente que lee unos pocos octetos cada poco NO DEBE sostener una respuesta por debajo de ese ritmo. | 9112 §9.5 |
+| `HTTP-033` | Una cabecera de respuesta cuyo valor lleva CR, LF o NUL NO DEBE salir: la respuesta DEBE ser 500. Un valor que la implementación no pueda escribir tal cual, como una letra fuera de Latin-1, NO DEBE convertirse en uno de esos octetos. Vale igual en HTTP/2. | 9110 §5.5 |
+
+`HTTP-033` es la inyección de cabeceras: una aplicación que redirige a algo que escribió el usuario
+no puede acabar mandando un `Set-Cookie` que no puso. El banco manda seis inyecciones conocidas y
+2000 valores al azar con semilla fija, y mira que no aparezca ninguna cabecera de más. El azar no
+sobra: un valor con `U+010D U+010A` se vuelve CR LF si se escribe con un octeto por letra, y ninguna
+de las seis lo prueba. `CERO_AZAR=100000` alarga la tanda.
 
 `HTTP-025` existe porque los dos errores son silenciosos. En un socket, un plazo de 0 suele querer
 decir «sin plazo», y en una cuenta atrás quiere decir «ya pasó». Cualquiera de las dos lecturas

@@ -106,7 +106,7 @@ def main():
     try:
         app = servidor(registro=registro, metricas=metricas,
                        acceso=Acceso(entorno.get("CERO_CONF_ACCESO") or None, ignoradas=IGNORADAS),
-                       csrf=Csrf(exentas=["/eco", "/control", "/pagos/cobro"]),
+                       csrf=Csrf(exentas=["/eco", "/cabecera", "/control", "/pagos/cobro"]),
                        **plazos(sys.argv[2:3]))
     except ValueError as fallo:
         print(f"cero no arranca: plazo inválido: {fallo}", file=sys.stderr, flush=True)
@@ -120,6 +120,7 @@ def main():
         .get("/", lambda peticion: "cero, conforme\n") \
         .get("/eco", eco) \
         .post("/eco", eco) \
+        .post("/cabecera", lambda peticion: Respuesta(200, [("X-Valor", peticion.cuerpo.decode())], b"ok")) \
         .get("/texto", lambda peticion: "texto") \
         .get("/grande", lambda peticion: b"x" * (1 << 20)) \
         .get("/descarga", lambda peticion: b"x" * (32 << 20)) \

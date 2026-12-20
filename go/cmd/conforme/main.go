@@ -88,6 +88,7 @@ func main() {
 		Get("/", func(*cero.Peticion) any { return "cero, conforme\n" }).
 		Get("/eco", eco).
 		Post("/eco", eco).
+		Post("/cabecera", func(p *cero.Peticion) any { return cero.Estado(200, "ok").Con("X-Valor", string(p.Cuerpo)) }).
 		Get("/grande", repetido(1<<20)).
 		Get("/descarga", repetido(32<<20)).
 		Aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", recibir).

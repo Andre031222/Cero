@@ -14,7 +14,7 @@ const AQUI = import.meta.dirname
 
 const cabeza = (r: Respuesta) => Buffer.concat(serializar(r)).toString("latin1").split("\r\n\r\n")[0]!
 
-test("una cabecera cuyo valor lleva U+010D U+010A no inyecta otra cabecera", async () => {
+test("HTTP-033 una cabecera cuyo valor lleva U+010D U+010A no inyecta otra cabecera", async () => {
   await conServidor((s) => s.get("/h", (p) => new Respuesta(200).con("X-Nombre", p.parametro("n") ?? "")), async (p) => {
     const r = await pedir(p, "GET /h?n=%C4%8D%C4%8ASet-Cookie:%20pwn=1 HTTP/1.1\r\nHost: x\r\n\r\n")
     assert.equal(r.estado, 500)

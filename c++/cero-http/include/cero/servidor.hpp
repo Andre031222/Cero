@@ -133,7 +133,7 @@ public:
 
     template <class F>
     Servidor&& por_defecto(F f) && {
-        por_defecto_ = [f = std::move(f)](const Contexto& c) { return en_respuesta(f, c); };
+        acciones_[""] = [f = std::move(f)](const Contexto& c) { return en_respuesta(f, c); };
         return std::move(*this);
     }
 
@@ -209,7 +209,6 @@ private:
     std::shared_ptr<Claves> claves_;
     std::vector<Medio> medios_;
     AlFallar al_fallar_;
-    Accion por_defecto_;
     std::shared_ptr<Sesiones> sesiones_ =
         std::make_shared<Almacen>(std::chrono::minutes{30}, std::chrono::hours{8});
     Proteccion proteccion_;

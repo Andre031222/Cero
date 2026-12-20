@@ -744,3 +744,15 @@ func TestRUT_038_UnCaminoConBarrasDeMasNoEsquivaUnGuardia(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTP_033_UnaCabeceraConSaltoDeLineaEsUn500(t *testing.T) {
+	direccion := arrancar(t, Servidor().Post("/c", func(p *Peticion) any {
+		return Estado(200, "ok").Con("X-Valor", string(p.Cuerpo))
+	}))
+	for valor, estado := range map[string]int{"bien": 200, "a\r\nX-Robo: 1": 500, "a\nX-Robo: 1": 500, "a\rb": 500, "a\x00b": 500} {
+		v := pedir(t, direccion, "POST /c HTTP/1.1\r\nHost: x\r\nContent-Length: "+strconv.Itoa(len(valor))+"\r\n\r\n"+valor)
+		if v.estado != estado {
+			t.Fatalf("%q: visto %d", valor, v.estado)
+		}
+	}
+}

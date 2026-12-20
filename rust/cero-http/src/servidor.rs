@@ -26,11 +26,12 @@ type AlFallar = Box<dyn Fn(&Contexto, &Fallo) -> Respuesta + Send + Sync>;
 pub type Siguiente<'s> = &'s dyn Fn(&Contexto) -> Respuesta;
 type Medio = Box<dyn Fn(&Contexto, Siguiente) -> Respuesta + Send + Sync>;
 
+const SIN_PATRON: &str = "";
+
 pub struct Servidor {
     router: Router,
     acciones: HashMap<String, Accion>,
     al_fallar: Option<AlFallar>,
-    por_defecto: Option<Accion>,
     sin_registrar: Vec<String>,
     medios: Vec<Medio>,
     registro: Registro,
@@ -58,7 +59,6 @@ pub fn servidor() -> Servidor {
         router: Router::nuevo(),
         acciones: HashMap::new(),
         al_fallar: None,
-        por_defecto: None,
         sin_registrar: Vec::new(),
         medios: Vec::new(),
         registro: Registro::nuevo(),
@@ -173,7 +173,7 @@ impl Servidor {
         mut self,
         f: impl Fn(&Contexto) -> R + Send + Sync + 'static,
     ) -> Servidor {
-        self.por_defecto = Some(Box::new(move |c| f(c).en_respuesta()));
+        self.acciones.insert(SIN_PATRON.into(), Box::new(move |c| f(c).en_respuesta()));
         self
     }
 
@@ -456,10 +456,10 @@ impl Servidor {
                 return Respuesta::texto("").estado(405).cabecera("Allow", &verbos.join(", "))
             }
             Resolucion::NoHay => {
-                return match &self.por_defecto {
-                    Some(f) => f(ctx).unwrap_or_else(|fallo| self.del_fallo(ctx, destino.patron, &fallo)),
-                    None => Respuesta::texto("no encontrado").estado(404),
+                if !self.acciones.contains_key(SIN_PATRON) {
+                    return Respuesta::texto("no encontrado").estado(404);
                 }
+                SIN_PATRON
             }
         };
 

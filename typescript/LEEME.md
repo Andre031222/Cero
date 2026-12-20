@@ -10,7 +10,7 @@ HTTP/2.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
-| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 27 de 27 vectores · 13 de 13 ataques de HTTP/1.1 · 53 requisitos citados |
+| 1 | HTTP/1.1, ruteo, petición y respuesta, JSON | 27 de 27 vectores · 14 de 14 ataques de HTTP/1.1 · 54 requisitos citados |
 
 ## Cómo se usa
 
@@ -262,7 +262,7 @@ Los requisitos se cuentan en las pruebas, por el nombre de cada una:
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' pruebas | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Da 86: `HTTP-001` a `HTTP-032`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
+Da 87: `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013`, `RUT-019` a `RUT-021`, `RUT-023` a
 `RUT-026`, `RUT-038` y, en `pruebas/pagos.test.ts`, de `PAG-001` a `PAG-033`.
 
 El tipado se comprueba con `tsc`, que no es parte del repositorio. Con `typescript` y

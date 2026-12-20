@@ -23,10 +23,10 @@ dedicado a h2c y no aplica aquí.
 | 10 | HTTP/2 · control de flujo de salida | h2spec de 130 a 145 · 18 pruebas |
 | 11 | Ruteo, fallos, dependencias y validación | 172 de los 173 requisitos · 36 pruebas |
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
-| 13 | Plazos, topes y HTTP/2 Bomb | **188 de 188** · 21 de 21 en `ataques.py` · 13 pruebas |
+| 13 | Plazos, topes y HTTP/2 Bomb | **190 de 190** · 22 de 22 en `ataques.py` · 13 pruebas |
 | 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-033` · 34 de 34 en `pagos.py` · 51 pruebas |
 
-**Los 189 requisitos que le aplican**, de los 195 del contrato. Los seis que no le aplican,
+**Los 190 requisitos que le aplican**, de los 196 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
 conocimiento previo. Los primeros 23 de HTTP/1.1 los comprueban los vectores del banco y los otros 166,
 una prueba que los cita. Las pruebas citan 168 en total, porque dos de esos 23 también tienen la suya; los de plazos, topes, arranque y parada, además, por `spec/banco/ataques.py`. Se cuentan así:

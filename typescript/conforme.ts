@@ -1,4 +1,4 @@
-import { Rechazo, json, servidor as crear, type Servidor } from "./cero/indice.ts"
+import { Rechazo, Respuesta, json, servidor as crear, type Servidor } from "./cero/indice.ts"
 
 const [puerto, plazo] = process.argv.slice(2)
 const ajustes = plazo === undefined ? {} : { espera: Number(plazo), inactividad: 2 * Number(plazo) }
@@ -19,6 +19,7 @@ servidor
   .get("/", () => "ok")
   .get("/eco", (p) => p.cuerpo)
   .post("/eco", (p) => p.cuerpo)
+  .post("/cabecera", (p) => new Respuesta(200, [["X-Valor", p.cuerpo.toString()]], Buffer.from("ok")))
   .get("/grande", () => Buffer.alloc(1 << 20, "a"))
   .get("/descarga", () => (descarga ??= Buffer.alloc(32 << 20, "a")))
   .get("/falla", () => {

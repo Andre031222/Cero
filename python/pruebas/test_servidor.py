@@ -101,7 +101,7 @@ class Socket(unittest.TestCase):
         estado, cabeceras, _ = pedir(self.puerto, b"PUT /usuarios/1 HTTP/1.1\r\nHost: x\r\n\r\n")
         self.assertEqual((estado, cabeceras["allow"]), (405, "DELETE, GET, HEAD"))
 
-    def test_cabecera_con_salto_de_linea_da_500_y_no_se_inyecta(self):
+    def test_http_033_cabecera_con_salto_de_linea_da_500_y_no_se_inyecta(self):
         with contextlib.redirect_stderr(io.StringIO()):
             estado, cabeceras, _ = pedir(self.puerto, b"GET /inyecta HTTP/1.1\r\nHost: x\r\n\r\n")
         self.assertEqual(estado, 500)

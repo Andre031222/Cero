@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
         .get("/", [](const Contexto&) { return "cero, conforme\n"; })
         .get("/eco", eco)
         .post("/eco", eco)
+        .post("/cabecera", [](const Contexto& c) { return Respuesta::texto("ok").cabecera("X-Valor", c.peticion.cuerpo); })
         .get("/grande", [](const Contexto&) { return string(1 << 20, 'x'); })
         .get("/descarga", [](const Contexto&) { return string(32 << 20, 'x'); })
         .aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", avisar)
@@ -85,7 +86,7 @@ int main(int argc, char** argv) {
             return Json{Objeto{{"avisos", avisos.load()}, {"cobros", cobros.load()}}};
         })
         .usar(abrir_en_protegido)
-        .csrf({"/eco", "/pagos/cobro"})
+        .csrf({"/eco", "/cabecera", "/pagos/cobro"})
         .idempotente()
         .plazos(plazos)
         .escuchar(puerto);
