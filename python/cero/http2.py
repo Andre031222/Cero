@@ -181,7 +181,7 @@ class Conexion:
             self.ahora = time.monotonic()
             self._vencer()
             if self.salida and self.ahora >= self.escritura:
-                return
+                raise TimeoutError("el cliente no lee")
             if self.cerrando and not self.salida:
                 if not self.cortada:
                     self.cortada = True
