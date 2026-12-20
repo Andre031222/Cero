@@ -433,14 +433,18 @@ def otra_identidad():
     return ok, f"{a} y {b}, cobros {antes} → {despues}"
 
 
-def falla_libera():
+def falla_se_guarda():
+    return repite_500({"monto": 60, "falla": True})
+
+
+def repite_500(cuerpo):
     k = clave()
-    cuerpo = {"monto": 60, "falla": True}
     antes = cobros()
-    a, _, _ = cobrar(k, cuerpo)
-    b, _, _ = cobrar(k, cuerpo)
+    a, _, primera = cobrar(k, cuerpo)
+    b, cb, segunda = cobrar(k, cuerpo)
     despues = cobros()
-    return a == 500 and b == 500 and despues == antes + 2, f"{a} y {b}, cobros {antes} → {despues}"
+    ok = a == b == 500 and primera == segunda and cb.get("idempotent-replayed") == ["true"] and despues == antes + 1
+    return ok, f"{a} y {b} (Idempotent-Replayed {cb.get('idempotent-replayed')}), cobros {antes} → {despues}"
 
 
 def rechazo_no_gasta():
@@ -468,13 +472,20 @@ def cuatrocientos_se_guarda():
 
 
 def sin_forma():
-    k = clave()
-    cuerpo = {"monto": 85, "irrepresentable": True}
+    return repite_500({"monto": 85, "irrepresentable": True})
+
+
+def no_cabe():
     antes = cobros()
-    a, _, _ = cobrar(k, cuerpo)
-    b, _, _ = cobrar(k, cuerpo)
+    cabe, pasa = clave(), clave()
+    a, _, primera = cobrar(cabe, {"monto": 90, "relleno": 60000})
+    b, cb, segunda = cobrar(cabe, {"monto": 90, "relleno": 60000})
+    c, _, entera = cobrar(pasa, {"monto": 95, "relleno": 70000})
+    d, _, _ = cobrar(pasa, {"monto": 95, "relleno": 70000})
     despues = cobros()
-    return a == 500 and b == 409 and despues == antes + 1, f"{a} y, al reintentar, {b}; cobros {antes} → {despues}"
+    ok = (a == b == c == 200 and len(primera) > 60000 and primera == segunda and cb.get("idempotent-replayed") == ["true"]
+          and len(entera) > 70000 and d == 409 and despues == antes + 2)
+    return ok, f"60 000: {a} y {b}; 70 000: {c} y {d}; cobros {antes} → {despues}"
 
 
 def aviso_sin_idempotencia():
@@ -543,10 +554,11 @@ VECTORES = [
     ("PAG-021", "misma clave y otro cuerpo: 422 sin tocar lo guardado", otro_cuerpo),
     ("PAG-022", "misma clave en curso: 409 o la copia al terminar, y una sola vez", concurrente),
     ("PAG-023", "misma clave desde otra identidad: otra operación", otra_identidad),
-    ("PAG-024", "un 500 libera la clave", falla_libera),
+    ("PAG-024", "un 500 de la acción se guarda y se repite", falla_se_guarda),
     ("PAG-024", "un 403 de CSRF, antes de la acción, no gasta la clave", rechazo_no_gasta),
     ("PAG-024", "un 400 que da la acción se guarda y se repite", cuatrocientos_se_guarda),
-    ("PAG-031", "la acción terminó pero la respuesta no se pudo formar: 500 y después 409", sin_forma),
+    ("PAG-030", "una respuesta de 60 000 octetos se repite; una de 70 000 se entrega y después 409", no_cabe),
+    ("PAG-031", "la acción terminó pero la respuesta no se pudo formar: 500, y se repite sin otra acción", sin_forma),
     ("PAG-032", "un aviso no pasa por idempotente(): el 401 no queda guardado", aviso_sin_idempotencia),
     ("PAG-023", "cookies en dos cabeceras: la sesión cuenta y no hay repetición cruzada", cookies_partidas),
 ]

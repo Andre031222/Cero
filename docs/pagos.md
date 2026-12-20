@@ -1,7 +1,7 @@
 # Pagos con Cero
 
-**Estado: los ocho lenguajes lo implementan.** Java, Rust, C++, Python y PHP pasan los 33 vectores
-del juez ([`spec/banco/pagos.py`](../spec/banco/pagos.py)). Go, C# y TypeScript pasan 31; los otros
+**Estado: los ocho lenguajes lo implementan.** Java, Rust, C++, Python y PHP pasan los 34 vectores
+del juez ([`spec/banco/pagos.py`](../spec/banco/pagos.py)). Go, C# y TypeScript pasan 32; los otros
 dos no les aplican, porque piden CSRF y sesiones. El contrato es [`spec/pagos.md`](../spec/pagos.md),
 `PAG-001` a `PAG-033`.
 
@@ -78,8 +78,8 @@ curl -X POST 127.0.0.1:8080/cobros \
 | la misma clave desde otra identidad (`Authorization` o sesión) | es otra operación |
 | la misma clave después de un 400 o 403 de la acción | la misma respuesta: la clave ya se gastó |
 | la misma clave después de un 403 de CSRF, un 413 o un 429 | la acción corre: no llegó a ejecutarse |
-| la misma clave después de un 500 | la acción corre otra vez |
-| la misma clave cuando la primera respuesta pasó de 1 MiB y no se guardó | 409: la acción no se repite |
+| la misma clave después de un 500 de la acción | el mismo 500: para intentarlo de nuevo, una clave nueva |
+| la misma clave cuando la primera respuesta pasó de 64 KiB y no se guardó | 409: la acción no se repite |
 | una clave vacía, de más de 255 caracteres o con algo que no sea `A-Z a-z 0-9 - _ . :` | 400 |
 
 Sin `Authorization` y sin sesión, todos los clientes son la misma identidad: con clientes anónimos, la clave tiene que ser un UUID aleatorio. `Set-Cookie` no se guarda ni se repite. Las rutas de `aviso()` no pasan por `idempotente()`.
