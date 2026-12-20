@@ -219,10 +219,11 @@ Cada punto cambia un comportamiento que alguien podía estar usando:
 `servidor().aviso(camino, secreto, accion, opciones?)` y `.idempotente(almacen?)`, en
 `typescript/cero/pagos.ts`, con `node:crypto` y nada más. `Memoria` es el almacén por omisión
 (100 000 claves, 256 MiB) y la interfaz `Almacen` permite otro, también asíncrono: `reservar`
-devuelve una `ficha`, y `guardar` y `liberar` solo tocan la reserva de esa ficha. La marca en curso
-no caduca mientras la acción corre. La identidad es `Authorization`. Nada de lo que había cambia de
-firma; `serializar` comprueba la respuesta con la nueva `comprobar`. `python3 spec/banco/pagos.py`
-da 31 pasan y 2 no aplican contra `conforme.ts`, tres veces seguidas sobre el mismo proceso: los dos
+devuelve una `ficha`, y `guardar` solo toca la reserva de esa ficha. La marca en curso no caduca
+mientras la acción corre. Si la acción empezó, la clave se gastó: se guarda y se repite lo que
+respondió, con cualquier estado, hasta 64 KiB. `Almacen` ya no tiene `liberar`. La identidad es
+`Authorization`. `new Rechazo` con un estado fuera de 200 a 599 lanza `RangeError`, y una respuesta
+imposible de enviar da el mismo 500 que una acción que falla. `python3 spec/banco/pagos.py` da 32 pasan y 2 no aplican contra `conforme.ts`, tres veces seguidas sobre el mismo proceso: los dos
 necesitan CSRF y sesiones, que TypeScript no tiene.
 
 ### Go: avisos firmados e idempotencia (`PAG-001` a `PAG-033`)

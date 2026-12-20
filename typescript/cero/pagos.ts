@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { Rechazo } from "./errores.ts"
 import type { Peticion } from "./peticion.ts"
-import { Respuesta, comoRespuesta, comprobar, texto } from "./respuesta.ts"
+import { Respuesta, comoRespuesta, texto } from "./respuesta.ts"
 import type { Accion } from "./ruta.ts"
 
 export const TOLERANCIA = 300
@@ -79,7 +79,7 @@ export function aviso(secreto: string | Buffer, accion: Accion, opciones: Opcion
 export const RETENCION = 24 * 60 * 60 * 1000
 export const MAXIMO_CLAVES = 100_000
 export const OCTETOS_CLAVES = 256 << 20
-export const TOPE_GUARDADA = 1 << 20
+export const TOPE_GUARDADA = 64 << 10
 const ESCRITURAS = new Set(["POST", "PATCH"])
 const CLAVE = /^[A-Za-z0-9\-_.:]{1,255}$/
 
@@ -93,7 +93,6 @@ export interface Almacen {
   reservar(clave: string, huella: string): Quizas<Reserva | Previa | "lleno">
   renovar?(clave: string, ficha: string): Quizas<void>
   guardar(clave: string, ficha: string, huella: string, respuesta: Respuesta | "no cabe"): Quizas<void>
-  liberar(clave: string, ficha: string): Quizas<void>
 }
 
 const peso = (guardada: Guardada) =>
@@ -147,11 +146,6 @@ export class Memoria implements Almacen {
     this.entradas.set(clave, { huella, guardada: respuesta, ficha, vence: Date.now() + this.retencion })
     this.usados += peso(respuesta)
   }
-
-  liberar(clave: string, ficha: string) {
-    const entrada = this.entradas.get(clave)
-    if (entrada?.ficha === ficha) this.quitar(clave, entrada)
-  }
 }
 
 function leerClave(valores: string[]): string {
@@ -177,10 +171,10 @@ function repetir(huella: string, previa: Previa): Respuesta {
 }
 
 export async function idempotencia(
-  almacen: Almacen, peticion: Peticion, accion: Accion, avisar: (mensaje: string) => void,
+  almacen: Almacen, peticion: Peticion, ejecutar: () => Promise<Respuesta>, avisar: (mensaje: string) => void,
 ): Promise<Respuesta> {
   const valores = peticion.todas("idempotency-key")
-  if (!ESCRITURAS.has(peticion.verbo) || valores.length === 0) return comoRespuesta(await accion(peticion))
+  if (!ESCRITURAS.has(peticion.verbo) || valores.length === 0) return ejecutar()
   const clave = leerClave(valores)
   const autorizacion = peticion.todas("authorization")
   if (autorizacion.length > 1) throw new Rechazo(400, "Authorization repetida")
@@ -202,33 +196,11 @@ export async function idempotencia(
   const { arriendo, renovar } = almacen
   const latido = arriendo && renovar ? setInterval(() => anotar(() => renovar.call(almacen, llave, ficha)), arriendo / 2) : undefined
   latido?.unref()
-  let valor: unknown
-  try {
-    valor = await accion(peticion)
-  } catch (fallo) {
-    if (!(fallo instanceof Rechazo) || fallo.estado >= 500) {
-      await anotar(() => almacen.liberar(llave, ficha))
-      throw fallo
-    }
-    valor = texto(fallo.message, fallo.estado)
-  } finally {
-    clearInterval(latido)
-  }
-  let respuesta: Respuesta
-  try {
-    respuesta = comoRespuesta(valor)
-    comprobar(respuesta)
-  } catch (fallo) {
-    await anotar(() => almacen.guardar(llave, ficha, huella, "no cabe"))
-    throw fallo
-  }
-  if (respuesta.estado >= 500) {
-    await anotar(() => almacen.liberar(llave, ficha))
-    return respuesta
-  }
+  const respuesta = await ejecutar()
   const guardada = new Respuesta(respuesta.estado, respuesta.cabeceras.filter(([n]) => n.toLowerCase() !== "set-cookie"), respuesta.cuerpo)
   const cabe = peso(guardada) <= TOPE_GUARDADA
   if (!cabe) avisar(`cero: ${lugar}: la respuesta no cabe en el almacén de idempotencia y no se guarda`)
   await anotar(() => almacen.guardar(llave, ficha, huella, cabe ? guardada : "no cabe"))
+  clearInterval(latido)
   return respuesta
 }

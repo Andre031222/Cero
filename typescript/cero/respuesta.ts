@@ -50,7 +50,10 @@ export function redirigir(destino: string, estado = 302): Respuesta {
 const esPar = (par: unknown) => Array.isArray(par) && par.length === 2 && par.every((v) => typeof v === "string")
 
 export function comoRespuesta(valor: unknown): Respuesta {
-  if (valor instanceof Respuesta) return valor
+  if (valor instanceof Respuesta) {
+    comprobar(valor)
+    return valor
+  }
   if (valor === undefined || valor === null) return new Respuesta(204)
   if (typeof valor === "string") return texto(valor)
   if (valor instanceof Uint8Array) {
@@ -60,13 +63,15 @@ export function comoRespuesta(valor: unknown): Respuesta {
   return json(valor)
 }
 
-export function comprobar(respuesta: Respuesta) {
+export class Imposible extends Error {}
+
+function comprobar(respuesta: Respuesta) {
   const { estado, cabeceras, cuerpo } = respuesta
-  if (!Number.isInteger(estado) || estado < 200 || estado > 599) throw new Error(`estado imposible: ${estado}`)
-  if (!Buffer.isBuffer(cuerpo)) throw new Error("el cuerpo de la respuesta no son octetos")
-  if (!Array.isArray(cabeceras) || !cabeceras.every(esPar)) throw new Error("las cabeceras tienen que ser pares de cadenas")
+  if (!Number.isInteger(estado) || estado < 200 || estado > 599) throw new Imposible(`estado imposible: ${estado}`)
+  if (!Buffer.isBuffer(cuerpo)) throw new Imposible("el cuerpo de la respuesta no son octetos")
+  if (!Array.isArray(cabeceras) || !cabeceras.every(esPar)) throw new Imposible("las cabeceras tienen que ser pares de cadenas")
   for (const [nombre, valor] of cabeceras) {
-    if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Error(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)
+    if (!esToken(nombre) || PROHIBIDOS.test(valor)) throw new Imposible(`cabecera de respuesta imposible: ${JSON.stringify(nombre)}`)
   }
 }
 

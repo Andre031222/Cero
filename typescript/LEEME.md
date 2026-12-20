@@ -212,15 +212,14 @@ El tope es de la ruta resuelta, verbo y patrón, y se aplica antes de leer el cu
 con su vencimiento, `t` más la tolerancia: el duplicado recibe 409 mientras corre, y la marca se
 borra si la acción no da 2xx.
 
-`idempotente()` usa `Memoria` (100 000 claves, 256 MiB, 24 h; cada clave en curso aparta 1 MiB, y
-el peso de lo guardado cuenta cuerpo y cabeceras). `idempotente(almacen)` toma cualquier objeto con
+`idempotente()` usa `Memoria` (100 000 claves, 256 MiB, 24 h; cada clave en curso aparta
+64 KiB en la cuenta, sin reservar memoria, y caben unas 4000 a la vez). `idempotente(almacen)` toma cualquier objeto con
 la interfaz `Almacen`:
 
 | Método | Qué hace |
 |---|---|
 | `reservar(clave, huella)` | inserta «en curso» solo si la clave no existe, en una operación atómica; devuelve `{ ficha }`, lo que ya había, o `"lleno"` |
 | `guardar(clave, ficha, huella, respuesta)` | guarda solo si la entrada sigue siendo la reserva de esa `ficha` |
-| `liberar(clave, ficha)` | borra solo esa reserva |
 | `arriendo` y `renovar(clave, ficha)` | opcionales, para un almacén compartido: la marca caduca a los `arriendo` ms y Cero la renueva cada medio arriendo mientras la acción corre |
 
 Cada método puede devolver el valor o una promesa. Node atiende todo en un solo hilo, pero una
@@ -229,15 +228,17 @@ la segunda petición con la misma clave ve «en curso» y recibe 409. En `Memori
 mientras la acción corre, aunque pase el plazo de la acción y Cero corte la conexión: el reintento
 que llega entonces recibe 409, no un segundo cobro. Una caída se la lleva con la memoria.
 
-Lo que la acción produce por debajo de 500 se guarda, también un `Rechazo` 4xx; un 5xx libera la
-clave; si la acción terminó y su valor no se puede convertir en respuesta (un ciclo, un estado
-imposible), la clave queda gastada y el reintento recibe 409. Si el almacén falla antes de la
+Si la acción empezó, la clave se gastó: lo que respondió se guarda y se repite con cualquier estado,
+también un `Rechazo`, una excepción o un valor que no se puede convertir en respuesta (un ciclo, un
+estado imposible), que son un 500. Lo guardado comparte los octetos del cuerpo enviado, sin copiarlos,
+y lleva todas las cabeceras menos `Set-Cookie`. Una respuesta de más de 64 KiB, cabeceras incluidas,
+se entrega y se anota, pero no se guarda: repetir la clave da 409. Si el almacén falla antes de la
 acción, 503; si falla después, la respuesta sale igual y queda anotado. La identidad es la cabecera
 `Authorization`, que tiene que llegar una sola vez: TypeScript no tiene sesiones, así que ninguna
 cookie cuenta. Tampoco tiene limitador todavía: un cliente anónimo que manda claves nuevas sin parar
 llena el almacén y los demás reciben 503 hasta que vencen.
 
-`python3 ../spec/banco/pagos.py` da 31 de 33 contra `conforme.ts`, y los otros dos «no aplican»:
+`python3 ../spec/banco/pagos.py` da 32 de 34 contra `conforme.ts`, y los otros dos «no aplican»:
 piden `/pagos/protegido`, una ruta con CSRF y sesión, y esta implementación no tiene ninguna de las dos.
 
 ## Pruebas

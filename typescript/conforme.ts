@@ -32,7 +32,7 @@ servidor
     return json({ id: evento.id })
   })
   .post("/pagos/cobro", async (p) => {
-    let pedido: { monto?: unknown; espera?: unknown; falla?: unknown; irrepresentable?: unknown }
+    let pedido: { monto?: unknown; espera?: unknown; falla?: unknown; irrepresentable?: unknown; relleno?: unknown }
     try {
       pedido = JSON.parse(p.cuerpo.toString("utf8"))
     } catch {
@@ -46,7 +46,8 @@ servidor
       ciclo["ciclo"] = ciclo
       return ciclo
     }
-    return { cobro: cuenta.cobros, monto: pedido.monto }
+    const cobro = { cobro: cuenta.cobros, monto: pedido.monto }
+    return typeof pedido.relleno === "number" ? { ...cobro, relleno: "a".repeat(pedido.relleno) } : cobro
   })
   .get("/pagos/cuenta", () => json(cuenta))
   .get("/suelta", () => {
