@@ -56,7 +56,8 @@ struct Veredicto {
 
 class Limitador {
 public:
-    Limitador(unsigned cupo, std::chrono::seconds ventana) : cupo_(cupo), ventana_(ventana) {}
+    Limitador(unsigned cupo, std::chrono::seconds ventana, std::size_t max_claves = 65536)
+        : cupo_(cupo), ventana_(ventana), max_claves_(max_claves) {}
 
     Veredicto pedir(std::string_view cliente);
     std::size_t claves() const;
@@ -70,6 +71,7 @@ private:
     PorNombre<Cuenta> cuentas_;
     unsigned cupo_;
     std::chrono::seconds ventana_;
+    std::size_t max_claves_;
 };
 
 Pares cabeceras_limite(const Veredicto& v);

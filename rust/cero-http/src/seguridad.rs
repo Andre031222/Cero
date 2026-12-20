@@ -123,9 +123,12 @@ fn constante(a: &str, b: &str) -> bool {
     a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+const MAX_CLAVES_LIMITE: usize = 65_536;
+
 pub struct Limitador {
     cupo: u32,
     ventana: Duration,
+    max_claves: usize,
     cuentas: Mutex<HashMap<String, (u32, Instant)>>,
 }
 
@@ -138,14 +141,22 @@ pub struct Veredicto {
 
 impl Limitador {
     pub fn nuevo(cupo: u32, ventana: Duration) -> Limitador {
-        Limitador { cupo, ventana, cuentas: Mutex::new(HashMap::new()) }
+        Limitador { cupo, ventana, max_claves: MAX_CLAVES_LIMITE, cuentas: Mutex::new(HashMap::new()) }
     }
 
     pub fn pedir(&self, cliente: &str) -> Veredicto {
         let mut cuentas = self.cuentas.lock().expect("limitador envenenado");
         let ahora = Instant::now();
+        if !cuentas.contains_key(cliente) && cuentas.len() >= self.max_claves {
+            cuentas.retain(|_, (_, desde)| ahora.duration_since(*desde) <= self.ventana);
+            if cuentas.len() >= self.max_claves {
+                if let Some(vieja) = cuentas.iter().min_by_key(|(_, (_, desde))| *desde).map(|(k, _)| k.clone()) {
+                    cuentas.remove(&vieja);
+                }
+            }
+        }
         let (usadas, desde) = cuentas.entry(cliente.into()).or_insert((0, ahora));
-        if desde.elapsed() > self.ventana {
+        if ahora.duration_since(*desde) > self.ventana {
             *usadas = 0;
             *desde = ahora;
         }
@@ -156,7 +167,7 @@ impl Limitador {
             permitida: usadas <= self.cupo,
             limite: self.cupo,
             restante: self.cupo.saturating_sub(usadas),
-            reintentar_en: self.ventana.saturating_sub(desde.elapsed()).as_secs() + 1,
+            reintentar_en: self.ventana.saturating_sub(ahora.duration_since(desde)).as_secs() + 1,
         }
     }
 

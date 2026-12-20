@@ -83,6 +83,16 @@ bool csrf_valido(string_view metodo, string_view camino, const Textos& exencione
 Veredicto Limitador::pedir(string_view cliente) {
     const lock_guard tomado{candado_};
     const auto ahora = chrono::steady_clock::now();
+    if (!cuentas_.contains(cliente) && cuentas_.size() >= max_claves_) {
+        erase_if(cuentas_, [&](const auto& par) { return ahora - par.second.desde > ventana_; });
+        if (cuentas_.size() >= max_claves_ && !cuentas_.empty()) {
+            auto vieja = cuentas_.begin();
+            for (auto it = cuentas_.begin(); it != cuentas_.end(); ++it) {
+                if (it->second.desde < vieja->second.desde) vieja = it;
+            }
+            cuentas_.erase(vieja);
+        }
+    }
     auto& cuenta = cuentas_.try_emplace(string{cliente}, Cuenta{0, ahora}).first->second;
     if (ahora - cuenta.desde > ventana_) cuenta = Cuenta{0, ahora};
     ++cuenta.usadas;
@@ -111,14 +121,47 @@ constexpr string_view kProhibidas[]{"script", "style", "iframe", "object", "embe
 
 string limpiar_atributos(string_view etiqueta) {
     const auto bajo = minuscula(etiqueta);
-    if (const auto i = bajo.find(" on"); i != string::npos && bajo.contains('=')) {
-        return string{etiqueta.substr(0, i)} + ">";
-    }
-    if (bajo.contains("javascript:")) {
-        const auto i = bajo.find(' ');
+    const bool tiene_evento = [&] {
+        for (size_t i = 1; i + 2 < bajo.size(); ++i) {
+            const char ant = bajo[i - 1];
+            const bool separador = ant == ' ' || ant == '\t' || ant == '\n' || ant == '\r' || ant == '/' || ant == '\f';
+            if (separador && bajo[i] == 'o' && bajo[i + 1] == 'n' && isalpha(static_cast<unsigned char>(bajo[i + 2])) != 0) {
+                if (bajo.find('=', i + 2) != string::npos) return true;
+            }
+        }
+        return false;
+    }();
+    if (tiene_evento || bajo.contains("javascript:") || bajo.contains("vbscript:") || bajo.contains("data:")) {
+        const auto i = bajo.find_first_of(" \t\n\r\f/");
         return string{etiqueta.substr(0, i == string::npos ? etiqueta.size() - 1 : i)} + ">";
     }
     return string{etiqueta};
+}
+
+size_t buscar_sin_caso(string_view donde, string_view aguja) {
+    if (aguja.empty() || aguja.size() > donde.size()) return string_view::npos;
+    for (size_t i = 0; i + aguja.size() <= donde.size(); ++i) {
+        bool igual = true;
+        for (size_t j = 0; j < aguja.size(); ++j) {
+            if (tolower(static_cast<unsigned char>(donde[i + j])) != aguja[j]) {
+                igual = false;
+                break;
+            }
+        }
+        if (igual) return i;
+    }
+    return string_view::npos;
+}
+
+bool reservado_windows(string_view nombre) {
+    const auto punto = nombre.find('.');
+    const auto raiz = minuscula(punto == string_view::npos ? nombre : nombre.substr(0, punto));
+    constexpr string_view fijos[]{"con", "prn", "aux", "nul"};
+    if (ranges::find(fijos, raiz) != end(fijos)) return true;
+    if (raiz.size() == 4 && (raiz.starts_with("com") || raiz.starts_with("lpt")) && raiz[3] >= '1' && raiz[3] <= '9') {
+        return true;
+    }
+    return false;
 }
 
 }
@@ -145,8 +188,8 @@ string sanear_html(string_view entrada) {
 
         if (ranges::find(kProhibidas, nombre) != end(kProhibidas)) {
             const auto cierre = "</" + nombre + ">";
-            const auto donde = minuscula(resto).find(cierre);
-            resto = donde == string::npos ? string_view{} : resto.substr(donde + cierre.size());
+            const auto donde = buscar_sin_caso(resto, cierre);
+            resto = donde == string_view::npos ? string_view{} : resto.substr(donde + cierre.size());
             continue;
         }
         salida += limpiar_atributos(resto.substr(0, fin + 1));
@@ -180,7 +223,9 @@ string sanear_nombre(string_view entrada) {
     const auto hasta = limpio.find_last_not_of(". ");
     if (desde == string::npos) return "archivo";
     limpio = limpio.substr(desde, hasta - desde + 1);
-    return limpio.empty() ? "archivo" : limpio;
+    if (limpio.empty()) return "archivo";
+    if (reservado_windows(limpio)) return "_" + limpio;
+    return limpio;
 }
 
 }
