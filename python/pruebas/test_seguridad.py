@@ -117,7 +117,11 @@ class CabecerasDeSeguridad(unittest.TestCase):
         self.addCleanup(servidor.cerrar)
         with mock.patch("sys.stderr"):
             error = pedir(servidor.puerto, b"GET /inyecta HTTP/1.1\r\nHost: x\r\n\r\n")
+        with servidor.cupo:
+            pass
         lento = pedir(servidor.puerto, b"GET / HTTP/1.1\r\nHost: x\r\n")
+        with servidor.cupo:
+            pass
         with socket.create_connection(("127.0.0.1", servidor.puerto), timeout=5) as ocupa:
             ocupa.sendall(b"GET / HTTP/1.1\r\n")
             time.sleep(0.1)

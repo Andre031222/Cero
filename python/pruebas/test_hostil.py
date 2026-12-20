@@ -217,7 +217,7 @@ class Plazos(unittest.TestCase):
     def test_http_030_quien_no_lee_1_mib_por_plazo_pierde_la_conexion(self):
         entera, tiempo = self.descargar(500 * 1024, 1)
         self.assertFalse(entera)
-        self.assertLess(tiempo, 8)
+        self.assertLess(tiempo, 3)
 
     def test_http_030_quien_lee_1_mib_por_plazo_la_recibe_entera(self):
         entera, tiempo = self.descargar(3 * 1024 * 1024, 1)

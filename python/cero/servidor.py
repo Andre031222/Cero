@@ -1,3 +1,4 @@
+import contextlib
 import errno
 import io
 import os
@@ -5,6 +6,7 @@ import re
 import selectors
 import signal
 import socket
+import struct
 import threading
 import time
 from functools import partial
@@ -324,6 +326,8 @@ class Servidor:
                 seguir = self._una(conexion, reloj, entrada, cliente, True)
                 while seguir and self._ociosa(conexion, reloj, entrada):
                     seguir = self._una(conexion, reloj, entrada, cliente, False)
+        except TimeoutError:
+            _abortar(conexion)
         except OSError:
             pass
         finally:
@@ -456,6 +460,11 @@ def _positivos(**ajustes):
     for nombre, valor in ajustes.items():
         if not valor > 0:
             raise ValueError(f"{nombre} tiene que ser mayor que 0, y es {valor}")
+
+
+def _abortar(conexion):
+    with contextlib.suppress(OSError):
+        conexion.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
 
 def _soltar(conexion):

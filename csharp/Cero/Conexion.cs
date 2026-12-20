@@ -127,6 +127,7 @@ sealed class Conexion(Socket socket, TimeSpan espera)
         }
         catch (OperationCanceledException)
         {
+            socket.Close(0);
             throw new TimeoutException();
         }
     }
