@@ -84,6 +84,10 @@ curl -X POST 127.0.0.1:8080/cobros \
 
 Sin `Authorization` y sin sesión, todos los clientes son la misma identidad: con clientes anónimos, la clave tiene que ser un UUID aleatorio. `Set-Cookie` no se guarda ni se repite. Las rutas de `aviso()` no pasan por `idempotente()`.
 
+Caben unos 4000 cobros en curso a la vez: cada uno aparta 64 KiB de los 256 MiB del almacén, que es
+una cuenta y no memoria reservada. Antes manda el tope de conexiones del servidor, que en Go, C#,
+TypeScript, Python y PHP es de 256 por omisión: para más, se sube ahí.
+
 Lo guardado dura 24 h. Por omisión vive en memoria, así que con más de una instancia hay que
 darle el mismo almacén compartido que a las sesiones.
 
