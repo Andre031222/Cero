@@ -112,5 +112,14 @@ func main() {
 		}
 		app.Limite(cupo, time.Minute)
 	}
+	if origenes := os.Getenv("CERO_CORS"); origenes != "" {
+		var lista []string
+		for o := range strings.SplitSeq(origenes, ",") {
+			if t := strings.TrimSpace(o); t != "" {
+				lista = append(lista, t)
+			}
+		}
+		app.Cors(cero.OpcionesCors{Origenes: lista})
+	}
 	app.Escuchar()
 }

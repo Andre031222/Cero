@@ -4,16 +4,16 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones, CSRF, límite de peticiones y
-cabeceras de seguridad. **27 de 27 vectores del banco**, 14 de 14 ataques de HTTP/1.1, 34 de 34 en
-`pagos.py`, 3 de 3 en `limite.py`, 6 de 6 en `cabeceras.py` y 157 pruebas propias, que citan 109
-requisitos.
+**Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones, CSRF, límite de peticiones,
+cabeceras de seguridad y CORS. **27 de 27 vectores del banco**, 14 de 14 ataques de HTTP/1.1, 34 de
+34 en `pagos.py`, 3 de 3 en `limite.py`, 6 de 6 en `cabeceras.py`, 6 de 6 en `cors.py` y 166
+pruebas propias, que citan 116 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 14 de 14 ataques · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
 | 2 | Sesiones | `SES-001`–`SES-010` y `SES-012` · 12 pruebas, una de 50 000 pasos al azar contra un modelo |
-| 3 | Seguridad transversal | Cabeceras, `SEG-001`–`SEG-007`; CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan CORS y saneado |
+| 3 | Seguridad transversal | Cabeceras, `SEG-001`–`SEG-007`; CORS, `SEG-008`–`SEG-014`; CSRF, `SEG-015`–`SEG-019`; límite de peticiones, `SEG-020`–`SEG-022`; faltan saneado y validación |
 | 4 | Observabilidad | por empezar |
 | 5 | HTTP/2 | por empezar |
 
@@ -307,8 +307,17 @@ cero.Servidor().
 - Sin TLS (`p.Segura == false`) no se envía `Strict-Transport-Security` (`SEG-005`), y sin declarar
   una política no se inventa `Content-Security-Policy` (`SEG-006`).
 - `Cabeceras(CabecerasDeSeguridad{...})` permite cambiar `Enmarcado`, `CSP` o `HSTS` sin tocar el
-  resto (`SEG-007`), partiendo de `CabecerasPorDefecto()`. Si la acción pone una cabecera, gana la
-  suya sin duplicarse. Pasa `spec/banco/cabeceras.py` (6 de 6).
+  resto (`SEG-007`), partiendo de `CabecerasPorDefecto()`. Si la acción pone una cabecera, gana la suya sin duplicarse. Pasa
+`spec/banco/cabeceras.py` (6 de 6).
+
+## CORS
+
+- `Cors(OpcionesCors{Origenes: ...})` responde `Access-Control-Allow-Origin` y `Vary: Origin`
+  (combinado si la acción ya puso `Vary`), deja pasar la petición simple ajena sin permiso, rechaza
+  el preflight ajeno o no admitido con 403 y atiende el admitido con 204 (`SEG-008`–`SEG-014`).
+- El comodín `*` con `Credenciales: true` impide arrancar.
+- El servidor de conformidad activa CORS cuando existe `CERO_CORS=https://app.pe` y pasa
+  `spec/banco/cors.py` (6 de 6).
 
 ## Cómo se cuentan los requisitos
 
@@ -320,12 +329,12 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 109: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
-`SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-007`, `SEG-015`–`SEG-022` y `PAG-001`–`PAG-033`.
+Hoy son 116: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
+`SES-001`–`SES-010`, `SES-012`, `SEG-001`–`SEG-022` y `PAG-001`–`PAG-033`.
 
 ## Lo que falta
 
-- El resto de la seguridad transversal (CORS, saneado y validación) y
+- El resto de la seguridad transversal (saneado y validación) y
   la observabilidad (`SEG`, `OBS`).
 - El resto del despacho: conversión de variables, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).

@@ -102,22 +102,27 @@ func claveDeCliente(cliente string) string {
 }
 
 func conCabeceras(r Respuesta, extra [][2]string) Respuesta {
-	var faltan [][2]string
+	lista := slices.Clone(r.Cabeceras)
+	cambiado := false
 	for _, par := range extra {
-		puesta := false
-		for _, c := range r.Cabeceras {
+		puesta := -1
+		for i, c := range lista {
 			if strings.EqualFold(c[0], par[0]) {
-				puesta = true
+				puesta = i
 				break
 			}
 		}
-		if !puesta {
-			faltan = append(faltan, par)
+		if puesta < 0 {
+			lista = append(lista, par)
+			cambiado = true
+		} else if strings.EqualFold(par[0], "vary") {
+			lista[puesta][1] = lista[puesta][1] + ", " + par[1]
+			cambiado = true
 		}
 	}
-	if len(faltan) == 0 {
+	if !cambiado {
 		return r
 	}
-	r.Cabeceras = slices.Concat(r.Cabeceras, faltan)
+	r.Cabeceras = lista
 	return r
 }

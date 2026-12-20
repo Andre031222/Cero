@@ -55,6 +55,7 @@ type Aplicacion struct {
 	conCsrf    bool
 	exentas    [][]string
 	limitador  *limitador
+	cors       *cors
 	cabeceras  CabecerasDeSeguridad
 	registro   *log.Logger
 }
@@ -136,6 +137,16 @@ func (s *Aplicacion) Usar(medio Medio) *Aplicacion {
 
 func (s *Aplicacion) Cabeceras(c CabecerasDeSeguridad) *Aplicacion {
 	s.cabeceras = c
+	return s
+}
+
+func (s *Aplicacion) Cors(o OpcionesCors) *Aplicacion {
+	c, err := nuevoCors(o)
+	if err != "" {
+		s.malas = append(s.malas, err)
+		return s
+	}
+	s.cors = c
 	return s
 }
 
@@ -401,18 +412,36 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	if len(s.malas) > 0 {
 		return conCabeceras(Estado(500, strings.Join(s.malas, "; ")), s.cabeceras.para(p.Segura))
 	}
-	var r Respuesta
-	if s.limitador == nil {
-		r = s.responder(p)
-	} else {
-		admitida, extra := s.limitador.pedir(p.Cliente)
-		r = Estado(429, "demasiadas peticiones")
-		if admitida {
-			r = s.responder(p)
+	var extra [][2]string
+	var corte *Respuesta
+	if s.limitador != nil {
+		admitida, lim := s.limitador.pedir(p.Cliente)
+		extra = append(extra, lim...)
+		if !admitida {
+			r := Estado(429, "demasiadas peticiones")
+			corte = &r
 		}
-		r = conCabeceras(r, extra)
 	}
-	return conCabeceras(r, s.cabeceras.para(p.Segura))
+	if s.cors != nil {
+		estado, cab := s.cors.decidir(
+			p.Metodo,
+			p.Cabecera("origin"),
+			p.Cabecera("access-control-request-method"),
+			p.Cabecera("access-control-request-headers"),
+		)
+		extra = append(extra, cab...)
+		if corte == nil && estado != 0 {
+			r := Respuesta{Estado: estado}
+			corte = &r
+		}
+	}
+	var r Respuesta
+	if corte != nil {
+		r = *corte
+	} else {
+		r = s.responder(p)
+	}
+	return conCabeceras(conCabeceras(r, extra), s.cabeceras.para(p.Segura))
 }
 
 func (s *Aplicacion) responder(p *Peticion) Respuesta {
