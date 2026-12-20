@@ -311,6 +311,7 @@ jobs:
           python3 ../spec/banco/ataques.py python3 -B -m cero.conforme
           python3 ../spec/banco/limite.py python3 -B -m cero.conforme
           python3 ../spec/banco/cabeceras.py python3 -B -m cero.conforme
+          python3 ../spec/banco/cors.py python3 -B -m cero.conforme
 
           curl -fsSL -o h2spec.tar.gz \
             https://github.com/summerwind/h2spec/releases/download/v2.6.0/h2spec_linux_amd64.tar.gz

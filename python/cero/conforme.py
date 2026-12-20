@@ -4,7 +4,7 @@ import threading
 import time
 from urllib.parse import parse_qs
 
-from cero import Acceso, Csrf, Limitador, Metricas, Registro, Respuesta, Salud, servidor
+from cero import Acceso, Cors, Csrf, Limitador, Metricas, Registro, Respuesta, Salud, servidor
 from cero.observabilidad import interpolar
 
 IGNORADAS = ["/salud", "/metricas", "/control"]
@@ -105,10 +105,12 @@ def main():
 
     try:
         limitador = Limitador(int(entorno["CERO_CUPO"]), 60) if "CERO_CUPO" in entorno else None
+        cors = Cors([o.strip() for o in entorno["CERO_CORS"].split(",") if o.strip()]) if entorno.get("CERO_CORS") else None
         app = servidor(registro=registro, metricas=metricas,
                        acceso=Acceso(entorno.get("CERO_CONF_ACCESO") or None, ignoradas=IGNORADAS),
                        csrf=Csrf(exentas=["/eco", "/cabecera", "/control", "/pagos/cobro"]),
                        limitador=limitador,
+                       cors=cors,
                        **plazos(sys.argv[2:3]))
     except ValueError as fallo:
         print(f"cero no arranca: plazo inválido: {fallo}", file=sys.stderr, flush=True)

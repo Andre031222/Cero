@@ -191,3 +191,23 @@ Seis vectores para `SEG-001` a `SEG-006` de [`spec/seguridad.md`](../seguridad.m
 | `SEG-004` | `GET /` | `Permissions-Policy` incluye `camera=()`, `microphone=()`, `geolocation=()` |
 | `SEG-005` | `GET /` sin TLS | sin `Strict-Transport-Security` |
 | `SEG-006` | `GET /` sin CSP declarada | sin `Content-Security-Policy` |
+
+## CORS: `cors.py`
+
+Seis vectores para `SEG-008` a `SEG-013` de [`spec/seguridad.md`](../seguridad.md). Arranca el servidor de conformidad con `CERO_CORS=https://app.pe`:
+
+```bash
+(cd python && python3 ../spec/banco/cors.py python3 -B -m cero.conforme)
+(cd go && python3 ../spec/banco/cors.py ./conforme)
+(cd csharp && python3 ../spec/banco/cors.py dotnet Conforme/bin/Release/net10.0/Conforme.dll)
+(cd typescript && python3 ../spec/banco/cors.py node conforme.ts)
+```
+
+| Vector | Lo que se comprueba | Lo que se espera |
+|---|---|---|
+| `SEG-008` | `GET /` con `Origin: https://app.pe` | 200 con `Access-Control-Allow-Origin: https://app.pe` |
+| `SEG-009` | `GET /` con origen permitido y ajeno | `Vary: Origin` |
+| `SEG-010` | `GET /` con origen ajeno | 200 sin cabeceras `Access-Control-*` |
+| `SEG-011` | `GET /` sin `Origin` | 200 sin cabeceras `Access-Control-*` |
+| `SEG-012` | preflight `POST` y `PROPFIND` | 204 con métodos, cabeceras y `Max-Age`; `PROPFIND` 403 |
+| `SEG-013` | preflight de origen ajeno | 403 sin cabeceras `Access-Control-*` |
