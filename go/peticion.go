@@ -28,6 +28,9 @@ type Peticion struct {
 	cabeceras map[string]string
 	repetidas map[string]bool
 	variables map[string]string
+	Segura    bool
+	sesiones  AlmacenDeSesiones
+	sesion    *Sesion
 }
 
 func (p *Peticion) Cabecera(nombre string) string {

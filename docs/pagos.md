@@ -1,7 +1,7 @@
 # Pagos con Cero
 
-**Estado: los ocho lenguajes lo implementan.** Java, Rust, C++, Python y PHP pasan los 34 vectores
-del juez ([`spec/banco/pagos.py`](../spec/banco/pagos.py)). Go, C# y TypeScript pasan 32; los otros
+**Estado: los ocho lenguajes lo implementan.** Java, Rust, C++, Python, PHP y Go pasan los 34 vectores
+del juez ([`spec/banco/pagos.py`](../spec/banco/pagos.py)). C# y TypeScript pasan 32; los otros
 dos no les aplican, porque piden CSRF y sesiones. El contrato es [`spec/pagos.md`](../spec/pagos.md),
 `PAG-001` a `PAG-033`.
 

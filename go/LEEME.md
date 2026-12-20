@@ -4,15 +4,15 @@ Sexta implementación del contrato de [`spec/`](../spec). Como las de Rust, C++,
 contra los requisitos numerados y no traduciendo el código de otro lenguaje, y la juzgan los mismos
 vectores: bytes sobre un socket, que no saben en qué lenguaje está escrito quien responde.
 
-**Estado: hito 1, más pagos.** HTTP/1.1, ruteo, plazos, avisos firmados e idempotencia. **27 de 27
-vectores del banco**, 14 de 14 ataques de HTTP/1.1, 32 de 34 en `pagos.py` (los otros dos no
-aplican: sin CSRF ni sesiones) y 116 pruebas propias, que citan 82 requisitos.
+**Estado: en marcha.** HTTP/1.1, ruteo, plazos, pagos, sesiones y CSRF. **27 de 27
+vectores del banco**, 14 de 14 ataques de HTTP/1.1, 34 de 34 en `pagos.py`
+y 133 pruebas propias, que citan 99 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|
 | 1 | HTTP/1.1, ruteo, plazos y topes | 27 de 27 vectores · 14 de 14 ataques · `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` |
-| 2 | Sesiones | por empezar |
-| 3 | Seguridad transversal | por empezar |
+| 2 | Sesiones | `SES-001`–`SES-010` y `SES-012` · 12 pruebas, una de 50 000 pasos al azar contra un modelo |
+| 3 | Seguridad transversal | CSRF, `SEG-015`–`SEG-019`; faltan cabeceras, CORS, límite de peticiones y saneado |
 | 4 | Observabilidad | por empezar |
 | 5 | HTTP/2 | por empezar |
 
@@ -113,9 +113,8 @@ cero.Servidor().
   Una clave en curso no vence: vive hasta que la acción termina.
 - Las rutas de `Aviso` no pasan por `Idempotente()`. Cuenta la ruta que resuelve la petición, no el
   camino: `Post("/pagos/cobro")` junto a `Aviso("/pagos/{proveedor}")` sigue siendo idempotente.
-- La identidad es `Authorization`, sin distinguir mayúsculas en el esquema. Las cookies no cuentan
-  mientras Go no tenga sesiones: una aplicación que identifica a su cliente con una cookie propia
-  necesita claves que no se repitan entre clientes, como un UUID.
+- La identidad es `Authorization`, sin distinguir mayúsculas en el esquema, y la cookie de sesión. Las
+  demás cookies no cuentan.
 - Si la acción empezó, la clave se gastó. Lo que respondió se guarda con sus cabeceras, menos
   `Set-Cookie`, y se repite: un 4xx, un 5xx, un `error`, un `panic` o el 500 de una respuesta que no
   se puede formar (un `NaN`, un estado 600, una cabecera con un salto de línea). Para intentarlo de
@@ -245,6 +244,44 @@ servidor.kill()
 python3 goteo.py /tmp/ejemplo 23793 100
 ```
 
+## Sesiones y CSRF
+
+```go
+cero.Servidor().
+	Csrf("/api/publica").
+	Get("/token", func(p *cero.Peticion) any { return p.TokenCsrf() }).
+	Post("/entrar", func(p *cero.Peticion) any {
+		s := p.Sesion()
+		s.Rotar()
+		s.Poner("usuario", "ana")
+		return "dentro"
+	}).
+	Get("/quien", func(p *cero.Peticion) any { return p.Sesion().Leer("usuario") }).
+	Post("/salir", func(p *cero.Peticion) any {
+		p.Sesion().Invalidar()
+		return "fuera"
+	})
+```
+
+- `Sesion()` da la que trae la cookie o una nueva. Una nueva en la que no se escribe nada no se guarda
+  ni manda cookie: leer no cuesta nada.
+- Se guarda una vez, al final, donde sale toda respuesta. Si la acción acaba en 5xx no se guarda nada,
+  tampoco la rotación. `Invalidar()` es la excepción: borra en el acto.
+- **Llama a `Rotar()` al iniciar sesión.** Sin eso, quien plante su cookie antes del login comparte la
+  sesión después. Rotar también descarta el token CSRF.
+- Dos peticiones a la vez escriben claves distintas sin pisarse. Leer, sumar y escribir la misma clave
+  sigue siendo una carrera de la aplicación.
+- En memoria caben 100 000 sesiones de 30 minutos de inactividad; al llenarse sale la que lleva más sin
+  usarse. `SesionesEnMemoria(inactividad, maximo)` lo cambia, y `SesionesEn(almacen)` acepta uno
+  compartido entre instancias con la interfaz `AlmacenDeSesiones`, de cinco métodos. Crear y cambiar
+  tienen que ser atómicos, y cambiar una sesión borrada no debe revivirla.
+- Con `Csrf(...)`, todo `POST`, `PUT`, `PATCH` y `DELETE` sin el token de su sesión es un 403. El token va
+  en `X-CSRF-Token` o en el campo `_csrf` de un formulario. Las exenciones casan por segmentos enteros.
+- La cookie no lleva `Secure`, porque este servidor no habla TLS: detrás de un proxy con TLS, un medio
+  puede poner `p.Segura = true`.
+- `Usar(medio)` envuelve toda petición, también los 404: recibe la petición y `siguiente()`.
+- `SES-011` y `SES-013` no aplican: el primero no se ve desde fuera y no hay tabla que nombrar.
+
 ## Cómo se cuentan los requisitos
 
 Cada prueba lleva en el nombre el requisito que comprueba, como `TestHTTP_016_ContentLengthYTransferEncoding`
@@ -255,15 +292,14 @@ o `TestRUT_008_LiteralGanaAVariable`. `./cero verificar` cuenta los distintos qu
 grep -rhoiE '(HTTP|OBS|RUT|SEG|SES|H2|PAG)[-_][0-9]{3}' --include='*_test.go' . | tr a-z_ A-Z- | sort -u | wc -l
 ```
 
-Hoy son 83: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038` y
-`PAG-001`–`PAG-033`.
+Hoy son 99: `HTTP-001`–`HTTP-033`, `RUT-001`–`RUT-013`, `RUT-024`–`RUT-026`, `RUT-038`,
+`SES-001`–`SES-010`, `SES-012`, `SEG-015`–`SEG-019` y `PAG-001`–`PAG-033`.
 
 ## Lo que falta
 
-- Sesiones, seguridad transversal y observabilidad (`SES`, `SEG`, `OBS`). Sin CSRF ni sesiones,
-  `cmd/conforme` no tiene `/pagos/protegido`, y en `pagos.py` no aplican el 403 de CSRF que no
-  gasta la clave (`PAG-024`) ni las cookies partidas con dos sesiones (`PAG-023`).
-- El resto del despacho: conversión de variables, middleware, manejador por defecto
+- El resto de la seguridad transversal (cabeceras, CORS, límite de peticiones, saneado y validación) y
+  la observabilidad (`SEG`, `OBS`).
+- El resto del despacho: conversión de variables, manejador por defecto
   (`RUT-014`–`RUT-023`, `RUT-027`–`RUT-031`).
 - HTTP/2, con h2spec y los ocho ataques de HTTP/2 Bomb.
 - El valor de `Host` no se valida más allá de que esté y sea único: el contrato no dice más.

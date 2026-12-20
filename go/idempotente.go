@@ -193,7 +193,7 @@ func (s *Aplicacion) idempotente(resolucion resolucion, p *Peticion) Respuesta {
 	}
 	camino, consulta, _ := strings.Cut(p.Destino, "?")
 	huella := resumen([]byte(p.Metodo), []byte(camino), []byte(consulta), p.Cuerpo)
-	clave := resumen([]byte(identidad(p.cabeceras["authorization"])), []byte(valor))
+	clave := resumen([]byte(identidad(p.cabeceras["authorization"])), []byte(idDeCookie(p.cabeceras["cookie"])), []byte(valor))
 	propia := ficha()
 	previa, nueva, err := s.almacen.Reservar(clave, Entrada{Ficha: propia, Huella: huella, Vence: time.Now().Add(arriendoIdempotente)})
 	if err != nil {

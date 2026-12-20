@@ -115,7 +115,7 @@ Tres principios:
 | [C++](c++/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 188 aplicables |
 | [Python](python/) | sin TLS ni ALPN | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
 | [PHP](php/) | completa | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
-| [Go](go/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 50 citados en pruebas |
+| [Go](go/) | en marcha: HTTP/1.1, pagos, sesiones y CSRF | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 66 citados en pruebas |
 | [C#](csharp/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 55 citados en pruebas |
 | [TypeScript](typescript/) | en marcha, hito 1 | 27 de 27 | 14 de 14, sin HTTP/2 | todavía no | 54 citados en pruebas |
 
@@ -137,7 +137,8 @@ Tres principios:
   `RUT-037`); de ahí 191 y no 196. Se distribuye como la carpeta `php/` o como un solo `cero.phar`
   (`php -d phar.readonly=0 php/empaquetar.php`).
 - **Go** tiene HTTP/1.1 sobre un servidor propio (no el de `net/http`), ruteo, plazos y topes:
-  `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`. Le falta todo lo demás.
+  `HTTP-001` a `HTTP-033`, `RUT-001` a `RUT-013` y `RUT-024` a `RUT-026`, más pagos, sesiones y CSRF.
+  Le faltan HTTP/2, observabilidad y el resto de la seguridad transversal.
 - **C#** tiene HTTP/1.1 con su propio servidor sobre `System.Net.Sockets`, sin Kestrel ni
   NuGet, ruteo y JSON. Le falta todo lo demás; su memoria en reposo es de 44,8 MiB, medida como
   dice [su ejemplo](ejemplos/csharp/).

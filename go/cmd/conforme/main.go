@@ -94,6 +94,14 @@ func main() {
 		Aviso("/pagos/aviso", "cero-conformidad-pagos-no-es-un-secreto", recibir).
 		Post("/pagos/cobro", cobrar).
 		Get("/pagos/cuenta", cuenta).
+		Post("/pagos/protegido", cobrar).
+		Usar(func(p *cero.Peticion, siguiente func() cero.Respuesta) cero.Respuesta {
+			if p.Camino() == "/pagos/protegido" {
+				p.TokenCsrf()
+			}
+			return siguiente()
+		}).
+		Csrf("/eco", "/cabecera", "/pagos/cobro").
 		Idempotente().
 		ConPlazos(plazos).
 		Escuchar()

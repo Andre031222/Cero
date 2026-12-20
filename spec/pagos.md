@@ -6,7 +6,7 @@ pueden repetir** (claves de idempotencia). No cubre ningún proveedor en particu
 ninguno: Cero recibe, verifica y no repite; cobrar lo hace la aplicación contra la API del
 proveedor, con la biblioteca estándar.
 
-**Estado: aprobado; los ocho lenguajes lo implementan. Go, C# y TypeScript, todo menos lo que depende
+**Estado: aprobado; los ocho lenguajes lo implementan. C# y TypeScript, todo menos lo que depende
 de CSRF y sesiones.** Es el primer bloque que se escribió **antes** que el
 código, al revés de lo que dice la regla 3 de [`README.md`](README.md). La excepción tiene una
 condición: cada requisito observable desde fuera tiene ya su vector en

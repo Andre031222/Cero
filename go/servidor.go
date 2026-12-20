@@ -19,6 +19,8 @@ import (
 
 type Accion func(*Peticion) any
 
+type Medio func(p *Peticion, siguiente func() Respuesta) Respuesta
+
 type Plazos struct {
 	SinAvance   time.Duration
 	Escritura   time.Duration
@@ -48,6 +50,10 @@ type Aplicacion struct {
 	malas      []string
 	conAvisos  bool
 	almacen    Almacen
+	sesiones   AlmacenDeSesiones
+	medios     []Medio
+	conCsrf    bool
+	exentas    [][]string
 	registro   *log.Logger
 }
 
@@ -58,6 +64,7 @@ func Servidor() *Aplicacion {
 		conexiones: conexionesPorDefecto,
 		apagado:    apagadoPorDefecto,
 		direccion:  "127.0.0.1",
+		sesiones:   SesionesEnMemoria(inactividadDeSesion, sesionesPorDefecto),
 		registro:   log.New(os.Stderr, "cero ", log.LstdFlags),
 	}
 }
@@ -111,6 +118,16 @@ func (s *Aplicacion) CuerpoMaximo(octetos int) *Aplicacion {
 
 func (s *Aplicacion) Apagado(margen time.Duration) *Aplicacion {
 	s.apagado = margen
+	return s
+}
+
+func (s *Aplicacion) SesionesEn(almacen AlmacenDeSesiones) *Aplicacion {
+	s.sesiones = almacen
+	return s
+}
+
+func (s *Aplicacion) Usar(medio Medio) *Aplicacion {
+	s.medios = append(s.medios, medio)
 	return s
 }
 
@@ -377,6 +394,18 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 	if !strings.HasPrefix(camino, "/") || strings.Contains(camino, "//") {
 		return Estado(400, "camino mal formado")
 	}
+	p.sesiones, p.sesion = s.sesiones, nil
+	return s.cerrarSesion(p, s.aSalvo(p, camino, func() Respuesta { return s.encadenar(0, p, camino) }))
+}
+
+func (s *Aplicacion) encadenar(i int, p *Peticion, camino string) Respuesta {
+	if i < len(s.medios) {
+		return s.medios[i](p, func() Respuesta { return s.encadenar(i+1, p, camino) })
+	}
+	return s.despachar(p, camino)
+}
+
+func (s *Aplicacion) despachar(p *Peticion, camino string) Respuesta {
 	resolucion := s.rutas.resolver(p.Metodo, camino)
 	if resolucion.accion == nil {
 		if len(resolucion.permitidos) > 0 {
@@ -385,14 +414,29 @@ func (s *Aplicacion) Responder(p *Peticion) Respuesta {
 		return Estado(404, "no encontrado")
 	}
 	p.variables = resolucion.variables
+	if resolucion.aviso {
+		p.sesiones, p.sesion = nil, nil
+	} else if s.conCsrf && !s.csrfAdmite(p) {
+		return Estado(403, "token CSRF ausente o inválido")
+	}
 	if s.almacen != nil && (p.Metodo == "POST" || p.Metodo == "PATCH") && !resolucion.aviso {
 		return s.idempotente(resolucion, p)
 	}
 	return s.actuar(resolucion, p)
 }
 
-func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta) {
+func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) Respuesta {
 	patron := resolucion.molde.String()
+	return s.aSalvo(p, patron, func() Respuesta {
+		v := resolucion.accion(p)
+		if err, ok := v.(error); ok {
+			return s.fallar(p, patron, err)
+		}
+		return comoRespuesta(v)
+	})
+}
+
+func (s *Aplicacion) aSalvo(p *Peticion, patron string, hacer func() Respuesta) (r Respuesta) {
 	defer func() {
 		if v := recover(); v != nil {
 			r = s.fallar(p, patron, v)
@@ -402,11 +446,7 @@ func (s *Aplicacion) actuar(resolucion resolucion, p *Peticion) (r Respuesta) {
 			r = interno(patron)
 		}
 	}()
-	v := resolucion.accion(p)
-	if err, ok := v.(error); ok {
-		return s.fallar(p, patron, err)
-	}
-	return comoRespuesta(v)
+	return hacer()
 }
 
 func (s *Aplicacion) fallar(p *Peticion, patron string, v any) Respuesta {

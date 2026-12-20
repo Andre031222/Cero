@@ -51,7 +51,7 @@ parte es detalle de la implementación en Java.
 | Seguridad transversal | 8 | [seguridad.md](seguridad.md) · **28 requisitos** |
 | Datos | 9 | fuera del núcleo: contrato aparte |
 | Observabilidad | 4 | [observabilidad.md](observabilidad.md) · **23 requisitos** |
-| Pagos: avisos e idempotencia | 0 | [pagos.md](pagos.md) · **33 requisitos en los ocho lenguajes; a Go, C# y TypeScript no les aplican los dos vectores de CSRF y sesiones** |
+| Pagos: avisos e idempotencia | 0 | [pagos.md](pagos.md) · **33 requisitos en los ocho lenguajes; a C# y TypeScript no les aplican los dos vectores de CSRF y sesiones** |
 
 ## Lo que este borrador **no** dice todavía
 
@@ -98,7 +98,7 @@ igual de ciego.
 | `c++/` | 27 de 27 | 23 de 23 | 145 de 146 | los 188 aplicables |
 | `python/` | 27 de 27 | 23 de 23 | 145 de 146 | 190 de 190 aplicables |
 | `php/` | 27 de 27 | 23 de 23 | 145 de 146 | los 191 aplicables |
-| `go/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 50 citados en pruebas |
+| `go/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 66 citados en pruebas |
 | `csharp/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 55 citados en pruebas |
 | `typescript/` | 27 de 27 | 14 de 14, los de HTTP/1.1 | no aplica: sin HTTP/2 | 54 citados en pruebas |
 
