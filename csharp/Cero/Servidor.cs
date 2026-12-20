@@ -8,7 +8,7 @@ namespace Cero;
 
 public sealed class Servidor : IDisposable
 {
-    const int ReservaDescriptores = 64;
+    const int ReservaDescriptores = 128;
     const int MaximoRechazos = 16;
     const int Cola = 512;
 
