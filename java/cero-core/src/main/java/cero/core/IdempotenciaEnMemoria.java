@@ -42,7 +42,7 @@ final class IdempotenciaEnMemoria implements Idempotencia {
         quitar(clave);
         var enCurso = new Guardada(huella, Guardada.EN_CURSO);
         if (ahora >= purga) {
-            purga = ahora + 5_000;
+            purga = ahora + Math.min(5_000, retencionMillis);
             entradas.values().removeIf(entrada -> entrada.vence() <= ahora);
             recontar();
         }
@@ -64,6 +64,10 @@ final class IdempotenciaEnMemoria implements Idempotencia {
             quitar(clave);
             poner(clave, new Entrada(respuesta, ficha, System.currentTimeMillis() + retencionMillis));
         }
+    }
+
+    synchronized int claves() {
+        return entradas.size();
     }
 
     private void poner(String clave, Entrada entrada) {

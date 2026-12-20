@@ -720,6 +720,13 @@ final class PagosTests {
         Thread.sleep(80);
         Check.equal("PAG-025: pasada la retención, la clave es nueva", corto.reservar("k", "h", "f"), null);
 
+        var holgado = new IdempotenciaEnMemoria(10, 4 << 20, 50);
+        holgado.reservar("vieja", "h", "f");
+        holgado.guardar("vieja", "f", new Idempotencia.Guardada("h", 200));
+        Thread.sleep(80);
+        holgado.reservar("otra", "h", "f");
+        Check.equal("PAG-025: lo vencido se suelta sin esperar a que el almacén se llene", holgado.claves(), 1);
+
         var lleno = new IdempotenciaEnMemoria(1, 4 << 20, 60_000);
         lleno.reservar("viva", "h", "f");
         Check.raises("PAG-027: lleno, una clave nueva es 503", HttpException.class,
@@ -729,7 +736,7 @@ final class PagosTests {
         var chico = new IdempotenciaEnMemoria(10, 2_000, 60_000);
         Check.raises("PAG-027: cada clave en curso aparta 64 KiB, y sin sitio es 503 antes de la acción",
                 HttpException.class, () -> chico.reservar("k", "h", "f"));
-        var justo = new IdempotenciaEnMemoria(10, (64 << 10) + 1_000, 60_000);
+        var justo = new IdempotenciaEnMemoria(10, (64 << 10) + 2_000, 60_000);
         justo.reservar("k1", "h", "f");
         justo.guardar("k1", "f", new Idempotencia.Guardada("h", 200, Map.of("Content-Type", "text/plain"), new byte[10]));
         Check.equal("PAG-027: guardar devuelve lo apartado que no se usó", justo.reservar("k2", "h", "f"), null);
