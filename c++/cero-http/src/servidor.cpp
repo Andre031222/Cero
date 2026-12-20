@@ -427,7 +427,7 @@ Respuesta Servidor::avisar(const Contexto& ctx, const Aviso& aviso, string_view 
     }
     try {
         auto r = actuar(ctx, nombre, ruta);
-        const bool bien = r.estado >= 200 && r.estado < 300;
+        const bool bien = r.estado >= 200 && r.estado < 300 && se_puede_escribir(r);
         aviso.vistos->cerrar(huella, bien ? optional{2 * aviso.firmado.tolerancia} : nullopt);
         return r;
     } catch (...) {

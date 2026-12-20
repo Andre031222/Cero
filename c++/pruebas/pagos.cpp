@@ -216,6 +216,23 @@ PRUEBA(pag_013_la_accion_que_falla_da_500_y_se_reintenta) {
     COMPRUEBA(*b.veces == 2, "PAG-013: el reintento corre");
 }
 
+PRUEBA(pag_013_un_2xx_que_no_se_puede_enviar_no_cuenta_como_visto) {
+    auto veces = make_shared<atomic<int>>(0);
+    const auto s = Servidor{}.aviso("/aviso", string{kSecreto}, [veces](const Contexto& c) -> Respuesta {
+        ++*veces;
+        if (c.cuerpo_json().get("estado")) return Respuesta::codigo(999);
+        return Respuesta::texto("ok").cabecera("X-Mala", "a\r\nb");
+    });
+    for (const string cuerpo : {R"({"cabecera":1})", R"({"estado":1})"}) {
+        const auto antes = veces->load();
+        const auto f = firma(ahora(), cuerpo);
+        const auto a = s.responder(aviso(cuerpo, f)).estado;
+        const auto b = s.responder(aviso(cuerpo, f)).estado;
+        COMPRUEBA(a == 500 && b == 500 && *veces == antes + 2,
+                  formato("PAG-013: {}: {} y {}, {} veces", cuerpo, a, b, *veces - antes));
+    }
+}
+
 PRUEBA(pag_014_sin_csrf_ni_set_cookie) {
     Banco b;
     const auto r = b(aviso(R"({"id":14})"));
