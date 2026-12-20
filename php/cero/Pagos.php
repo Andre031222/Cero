@@ -69,6 +69,7 @@ final class Aviso
         $this->vistos[$marca] = true;
         try {
             $respuesta = respuesta(($this->accion)($peticion));
+            $respuesta->campos();
         } catch (Throwable $fallo) {
             unset($this->vistos[$marca]);
             throw $fallo;

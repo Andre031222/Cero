@@ -730,3 +730,25 @@ function prueba_pag_026_un_hijo_que_termina_no_suelta_las_marcas_del_padre(): vo
     pcntl_waitpid($hijo, $estado);
     igual(['h', null], $b->tomar('k', 'h', 1000.0), 'PAG-026: el padre sigue vivo');
 }
+
+function prueba_pag_013_un_2xx_que_no_se_puede_enviar_no_cuenta_como_visto(): void
+{
+    $malas = [
+        'cabecera' => fn() => new Respuesta(200, [['X-Mala', "a\nb"]]),
+        'estado' => fn() => new Respuesta(999),
+        'JSON' => fn() => ['monto' => NAN],
+    ];
+    foreach ($malas as $que => $mala) {
+        $veces = 0;
+        $servidor = servidor()->registro(fn() => null)->aviso('/aviso', SECRETO_PRUEBA, function () use (&$veces, $mala) {
+            return ++$veces === 1 ? $mala() : 'hecho';
+        });
+        $cuerpo = evento_de_prueba();
+        $firma = firmar($cuerpo);
+        $estados = [];
+        foreach ([1, 2, 3] as $_) {
+            $estados[] = avisar_a($servidor, $cuerpo, $firma)->estado;
+        }
+        igual([[500, 200, 200], 2], [$estados, $veces], "PAG-013: $que imposible: el reintento corre y el tercero ya está visto");
+    }
+}
