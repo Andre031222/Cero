@@ -7,9 +7,8 @@ public enum EstadoClave { EnCurso, Guardada, Usada }
 
 public sealed record Guardada(string Huella, EstadoClave Estado, int Codigo, IReadOnlyList<(string Nombre, string Valor)> Cabeceras, byte[] Cuerpo)
 {
-    internal long Peso => Estado == EstadoClave.EnCurso
-        ? Idempotencia.TopeGuardado
-        : Huella.Length + Cuerpo.Length + Cabeceras.Sum(c => c.Nombre.Length + c.Valor.Length);
+    internal long Octetos => Cuerpo.Length + Cabeceras.Sum(c => c.Nombre.Length + c.Valor.Length);
+    internal long Peso => Huella.Length + (Estado == EstadoClave.EnCurso ? Idempotencia.TopeGuardado : Octetos);
 }
 
 public abstract record Reserva
@@ -25,7 +24,6 @@ public interface IAlmacenIdempotente
     Reserva Reservar(string clave, string huella);
     void Renovar(string clave, string ficha);
     void Guardar(string clave, string ficha, Guardada guardada, TimeSpan retencion);
-    void Liberar(string clave, string ficha);
 }
 
 public sealed class AlmacenIdempotenteEnMemoria(int maximoEntradas = 100_000, long maximoOctetos = 256L << 20) : IAlmacenIdempotente
@@ -65,23 +63,12 @@ public sealed class AlmacenIdempotenteEnMemoria(int maximoEntradas = 100_000, lo
     {
         lock (cerrojo)
         {
-            if (!Propia(clave, ficha))
+            if (!entradas.TryGetValue(clave, out var entrada) || entrada.Ficha != ficha)
                 return;
             Quitar(clave);
             Poner(clave, new Entrada(guardada, ficha, DateTimeOffset.UtcNow + retencion));
         }
     }
-
-    public void Liberar(string clave, string ficha)
-    {
-        lock (cerrojo)
-        {
-            if (Propia(clave, ficha))
-                Quitar(clave);
-        }
-    }
-
-    bool Propia(string clave, string ficha) => entradas.TryGetValue(clave, out var entrada) && entrada.Ficha == ficha;
 
     void Poner(string clave, Entrada entrada)
     {
@@ -107,13 +94,13 @@ public sealed class AlmacenIdempotenteEnMemoria(int maximoEntradas = 100_000, lo
 
 sealed class Idempotencia(IAlmacenIdempotente almacen)
 {
-    public const long TopeGuardado = 1 << 20;
+    public const long TopeGuardado = 64 << 10;
     static readonly TimeSpan Retencion = TimeSpan.FromHours(24);
 
     public static bool Aplica(Peticion peticion) =>
         peticion.Verbo is "POST" or "PATCH" && peticion.Todas("idempotency-key").Any();
 
-    public async Task<Respuesta> Atender(Peticion peticion, Func<Task<(Respuesta Respuesta, bool Formada)>> ejecutar)
+    public async Task<Respuesta> Atender(Peticion peticion, Func<Task<Respuesta>> ejecutar)
     {
         var valores = peticion.Todas("idempotency-key").ToList();
         var clave = valores.Count == 1 ? valores[0].Trim(' ', '\t') : "";
@@ -144,42 +131,24 @@ sealed class Idempotencia(IAlmacenIdempotente almacen)
                     : new Respuesta(previa.Codigo, previa.Cabeceras, previa.Cuerpo).Con("Idempotent-Replayed", "true");
         }
         var ficha = ((Reserva.Hecha)reserva).Ficha;
-        var (respuesta, formada) = (Respuesta.Texto("error interno", 500), false);
-        using (Latir(llave, ficha))
+        using var latido = Latir(llave, ficha);
+        var respuesta = await ejecutar();
+        var guardada = new Guardada(huella, EstadoClave.Guardada, respuesta.Estado,
+            [.. respuesta.Cabeceras.Where(c => !c.Nombre.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))], respuesta.Cuerpo);
+        if (guardada.Octetos > TopeGuardado)
         {
-            try
-            {
-                (respuesta, formada) = await ejecutar();
-            }
-            finally
-            {
-                Cerrar(peticion, llave, ficha, huella, respuesta, formada);
-            }
+            Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta de más de 64 KiB, no se guarda bajo su Idempotency-Key");
+            guardada = new Guardada(huella, EstadoClave.Usada, 0, [], []);
         }
-        return respuesta;
-    }
-
-    void Cerrar(Peticion peticion, string llave, string ficha, string huella, Respuesta respuesta, bool formada)
-    {
         try
         {
-            if (formada && respuesta.Estado >= 500)
-                almacen.Liberar(llave, ficha);
-            else if (!formada || respuesta.Cuerpo.Length > TopeGuardado)
-            {
-                if (formada)
-                    Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta de más de 1 MiB, no se guarda bajo su Idempotency-Key");
-                almacen.Guardar(llave, ficha, new Guardada(huella, EstadoClave.Usada, 0, [], []), Retencion);
-            }
-            else
-                almacen.Guardar(llave, ficha, new Guardada(huella, EstadoClave.Guardada, respuesta.Estado,
-                    [.. respuesta.Cabeceras.Where(c => !c.Nombre.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))],
-                    respuesta.Cuerpo), Retencion);
+            almacen.Guardar(llave, ficha, guardada, Retencion);
         }
         catch (Exception fallo)
         {
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: el almacén de claves falló al guardar: {fallo.Message}");
         }
+        return respuesta;
     }
 
     Timer? Latir(string llave, string ficha)

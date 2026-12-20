@@ -31,7 +31,10 @@ var servidor = new Servidor()
             throw new InvalidOperationException("el cobro de prueba falla a propósito");
         if (pedido.TryGetProperty("irrepresentable", out var irrepresentable) && irrepresentable.ValueKind == JsonValueKind.True)
             return new { cobro = double.NaN };
-        return new { cobro = numero, monto = pedido.TryGetProperty("monto", out var monto) ? monto.Clone() : default };
+        var monto = pedido.TryGetProperty("monto", out var pedida) ? pedida : default;
+        if (pedido.TryGetProperty("relleno", out var relleno))
+            return new { cobro = numero, monto, relleno = new string('a', relleno.GetInt32()) };
+        return new { cobro = numero, monto };
     })
     .Idempotente()
     .Get("/pagos/cuenta", _ => new { avisos = Volatile.Read(ref avisos), cobros = Volatile.Read(ref cobros) });

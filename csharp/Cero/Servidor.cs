@@ -124,10 +124,10 @@ public sealed class Servidor : IDisposable
         peticion.Ruta = resuelto.Patron;
         if (idempotencia is not null && !resuelto.Aviso && Idempotencia.Aplica(peticion))
             return await idempotencia.Atender(peticion, () => Ejecutar(peticion, resuelto.Accion));
-        return (await Ejecutar(peticion, resuelto.Accion)).Respuesta;
+        return await Ejecutar(peticion, resuelto.Accion);
     }
 
-    internal static async Task<(Respuesta Respuesta, bool Formada)> Ejecutar(Peticion peticion, Func<Peticion, Task<object?>?> accion)
+    internal static async Task<Respuesta> Ejecutar(Peticion peticion, Func<Peticion, Task<object?>?> accion)
     {
         object? valor;
         try
@@ -144,18 +144,18 @@ public sealed class Servidor : IDisposable
         catch (Exception fallo)
         {
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta} falló: {fallo}");
-            return (Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500), true);
+            return Respuesta.Texto($"error interno en {peticion.Verbo} {peticion.Camino}", 500);
         }
         try
         {
             var respuesta = Respuesta.De(valor);
             respuesta.Cabeza(null);
-            return (respuesta, true);
+            return respuesta;
         }
         catch (Exception fallo)
         {
             Console.Error.WriteLine($"cero: {peticion.Verbo} {peticion.Ruta}: respuesta imposible de formar: {fallo.Message}");
-            return (Respuesta.Texto("error interno", 500), false);
+            return Respuesta.Texto("error interno", 500);
         }
     }
 
