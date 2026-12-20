@@ -5,6 +5,7 @@ import { LIMITE_CUERPO, METODOS, Peticion, encuadre, leerCabecera, leerCuerpo } 
 import { Imposible, Respuesta, comoRespuesta, serializar, texto } from "./respuesta.ts"
 import { Router, type Accion, type Resolucion } from "./ruta.ts"
 import { Csrf, Sesion, Sesiones, idDeGalleta, type AlmacenSesiones } from "./sesion.ts"
+import { PREAMBULO, ascenso, atenderHttp2 } from "./http2.ts"
 import { Acceso, Metricas } from "./observabilidad.ts"
 import { Cabeceras, type OpcionesCabeceras } from "./cabeceras.ts"
 import { Cors, type OpcionesCors } from "./cors.ts"
@@ -384,12 +385,38 @@ export class Servidor {
   }
 
   private async atender(socket: Socket, lector: Lector) {
+    let enH2 = false
     try {
+      if (!(await lector.hayMas(this.ajustes.inactividad))) return
+      lector.plazo(this.ajustes.plazoCabecera, this.ajustes.espera)
+      if (await lector.esPreambulo(PREAMBULO)) {
+        enH2 = true
+        const resto = lector.resto()
+        lector.tirar = true
+        await atenderHttp2(
+          socket,
+          resto,
+          this.ajustes,
+          this.cabecerasSeg,
+          (p) => this.responder(p),
+          (p) => this.topeDe(p),
+          () => this.parando,
+          undefined,
+          undefined,
+          true,
+        )
+        return
+      }
       while ((await this.una(socket, lector)) && (await lector.hayMas(this.ajustes.inactividad)));
     } finally {
-      lector.descartar()
+      if (!enH2) lector.descartar()
       despedir(socket)
     }
+  }
+
+  private topeDe(peticion: Peticion): number {
+    const resuelta = this.resolver(peticion)
+    return Math.min(this.ajustes.limiteCuerpo, (resuelta.tipo === "resuelta" && resuelta.topeAviso) || this.ajustes.limiteCuerpo)
   }
 
   private async una(socket: Socket, lector: Lector): Promise<boolean> {
@@ -415,6 +442,24 @@ export class Servidor {
       if (fallo instanceof Rechazo) await cortar(socket, conCabeceras(texto(fallo.message, fallo.estado), this.cabecerasSeg.para(false)), espera)
       else if (fallo instanceof Agotado) await cortar(socket, conCabeceras(texto("la petición tardó demasiado", 408), this.cabecerasSeg.para(false)), espera)
       else throw fallo
+      return false
+    }
+    const ajustesH2 = ascenso(peticion)
+    if (ajustesH2) {
+      const resto = lector.resto()
+      lector.tirar = true
+      await atenderHttp2(
+        socket,
+        resto,
+        this.ajustes,
+        this.cabecerasSeg,
+        (p) => this.responder(p),
+        (p) => this.topeDe(p),
+        () => this.parando,
+        peticion,
+        ajustesH2,
+        false,
+      )
       return false
     }
     const respuesta = await conPlazo(this.responder(peticion, resuelta), this.ajustes.plazoAccion)

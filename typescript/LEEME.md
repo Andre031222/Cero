@@ -4,8 +4,8 @@ Octava implementación del contrato de [`spec/`](../spec), escrita contra los re
 no traduciendo el código de otro lenguaje. Corre en Node 26, que ejecuta los `.ts` quitando los
 tipos: no hay `tsc`, ni paso de compilación, ni un solo paquete de npm, tampoco de desarrollo.
 
-**Estado: en marcha.** HTTP/1.1, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad, CORS, saneado, validación, manejadores de error y variables con tipo. Pasa los 27 vectores del banco, los 14
-ataques de HTTP/1.1, los 34 de pagos, los 3 de `limite.py`, los 6 de `cabeceras.py` y los 6 de `cors.py`, y sus pruebas citan 153 requisitos. Todavía no habla HTTP/2.
+**Estado: en marcha.** HTTP/1.1, HTTP/2, ruteo, pagos, sesiones, CSRF, límite de peticiones, cabeceras de seguridad, CORS, saneado, validación, manejadores de error, variables con tipo y observabilidad. Pasa los 27 vectores del banco, los 23
+ataques (HTTP/1.1 y HTTP/2), **145 de 146 en `h2spec`** (solo `3.5.2`), los 34 de pagos, los 3 de `limite.py`, los 6 de `cabeceras.py` y los 6 de `cors.py`, y sus pruebas citan 153 requisitos.
 
 | Hito | Qué cubre | Estado |
 |---|---|---|

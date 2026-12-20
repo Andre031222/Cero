@@ -114,6 +114,34 @@ export class Lector {
     if (this.quedan() < TOPE) this.socket.resume()
   }
 
+  async esPreambulo(preambulo: Buffer): Promise<boolean> {
+    let visto = 0
+    while (visto < preambulo.length) {
+      if (this.quedan() <= visto) {
+        if (this.cerrado) return false
+        await this.mas()
+      }
+      const disp = Math.min(this.quedan(), preambulo.length)
+      if (disp <= visto) {
+        if (this.cerrado) return false
+        continue
+      }
+      for (let i = visto; i < disp; i++) {
+        if (this.pendiente[this.inicio + i] !== preambulo[i]) return false
+      }
+      visto = disp
+    }
+    this.consumir(preambulo.length)
+    return true
+  }
+
+  resto(): Buffer {
+    const out = this.quedan() > 0 ? Buffer.from(this.pendiente.subarray(this.inicio)) : Buffer.alloc(0)
+    this.pendiente = Buffer.alloc(0)
+    this.inicio = 0
+    return out
+  }
+
   lineaLista(maximo: number, estado: number): string | null | undefined {
     const fin = this.pendiente.indexOf(10, this.inicio) - this.inicio
     if (fin >= 0) {

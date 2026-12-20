@@ -16,7 +16,7 @@ const cuenta = { avisos: 0, cobros: 0 }
 const dormir = (ms: number) => new Promise((listo) => setTimeout(listo, ms))
 servidor
   .idempotente()
-  .get("/", () => "ok")
+  .get("/", () => "cero, conforme\n")
   .get("/eco", (p) => p.cuerpo)
   .post("/eco", (p) => p.cuerpo)
   .post("/cabecera", (p) => new Respuesta(200, [["X-Valor", p.cuerpo.toString()]], Buffer.from("ok")))
