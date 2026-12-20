@@ -18,6 +18,10 @@ def texto(estado, contenido, cabeceras=()):
                      contenido.encode())
 
 
+def error_interno(peticion):
+    return texto(500, f"error interno en {peticion.verbo} {peticion.camino}")
+
+
 def json(valor, estado=200):
     cuerpo = dumps(valor, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     return Respuesta(estado, [("Content-Type", "application/json")], cuerpo)
@@ -95,3 +99,8 @@ def serializar(respuesta, sin_cuerpo=False, conexion=None):
         lineas.append(f"Connection: {conexion}")
     cabeza = ("\r\n".join(lineas) + "\r\n\r\n").encode("latin-1")
     return cabeza + respuesta.cuerpo if lleva_cuerpo and not sin_cuerpo else cabeza
+
+
+def comprobar_envio(respuesta):
+    comprobar(respuesta)
+    serializar(respuesta, sin_cuerpo=True)

@@ -9,9 +9,9 @@ from unittest import mock
 from cero.hpack import codificar
 from cero.http2 import FIN_CABECERAS
 from cero.observabilidad import Registro
-from cero.pagos import Claves
+from cero.pagos import Claves, Lleno
 from cero.peticion import Peticion, Rechazo
-from cero.respuesta import Respuesta
+from cero.respuesta import Respuesta, redirigir
 from cero.seguridad import Csrf
 from cero.servidor import Servidor
 from pruebas.test_http2 import Cliente, cab, datos
@@ -69,7 +69,7 @@ class Base(unittest.TestCase):
             .aviso("/stripe", SECRETO, self.caja.avisar, cabecera="Stripe-Signature", tolerancia=10) \
             .idempotente(self.claves) \
             .post("/cobro", self.caja.cobrar) \
-            .post("/enorme", lambda p: b"x" * ((1 << 20) + 1)) \
+            .post("/enorme", lambda p: b"x" * ((64 << 10) + 1)) \
             .put("/cobro", self.caja.cobrar) \
             .post("/protegida", self.caja.cobrar)
 
@@ -277,10 +277,11 @@ class Idempotencia(Base):
         self.assertNotIn("idempotent-replayed", cabeceras(galleta))
         self.assertEqual(self.caja.cobros, 3)
 
-    def test_pag_024_un_5xx_libera_y_un_rechazo_no_gasta(self):
-        self.assertEqual(self.cobrar("k", {"monto": 5, "falla": True}).estado, 500)
-        self.assertEqual(self.cobrar("k", {"monto": 5, "falla": True}).estado, 500)
-        self.assertEqual(self.caja.cobros, 2)
+    def test_pag_024_lo_que_da_la_accion_gasta_la_clave_y_un_rechazo_previo_no(self):
+        primera = self.cobrar("k", {"monto": 5, "falla": True})
+        segunda = self.cobrar("k", {"monto": 5, "falla": True})
+        self.assertEqual((primera.estado, segunda.estado, segunda.cuerpo), (500, 500, primera.cuerpo))
+        self.assertEqual((cabeceras(segunda)["idempotent-replayed"], self.caja.cobros), ("true", 1))
         roto = self.app.responder(peticion("POST", "/cobro", ("Authorization", "Bearer a"),
                                            ("Idempotency-Key", "j"), cuerpo=b"{no"))
         otra_vez = self.app.responder(peticion("POST", "/cobro", ("Authorization", "Bearer a"),
@@ -336,7 +337,7 @@ class Idempotencia(Base):
 
     def test_pag_027_sin_octetos_libres_es_503_antes_de_la_accion(self):
         corridas = []
-        app = Servidor(registro=Registro(self.lineas.append)).idempotente(Claves(octetos=(1 << 20) + 100)) \
+        app = Servidor(registro=Registro(self.lineas.append)).idempotente(Claves(octetos=(64 << 10) + 100)) \
             .post("/x", lambda p: corridas.append(time.sleep(0.3)) or "x")
         hilo = threading.Thread(target=app.responder, args=(peticion("POST", "/x", ("Idempotency-Key", "a")),))
         hilo.start()
@@ -350,7 +351,7 @@ class Idempotencia(Base):
 
     def test_pag_030_una_respuesta_que_no_cabe_se_entrega_y_la_clave_queda_usada(self):
         primera = self.app.responder(peticion("POST", "/enorme", ("Idempotency-Key", "k")))
-        self.assertEqual((primera.estado, len(primera.cuerpo)), (200, (1 << 20) + 1))
+        self.assertEqual((primera.estado, len(primera.cuerpo)), (200, (64 << 10) + 1))
         segunda = self.app.responder(peticion("POST", "/enorme", ("Idempotency-Key", "k")))
         self.assertEqual(segunda.estado, 409)
         self.assertIn(b"no se pudo guardar", segunda.cuerpo)
@@ -359,17 +360,6 @@ class Idempotencia(Base):
 
 
 class Revision(Base):
-
-    def test_pag_031_una_respuesta_imposible_tras_la_accion_no_libera_la_clave(self):
-        cobros = []
-        app = Servidor(registro=Registro(self.lineas.append)).idempotente() \
-            .post("/x", lambda p: cobros.append(1) or {"monto": float("nan")})
-        estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(3)]
-        self.assertEqual((estados, len(cobros)), ([500, 409, 409], 1))
-        roto = Servidor(registro=Registro(self.lineas.append)).idempotente() \
-            .post("/x", lambda p: cobros.append(1) or Respuesta(200, [], None))
-        estados = [roto.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
-        self.assertEqual((estados, len(cobros)), ([500, 409], 2))
 
     def test_pag_009_pag_013_un_aviso_repetido_en_curso_es_409_y_no_se_pierde(self):
         entrar, salir = threading.Event(), threading.Event()
@@ -440,15 +430,8 @@ class Arrendado:
     def guardar(self, clave, ficha, respuesta):
         with self.cerrojo:
             previa = self.entradas.get(clave)
-            if previa is None or previa[0] != ficha:
-                return False
-            previa[2] = respuesta
-            return True
-
-    def liberar(self, clave, ficha):
-        with self.cerrojo:
-            if clave in self.entradas and self.entradas[clave][0] == ficha:
-                del self.entradas[clave]
+            if previa is not None and previa[0] == ficha:
+                previa[2] = respuesta
 
 
 class Reservas(unittest.TestCase):
@@ -482,15 +465,13 @@ class Reservas(unittest.TestCase):
         repetida = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
         self.assertEqual(cabeceras(repetida)["idempotent-replayed"], "true")
 
-    def test_pag_026_quien_termina_tarde_no_toca_la_reserva_de_otro(self):
+    def test_pag_026_solo_guarda_el_dueno_de_la_reserva(self):
         claves = Claves()
-        self.assertIsNone(claves.reservar("k", "h", "a"))
-        claves.liberar("k", "a")
         self.assertIsNone(claves.reservar("k", "h", "b"))
-        claves.liberar("k", "a")
-        self.assertFalse(claves.guardar("k", "a", Respuesta(200, [], b"tarde")))
+        claves.guardar("k", "a", Respuesta(200, [], b"tarde"))
         self.assertEqual(claves.reservar("k", "h", "c"), ("h", None))
-        self.assertTrue(claves.guardar("k", "b", Respuesta(200, [], b"mia")))
+        claves.guardar("k", "b", Respuesta(200, [], b"mia"))
+        claves.guardar("k", "b", Respuesta(200, [], b"otra vez"))
         self.assertEqual(claves.reservar("k", "h", "c")[1].cuerpo, b"mia")
 
     def test_pag_026_tarde_en_un_compartido_no_pisa_la_marca_nueva(self):
@@ -530,32 +511,69 @@ class Reservas(unittest.TestCase):
             r = app.responder(peticion("PATCH", "/h/stripe", ("Idempotency-Key", "k"), cuerpo=b"{}"))
         self.assertEqual((cabeceras(r)["idempotent-replayed"], len(self.cobros)), ("true", 1))
 
-    def test_pag_031_un_estado_imposible_de_la_accion_gasta_la_clave(self):
-        for valor in (Rechazo(600, "raro"), Respuesta(600, [], b"x"), Rechazo(99, "raro")):
-            with self.subTest(valor=valor):
-                cobros = []
+    def repetir(self, accion, manejar=None):
+        cobros = []
 
-                def accion(p, valor=valor):
-                    cobros.append(1)
-                    if isinstance(valor, Exception):
-                        raise valor
-                    return valor
-                app = Servidor(registro=Registro(self.lineas.append)).idempotente().post("/x", accion)
-                estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
-                self.assertEqual((estados, len(cobros)), ([500, 409], 1))
+        def contada(p):
+            cobros.append(1)
+            return accion()
+        app = Servidor(registro=Registro(self.lineas.append)).idempotente().post("/x", contada)
+        if manejar is not None:
+            app.manejar(LookupError, manejar)
+        primera, segunda = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))) for _ in range(2)]
+        self.assertEqual((segunda.estado, segunda.cuerpo, len(cobros)), (primera.estado, primera.cuerpo, 1))
+        self.assertEqual(cabeceras(segunda)["idempotent-replayed"], "true")
+        return segunda
 
-    def test_pag_024_un_error_que_manejar_vuelve_4xx_gasta_la_clave_y_un_5xx_no(self):
-        for estado, corridas in ((402, 1), (503, 2)):
-            with self.subTest(estado=estado):
-                self.cobros.clear()
+    def lanzar(self, fallo):
+        raise fallo
 
-                def accion(p):
-                    self.cobros.append(1)
-                    raise LookupError("sin saldo")
-                app = Servidor().idempotente().post("/x", accion)
-                app.manejar(LookupError, lambda p, fallo, estado=estado: Respuesta(estado, [], b"sin saldo"))
-                estados = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))).estado for _ in range(2)]
-                self.assertEqual((estados, len(self.cobros)), ([estado] * 2, corridas))
+    def test_pag_031_una_respuesta_imposible_es_un_500_que_se_repite(self):
+        for accion in (lambda: {"monto": float("nan")}, lambda: Respuesta(200, [], None), lambda: Respuesta(600),
+                       lambda: self.lanzar(Rechazo(600, "raro")), lambda: self.lanzar(Rechazo(99, "raro")),
+                       lambda: Respuesta(200, [("X", "a\r\nb")]), lambda: Respuesta(200, [("X", "€")]),
+                       lambda: Respuesta(200, None)):
+            self.assertEqual(self.repetir(accion).estado, 500)
+        self.assertEqual(len(self.lineas), 8)
+
+    def test_pag_024_un_5xx_devuelto_o_lanzado_se_repite_sin_otra_accion(self):
+        for estado, accion in ((503, lambda: Respuesta(503, [], b"luego")),
+                               (502, lambda: self.lanzar(Rechazo(502, "el proveedor no contesta"))),
+                               (500, lambda: self.lanzar(RuntimeError("falla a propósito")))):
+            self.assertEqual(self.repetir(accion).estado, estado)
+
+    def test_pag_020_un_cuerpo_mutable_reutilizado_no_cambia_lo_guardado(self):
+        for tipo in (bytearray, lambda datos: memoryview(bytearray(datos))):
+            bufer = tipo(b"cobro-0")
+
+            def accion(p):
+                bufer[-1:] = p.cuerpo
+                return Respuesta(200, [], bufer)
+            app = Servidor().idempotente().post("/x", accion)
+            pagar = lambda n: bytes(app.responder(peticion("POST", "/x", ("Idempotency-Key", "k" + n),
+                                                           cuerpo=n.encode())).cuerpo)
+            self.assertEqual([pagar(n) for n in "1212"], [b"cobro-1", b"cobro-2", b"cobro-1", b"cobro-2"])
+
+    def test_pag_013_un_aviso_con_respuesta_imposible_no_queda_visto(self):
+        for mala in (Respuesta(200, [("X", "a\r\nb")]), Respuesta(200, [("X", "€")]), Respuesta(200, None),
+                     Respuesta(600), Respuesta(200, [], None)):
+            with self.subTest(mala=mala):
+                respuestas = [mala, Respuesta(200)]
+                app = Servidor(registro=Registro(self.lineas.append)).aviso("/a", SECRETO, lambda p: respuestas.pop(0))
+                cuerpo = evento()
+                firma = firmar(cuerpo)
+                estados = [app.responder(peticion("POST", "/a", ("Firma", firma), cuerpo=cuerpo)).estado
+                           for _ in range(3)]
+                self.assertEqual((estados, respuestas), ([500, 200, 200], []))
+
+    def test_pag_024_una_redireccion_se_repite_con_su_location(self):
+        self.assertEqual(cabeceras(self.repetir(lambda: redirigir("/recibo/1", 303)))["location"], "/recibo/1")
+
+    def test_pag_024_lo_que_manejar_responde_se_repite(self):
+        for estado in (402, 503):
+            r = self.repetir(lambda: self.lanzar(LookupError("sin saldo")),
+                             lambda p, fallo: Respuesta(estado, [], b"no"))
+            self.assertEqual(r.estado, estado)
 
     def test_pag_026_la_marca_se_renueva_hasta_guardar_la_respuesta(self):
         class Lento(Arrendado):
@@ -577,9 +595,6 @@ class Reservas(unittest.TestCase):
         class Mudo(Claves):
             def guardar(self, clave, ficha, respuesta):
                 raise OSError("sin red")
-
-            def liberar(self, clave, ficha):
-                raise OSError("sin red")
         app = Servidor(registro=Registro(self.lineas.append)).idempotente(Mudo()).post("/x", self.lenta(0)) \
             .post("/y", lambda p: Respuesta(503, [], b"luego"))
         r = app.responder(peticion("POST", "/x", ("Idempotency-Key", "k")))
@@ -588,12 +603,30 @@ class Reservas(unittest.TestCase):
         self.assertEqual((r.estado, r.cuerpo), (503, b"luego"))
         self.assertIn("ERROR", "\n".join(self.lineas))
 
-    def test_pag_027_valores_por_omision_y_las_cabeceras_cuentan(self):
+    def test_pag_027_caben_4096_claves_en_curso_y_el_sitio_vuelve(self):
         claves = Claves()
         self.assertEqual((claves.maximo, claves.octetos), (100_000, 256 << 20))
-        justo = Claves(octetos=1 << 20)
-        justo.reservar("k", "h", "a")
-        self.assertFalse(justo.guardar("k", "a", Respuesta(200, [("X-Grande", "y" * 100)], b"x" * ((1 << 20) - 10))))
+        for n in range(4096):
+            self.assertIsNone(claves.reservar(str(n), "h", "f"))
+        self.assertRaises(Lleno, claves.reservar, "otra", "h", "f")
+        claves.guardar("0", "f", Respuesta(200, [("X", "ab")], b"cde"))
+        self.assertEqual(claves.usados, 4095 * (64 << 10) + 6)
+        claves.guardar("1", "f", Respuesta(200))
+        self.assertIsNone(claves.reservar("otra", "h", "f"))
+        with mock.patch("time.time", return_value=time.time() + 24 * 3600 + 1):
+            self.assertEqual(claves.reservar("2", "h", "f"), ("h", None))
+        self.assertEqual((len(claves.entradas), claves.usados), (4095, 4095 * (64 << 10)))
+
+    def test_pag_030_el_tope_son_64_kib_con_cabeceras(self):
+        for sobra in (0, 1):
+            cuerpo = b"x" * ((64 << 10) - 10 + sobra)
+            app = Servidor(registro=Registro(self.lineas.append)).idempotente() \
+                .post("/x", lambda p: Respuesta(200, [("X-Cab", "12345")], cuerpo))
+            primera, segunda = [app.responder(peticion("POST", "/x", ("Idempotency-Key", "k"))) for _ in range(2)]
+            self.assertEqual((primera.estado, primera.cuerpo), (200, cuerpo))
+            self.assertEqual((segunda.estado, len(self.lineas)), (409 if sobra else 200, sobra))
+            if not sobra:
+                self.assertIs(segunda.cuerpo, cuerpo)
 
     def test_pag_009_avisos_duplicados_a_la_vez_corren_una_vez(self):
         corridas = []

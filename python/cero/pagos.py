@@ -5,10 +5,11 @@ import re
 import secrets
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 
 from cero.peticion import Rechazo
-from cero.respuesta import Respuesta, como_respuesta, comprobar, texto
+from cero.respuesta import Respuesta, como_respuesta, comprobar_envio, error_interno, texto
 from cero.sesion import id_de_cookie
 
 TOLERANCIA = 300
@@ -20,10 +21,11 @@ CLAVE = re.compile(r"[A-Za-z0-9\-_.:]{1,255}")
 RETENCION = 24 * 60 * 60
 MAXIMO_CLAVES = 100_000
 OCTETOS_CLAVES = 256 << 20
-TOPE_GUARDADA = 1 << 20
+TOPE_GUARDADA = 64 << 10
 ESPERA_LLENO = "60"
 ESCRITURAS = {"POST", "PATCH"}
 NO_CABE = "no cabe"
+FALLO_ALMACEN = "el almacén de idempotencia falló"
 
 
 def _firma_mala():
@@ -86,7 +88,7 @@ class Aviso:
             self.vistos[visto] = False
         try:
             respuesta = como_respuesta(self.accion(peticion))
-            comprobar(respuesta)
+            comprobar_envio(respuesta)
         except BaseException:
             self._terminar(visto, False)
             raise
@@ -114,54 +116,30 @@ class Claves:
         self.octetos = octetos
         self.usados = 0
         self.entradas = {}
+        self.vencen = deque()
         self.cerrojo = threading.Lock()
 
-    def _purgar(self, ahora):
-        vencidas = []
-        for clave, (vence, _, _, guardada) in self.entradas.items():
-            if guardada is None:
-                continue
-            if vence > ahora:
-                break
-            vencidas.append(clave)
-        for clave in vencidas:
-            self._quitar(clave)
-
-    def _quitar(self, clave):
-        self.usados -= _peso(self.entradas.pop(clave)[3])
-
-    def _propia(self, clave, ficha):
-        entrada = self.entradas.get(clave)
-        return entrada is not None and entrada[1] == ficha and entrada[3] is None
-
     def reservar(self, clave, huella, ficha):
+        ahora = time.time()
         with self.cerrojo:
-            self._purgar(time.time())
+            while self.vencen and self.vencen[0][0] <= ahora:
+                self.usados -= _peso(self.entradas.pop(self.vencen.popleft()[1])[2])
             previa = self.entradas.get(clave)
             if previa is not None:
-                return previa[2], previa[3]
+                return previa[1:]
             if len(self.entradas) >= self.maximo or self.usados + TOPE_GUARDADA > self.octetos:
                 raise Lleno()
+            self.entradas[clave] = (ficha, huella, None)
             self.usados += TOPE_GUARDADA
-            self.entradas[clave] = (None, ficha, huella, None)
             return None
 
     def guardar(self, clave, ficha, respuesta):
-        peso = _peso(respuesta)
         with self.cerrojo:
-            if not self._propia(clave, ficha):
-                return False
-            huella = self.entradas[clave][2]
-            self._quitar(clave)
-            cabe = self.usados + peso <= self.octetos
-            self.entradas[clave] = (time.time() + self.retencion, ficha, huella, respuesta if cabe else NO_CABE)
-            self.usados += peso if cabe else 0
-            return cabe
-
-    def liberar(self, clave, ficha):
-        with self.cerrojo:
-            if self._propia(clave, ficha):
-                self._quitar(clave)
+            duena, huella, guardada = self.entradas.get(clave, (None, None, None))
+            if duena == ficha and guardada is None:
+                self.entradas[clave] = (ficha, huella, respuesta)
+                self.usados += _peso(respuesta) - TOPE_GUARDADA
+                self.vencen.append((time.time() + self.retencion, clave))
 
 
 def _peso(respuesta):
@@ -196,10 +174,10 @@ class Idempotencia:
         self.almacen = almacen
         self.registro = registro
 
-    def atender(self, peticion, accion, recuperar):
+    def atender(self, correr, peticion):
         valores = peticion.todas("idempotency-key")
         if peticion.verbo not in ESCRITURAS or not valores:
-            return como_respuesta(accion(peticion))
+            return correr(peticion)
         identidad = _resumen((peticion.cabecera("authorization") or "").encode("latin-1", "replace"),
                              (id_de_cookie(peticion.todas("cookie")) or "").encode())
         llave = identidad + ":" + _clave(valores)
@@ -211,38 +189,34 @@ class Idempotencia:
         except Lleno:
             return texto(503, "demasiadas claves de idempotencia", [("Retry-After", ESPERA_LLENO)])
         except Exception as fallo:
-            self._anotar(peticion, fallo)
+            self._anotar(peticion, FALLO_ALMACEN, fallo)
             return texto(503, "el almacén de idempotencia no responde", [("Retry-After", ESPERA_LLENO)])
         if previa is not None:
             return self._repetir(huella, *previa)
         with self._latido(peticion, llave, ficha):
-            return self._ejecutar(peticion, accion, recuperar, llave, ficha)
-
-    def _ejecutar(self, peticion, accion, recuperar, llave, ficha):
-        try:
             try:
-                valor = accion(peticion)
+                respuesta = correr(peticion)
+            except BaseException:
+                self._guardar(peticion, llave, ficha, error_interno(peticion))
+                raise
+            try:
+                comprobar_envio(respuesta)
             except Exception as fallo:
-                valor = recuperar(peticion, fallo)
-        except BaseException:
-            self._tocar(peticion, self.almacen.liberar, llave, ficha)
-            raise
-        try:
-            respuesta = como_respuesta(valor)
-            comprobar(respuesta)
-            guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
-                                                    if n.lower() != "set-cookie"], bytes(respuesta.cuerpo))
-            peso = _peso(guardada)
-        except BaseException:
-            self._tocar(peticion, self.almacen.guardar, llave, ficha, NO_CABE)
-            raise
-        if respuesta.estado >= 500:
-            self._tocar(peticion, self.almacen.liberar, llave, ficha)
-        elif peso > TOPE_GUARDADA or self._tocar(peticion, self.almacen.guardar, llave, ficha, guardada) is False:
-            self._tocar(peticion, self.almacen.guardar, llave, ficha, NO_CABE)
+                self._anotar(peticion, "respuesta imposible de enviar", fallo)
+                respuesta = error_interno(peticion)
+            self._guardar(peticion, llave, ficha, respuesta)
+            return respuesta
+
+    def _guardar(self, peticion, llave, ficha, respuesta):
+        guardada = Respuesta(respuesta.estado, [(n, v) for n, v in respuesta.cabeceras
+                                                if n.lower() != "set-cookie"], respuesta.cuerpo)
+        if _peso(guardada) > TOPE_GUARDADA:
             self.registro.escribir("AVISO", "cero", "{} {}: la respuesta no cabe en el almacén de "
                                    "idempotencia y no se guarda", peticion.verbo, peticion.camino)
-        return respuesta
+            guardada = NO_CABE
+        else:
+            guardada.cuerpo = bytes(guardada.cuerpo)
+        self._tocar(peticion, self.almacen.guardar, llave, ficha, guardada)
 
     @contextmanager
     def _latido(self, peticion, llave, ficha):
@@ -262,14 +236,13 @@ class Idempotencia:
 
     def _tocar(self, peticion, metodo, *argumentos):
         try:
-            return metodo(*argumentos)
+            metodo(*argumentos)
         except Exception as fallo:
-            self._anotar(peticion, fallo)
-            return None
+            self._anotar(peticion, FALLO_ALMACEN, fallo)
 
-    def _anotar(self, peticion, fallo):
-        self.registro.escribir("ERROR", "cero", "{} {}: el almacén de idempotencia falló",
-                               peticion.verbo, peticion.camino, excepcion=fallo)
+    def _anotar(self, peticion, motivo, fallo):
+        self.registro.escribir("ERROR", "cero", "{} {}: {}", peticion.verbo, peticion.camino, motivo,
+                               excepcion=fallo)
 
     def _repetir(self, huella, previa, guardada):
         if previa != huella:

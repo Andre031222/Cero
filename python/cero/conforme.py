@@ -68,7 +68,10 @@ class Caja:
             raise RuntimeError("el cobro de prueba falla a propósito")
         if datos.get("irrepresentable"):
             return {"monto": float("nan")}
-        return {"cobro": numero, "monto": datos.get("monto")}
+        cobro = {"cobro": numero, "monto": datos.get("monto")}
+        if "relleno" in datos:
+            cobro["relleno"] = "a" * datos["relleno"]
+        return cobro
 
     def cuenta(self, peticion):
         return {"avisos": self.avisos, "cobros": self.cobros}

@@ -7,13 +7,14 @@ import signal
 import socket
 import threading
 import time
+from functools import partial
 
 from cero.http2 import AVANCE, PREAMBULO, Conexion, ascenso
 from cero.observabilidad import Registro
 from cero.pagos import Aviso, Claves, Idempotencia
 from cero.peticion import (LIMITE_CUERPO, LIMITE_JSON, METODOS, Preambulo, Rechazo, encuadre,
                            leer_cabecera, leer_cuerpo)
-from cero.respuesta import Respuesta, como_respuesta, comprobar, serializar, texto
+from cero.respuesta import Respuesta, como_respuesta, comprobar, error_interno, serializar, texto
 from cero.ruta import NoEncontrado, NoPermitido, Router
 from cero.seguridad import Cabeceras, anadir
 from cero.sesion import Memoria, cabecera_cookie
@@ -179,7 +180,7 @@ class Servidor:
                 fallo = fallo.__cause__
             self.registro.escribir("ERROR", "cero", "{} {} falló", peticion.verbo, peticion.camino,
                                    excepcion=fallo)
-            return texto(500, f"error interno en {peticion.verbo} {peticion.camino}")
+            return error_interno(peticion)
         sesion = peticion.abierta
         if sesion is None:
             return respuesta
@@ -210,10 +211,13 @@ class Servidor:
             accion = resultado.accion
         if self.csrf is not None and not isinstance(accion, Aviso) and not self.csrf.admite(peticion):
             return texto(403, "token CSRF ausente o inválido")
+        if self.idempotencia is not None and not isinstance(accion, Aviso):
+            accion = partial(self.idempotencia.atender, partial(self._correr, accion))
+        return self._correr(accion, peticion)
+
+    def _correr(self, accion, peticion):
         try:
-            if self.idempotencia is None or isinstance(accion, Aviso):
-                return como_respuesta(accion(peticion))
-            return self.idempotencia.atender(peticion, accion, self._recuperar)
+            return como_respuesta(accion(peticion))
         except Exception as fallo:
             return self._recuperar(peticion, fallo)
 

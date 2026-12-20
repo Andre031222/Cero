@@ -846,9 +846,12 @@ proveedor; `idempotente()` hace que un `POST` o `PATCH` con `Idempotency-Key` re
 primera respuesta, con un almacén en memoria (`Claves`) que se cambia por uno compartido como el de
 sesiones. Solo la biblioteca estándar (`hmac`, `hashlib`). El servidor del banco suma
 `/pagos/aviso`, `/pagos/cobro` y `/pagos/cuenta`, y ahora tiene CSRF activo, con `/eco`,
-`/control` y `/pagos/cobro` eximidas, y `/pagos/protegido`, que abre sesión antes de CSRF. 33 de
-33 en `spec/banco/pagos.py`, 27 de 27 en el banco, 21 de 21 en `ataques.py` y h2spec 145 de 146,
-igual que antes; 502 pruebas, que citan `PAG-001` a `PAG-033`.
+`/control` y `/pagos/cobro` eximidas, y `/pagos/protegido`, que abre sesión antes de CSRF. Si la acción
+empezó, la clave se gastó: también un 5xx se guarda y se repite, hasta 64 KiB por respuesta. Un almacén
+propio tiene `reservar(clave, huella, ficha)` y `guardar(clave, ficha, respuesta)`, y uno compartido
+además `arriendo` y `renovar(clave, ficha)`; `liberar` ya no existe. 34 de 34 en
+`spec/banco/pagos.py`, 27 de 27 en el banco, 21 de 21 en `ataques.py` y h2spec 145 de 146, igual que
+antes; 518 pruebas, que citan `PAG-001` a `PAG-033`.
 
 ---
 
