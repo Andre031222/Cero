@@ -30,6 +30,7 @@ public sealed class Peticion
     internal string Ruta { get; set; } = "";
     public bool Segura { get; set; }
     public string Cliente { get; set; } = "";
+    public string Usuario { get; set; } = "";
     internal IAlmacenSesiones? Sesiones { get; set; }
     internal Sesion? Abierta { get; set; }
 

@@ -24,6 +24,8 @@ public sealed class Servidor : IDisposable
     CabecerasSeguridad cabeceras = new();
     Func<Peticion, Task<object?>?>? defecto;
     Func<Peticion, Exception, Respuesta>? alFallar;
+    Metricas? metricas;
+    Acceso? acceso;
     readonly CancellationTokenSource apagado = new();
     readonly CancellationTokenSource parada = new();
     string direccion = "127.0.0.1";
@@ -126,6 +128,18 @@ public sealed class Servidor : IDisposable
         return this;
     }
 
+    public Servidor ConMetricas(Metricas metricas)
+    {
+        this.metricas = metricas;
+        return this;
+    }
+
+    public Servidor ConAcceso(Acceso acceso)
+    {
+        this.acceso = acceso;
+        return this;
+    }
+
     public Servidor Direccion(string ip)
     {
         direccion = IPAddress.Parse(ip).ToString();
@@ -169,6 +183,7 @@ public sealed class Servidor : IDisposable
 
     async Task<Respuesta> Responder(Peticion peticion, Resultado resultado)
     {
+        var inicio = System.Diagnostics.Stopwatch.GetTimestamp();
         List<(string Nombre, string Valor)> extra = [];
         Respuesta? corte = null;
         if (limitador is not null)
@@ -190,7 +205,11 @@ public sealed class Servidor : IDisposable
                 corte = Respuesta.Vacia(codigo);
         }
         var respuesta = corte ?? await Contestar(peticion, resultado);
-        return Limitador.ConCabeceras(Limitador.ConCabeceras(respuesta, [.. extra]), cabeceras.Para(peticion.Segura));
+        respuesta = Limitador.ConCabeceras(Limitador.ConCabeceras(respuesta, [.. extra]), cabeceras.Para(peticion.Segura));
+        if (metricas is not null)
+            metricas.Anotar(peticion.Ruta, peticion.Camino, respuesta.Estado, System.Diagnostics.Stopwatch.GetElapsedTime(inicio).TotalMilliseconds);
+        acceso?.Anotar(peticion, respuesta.Estado, respuesta.Cuerpo.Length);
+        return respuesta;
     }
 
     async Task<Respuesta> Contestar(Peticion peticion, Resultado resultado)
