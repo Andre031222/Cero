@@ -3,8 +3,6 @@ use crate::json::Json;
 use std::error::Error;
 use std::fmt;
 
-const SIN_FORMA: &str = "la respuesta tiene un número que JSON no representa";
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fallo {
     pub estado: u16,
@@ -19,10 +17,6 @@ impl Fallo {
 
     pub fn detallado(estado: u16, mensaje: &str, detalle: Json) -> Fallo {
         Fallo { detalle: Some(detalle), ..Fallo::nuevo(estado, mensaje) }
-    }
-
-    pub(crate) fn sin_forma(&self) -> bool {
-        self.estado == 500 && self.mensaje == SIN_FORMA
     }
 
     pub(crate) fn contable(&self) -> bool {
@@ -51,7 +45,7 @@ impl EnRespuesta for Respuesta {
 impl EnRespuesta for Json {
     fn en_respuesta(self) -> Result<Respuesta, Fallo> {
         if !self.representable() {
-            return Err(Fallo::nuevo(500, SIN_FORMA));
+            return Err(Fallo::nuevo(500, "la respuesta tiene un número que JSON no representa"));
         }
         Ok(Respuesta::json(self))
     }

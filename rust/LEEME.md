@@ -24,7 +24,7 @@ dedicado a h2c y no aplica aquí.
 | 11 | Ruteo, fallos, dependencias y validación | 172 de los 173 requisitos · 36 pruebas |
 | 12 | Sesiones en tabla, y `cero-data` sabe escribir | 173 de 173 · 9 pruebas |
 | 13 | Plazos, topes y HTTP/2 Bomb | **188 de 188** · 21 de 21 en `ataques.py` · 13 pruebas |
-| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-033` · 33 de 33 en `pagos.py` · 48 pruebas |
+| 14 | Pagos: avisos firmados e idempotencia | `PAG-001` a `PAG-033` · 34 de 34 en `pagos.py` · 50 pruebas |
 
 **Los 189 requisitos que le aplican**, de los 195 del contrato. Los seis que no le aplican,
 `H2-056` a `H2-061`, son del cambio por `Upgrade: h2c`, que Rust no tiene: habla h2c solo por
@@ -133,21 +133,23 @@ servidor()
   HTTP/1.1 y en HTTP/2, para que la sesión no se pierda; la huella, el del método, el destino con su
   consulta y el SHA-256 del cuerpo. El almacén es el rasgo `Operaciones` (`reservar` es la única
   operación atómica de insertar si no existe) y `Memoria` el de por omisión: 100 000 entradas,
-  256 MiB y 24 h; una clave en curso aparta 1 MiB, y lo guardado cuenta cuerpo, tipo y cabeceras.
+  256 MiB y 24 h; una clave en curso aparta 64 KiB, y lo guardado cuenta cuerpo, tipo y cabeceras.
   Lleno da 503 con `Retry-After`, no olvida claves vivas y purga lo vencido como mucho una vez por
   segundo. Otro almacén se pone con `idempotente_en(almacen)`. `reservar` devuelve
-  `Reserva::Nueva(ficha)` y `terminar(llave, ficha, desenlace)` solo toca la entrada si sigue siendo
-  esa reserva: quien termina tarde no borra ni pisa la de otro. En `Memoria` la marca en curso no
+  `Reserva::Nueva(ficha)` y `guardar(llave, ficha, respuesta)` solo toca la entrada si sigue siendo
+  esa reserva: quien termina tarde no pisa la de otro. En `Memoria` la marca en curso no
   caduca; un almacén compartido devuelve su plazo en `arriendo()` y Cero llama a `renovar` a la
   mitad de ese plazo mientras la acción corre. Si el almacén falla al reservar es 503 sin ejecutar
-  la acción; si falla al terminar, la respuesta sale igual y el fallo va al log. Toda respuesta de la acción por debajo de 500 se guarda, también un
-  4xx; solo un 5xx o un pánico de la acción liberan la clave, y lo que se rechaza antes de la acción
-  (CSRF, limitador, un intermedio) no llega a reservarla. Si la acción terminó pero Cero no puede
-  formar la respuesta —un número que JSON no representa, o un estado fuera de 100 a 599—, es 500 y la clave queda usada (409 al
-  repetirla). Una respuesta de más de 1 MiB se entrega, no se guarda, deja la clave usada (409 al
-  repetirla) y anota un aviso en el log sin clave ni cuerpo.
+  la acción; si falla al guardar, la respuesta sale igual y el fallo va al log.
+  Si la acción empezó, la clave se gastó: lo que responde se guarda y se repite con cualquier
+  estado, también un 5xx, un pánico de la acción o de `al_fallar`, y el 500 de una respuesta que
+  Cero no puede formar (un número que JSON no representa, un estado fuera de 100 a 599, una cabecera
+  con un salto de línea). Lo que se rechaza antes de la acción (CSRF, limitador, un intermedio) no
+  llega a reservarla. Una respuesta de más de 64 KiB con sus cabeceras se entrega, no se guarda
+  (`guardar` recibe `None`), da 409 al repetir la clave y anota un aviso en el log sin clave ni
+  cuerpo.
 
-`cargo test --test pagos` corre 48 pruebas que citan los 33 requisitos, y `conforme` sirve
+`cargo test --test pagos` corre 50 pruebas que citan los 33 requisitos, y `conforme` sirve
 `/pagos/aviso`, `/pagos/cobro`, `/pagos/protegido` y `/pagos/cuenta` con CSRF activo para el juez:
 
 ```bash

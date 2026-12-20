@@ -53,7 +53,11 @@ fn main() -> io::Result<()> {
             if pedido.get("irrepresentable").and_then(|f| f.bool()) == Some(true) {
                 return Ok(json!({"cobro": n, "monto": f64::NAN}));
             }
-            Ok(json!({"cobro": n, "monto": pedido.get("monto").and_then(|m| m.numero())}))
+            let monto = pedido.get("monto").and_then(|m| m.numero());
+            Ok(match pedido.get("relleno").and_then(|r| r.entero()) {
+                Some(largo) => json!({"cobro": n, "monto": monto, "relleno": "a".repeat(largo.clamp(0, 1 << 20) as usize)}),
+                None => json!({"cobro": n, "monto": monto}),
+            })
         })
         .post("/pagos/protegido", |_| "protegido")
         .usar(|c, siguiente| {

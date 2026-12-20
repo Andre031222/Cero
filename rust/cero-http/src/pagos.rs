@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SECRETO_MINIMO: usize = 16;
-pub const TOPE_GUARDADA: usize = 1 << 20;
+pub const TOPE_GUARDADA: usize = 64 << 10;
 pub const TOPE_AVISO: usize = 1 << 20;
 const PURGA: Duration = Duration::from_secs(1);
 const RETENCION: Duration = Duration::from_secs(24 * 3600);
@@ -165,34 +165,18 @@ fn leer_firma(valor: Option<&str>) -> Option<(u64, &str, Vec<&str>)> {
     (!firmas.is_empty()).then_some((t, texto, firmas))
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Guardada {
-    pub estado: u16,
-    pub tipo: String,
-    pub cuerpo: Vec<u8>,
-    pub extra: Vec<(String, String)>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Desenlace {
-    Guardada(Guardada),
-    NoCabe,
-    Libre,
-}
-
 #[derive(Debug, PartialEq)]
 pub enum Reserva {
     Nueva(u64),
     EnCurso,
     OtraHuella,
-    Hecha(Guardada),
-    NoCabe,
+    Hecha(Option<Respuesta>),
     Lleno,
 }
 
 pub trait Operaciones: Send + Sync {
     fn reservar(&self, llave: &str, huella: &str) -> Result<Reserva, String>;
-    fn terminar(&self, llave: &str, ficha: u64, desenlace: Desenlace) -> Result<(), String>;
+    fn guardar(&self, llave: &str, ficha: u64, respuesta: Option<Respuesta>) -> Result<(), String>;
 
     fn arriendo(&self) -> Option<Duration> {
         None
@@ -203,24 +187,21 @@ pub trait Operaciones: Send + Sync {
     }
 }
 
-impl Guardada {
-    fn octetos(&self) -> usize {
-        self.tipo.len() + self.cuerpo.len() + self.extra.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>()
-    }
+fn octetos(r: &Respuesta) -> usize {
+    r.tipo.len() + r.cuerpo.len() + r.extra.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>()
 }
 
 struct Entrada {
     huella: String,
     ficha: u64,
-    hecha: Option<(Desenlace, Instant)>,
+    hecha: Option<(Option<Respuesta>, Instant)>,
 }
 
 impl Entrada {
     fn octetos(&self) -> usize {
         match &self.hecha {
             None => TOPE_GUARDADA,
-            Some((Desenlace::Guardada(g), _)) => g.octetos(),
-            Some(_) => 0,
+            Some((r, _)) => r.as_ref().map_or(0, octetos),
         }
     }
 }
@@ -277,8 +258,7 @@ impl Operaciones for Memoria {
         if let Some(e) = estado.entradas.get(llave) {
             return Ok(match &e.hecha {
                 _ if e.huella != huella => Reserva::OtraHuella,
-                Some((Desenlace::Guardada(g), _)) => Reserva::Hecha(g.clone()),
-                Some(_) => Reserva::NoCabe,
+                Some((r, _)) => Reserva::Hecha(r.clone()),
                 None => Reserva::EnCurso,
             });
         }
@@ -300,41 +280,15 @@ impl Operaciones for Memoria {
         Ok(Reserva::Nueva(ficha))
     }
 
-    fn terminar(&self, llave: &str, ficha: u64, desenlace: Desenlace) -> Result<(), String> {
+    fn guardar(&self, llave: &str, ficha: u64, respuesta: Option<Respuesta>) -> Result<(), String> {
         let mut estado = self.estado.lock().map_err(|_| "almacén envenenado")?;
         let Some(e) = estado.entradas.get_mut(llave).filter(|e| e.ficha == ficha && e.hecha.is_none()) else {
             return Ok(());
         };
-        if desenlace == Desenlace::Libre {
-            estado.quitar(llave);
-            return Ok(());
-        }
-        e.hecha = Some((desenlace, Instant::now()));
+        e.hecha = Some((respuesta, Instant::now()));
         let despues = e.octetos();
         estado.octetos = estado.octetos - TOPE_GUARDADA + despues;
         Ok(())
-    }
-}
-
-struct Pendiente<'a> {
-    almacen: &'a dyn Operaciones,
-    llave: &'a str,
-    ficha: u64,
-    log: &'a Log,
-}
-
-impl Pendiente<'_> {
-    fn terminar(self, desenlace: Desenlace) {
-        if let Err(e) = self.almacen.terminar(self.llave, self.ficha, desenlace) {
-            self.log.escribir(Nivel::Error, "el almacén de idempotencia no pudo terminar: {}", &[&e]);
-        }
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for Pendiente<'_> {
-    fn drop(&mut self) {
-        let _ = self.almacen.terminar(self.llave, self.ficha, Desenlace::Libre);
     }
 }
 
@@ -342,12 +296,12 @@ pub(crate) fn idempotente(
     almacen: &dyn Operaciones,
     p: &Peticion,
     log: &Log,
-    correr: impl FnOnce() -> (Respuesta, bool),
+    correr: impl FnOnce() -> Respuesta,
 ) -> Respuesta {
     if p.metodo != "POST" && p.metodo != "PATCH" {
-        return correr().0;
+        return correr();
     }
-    let Some(valor) = p.cabecera("idempotency-key") else { return correr().0 };
+    let Some(valor) = p.cabecera("idempotency-key") else { return correr() };
     let Some(clave) = clave_valida(valor) else {
         return Respuesta::texto("Idempotency-Key inválida").estado(400);
     };
@@ -358,61 +312,55 @@ pub(crate) fn idempotente(
     let ficha = match almacen.reservar(&llave, &huella) {
         Ok(Reserva::Nueva(ficha)) => ficha,
         Ok(Reserva::EnCurso) => return Respuesta::texto("la operación sigue en curso").estado(409),
-        Ok(Reserva::NoCabe) => {
+        Ok(Reserva::Hecha(None)) => {
             return Respuesta::texto("la primera respuesta no se pudo guardar; la operación no se repite").estado(409)
         }
         Ok(Reserva::OtraHuella) => {
             return Respuesta::texto("la Idempotency-Key ya se usó con otra petición").estado(422)
         }
-        Ok(Reserva::Hecha(g)) => {
-            let mut r = Respuesta { estado: g.estado, tipo: g.tipo, cuerpo: g.cuerpo, extra: g.extra };
-            r.extra.push(("Idempotent-Replayed".into(), "true".into()));
-            return r;
-        }
+        Ok(Reserva::Hecha(Some(r))) => return r.cabecera("Idempotent-Replayed", "true"),
         Ok(Reserva::Lleno) => return lleno(),
         Err(e) => {
             log.escribir(Nivel::Error, "el almacén de idempotencia no pudo reservar: {}", &[&e]);
             return lleno();
         }
     };
-    let pendiente = Pendiente { almacen, llave: &llave, ficha, log };
-    let (r, sin_forma) = match almacen.arriendo() {
-        Some(plazo) => latir(&pendiente, plazo / 2, correr),
+    let r = match almacen.arriendo() {
+        Some(plazo) => {
+            let renovar = || anotar(log, "renovar", almacen.renovar(&llave, ficha));
+            latir(plazo / 2, renovar, correr)
+        }
         None => correr(),
     };
-    let guardada = Guardada {
-        estado: r.estado,
-        tipo: r.tipo.clone(),
-        cuerpo: r.cuerpo.clone(),
-        extra: r.extra.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("set-cookie")).cloned().collect(),
-    };
-    let desenlace = if sin_forma {
-        Desenlace::NoCabe
-    } else if r.estado >= 500 {
-        Desenlace::Libre
-    } else if guardada.octetos() > TOPE_GUARDADA {
-        log.escribir(Nivel::Aviso, "una respuesta de {} octetos a {} {} no se guarda: pasa de 1 MiB",
-                     &[&guardada.octetos().to_string(), &p.metodo, p.camino()]);
-        Desenlace::NoCabe
-    } else {
-        Desenlace::Guardada(guardada)
-    };
-    pendiente.terminar(desenlace);
+    let copia = (octetos(&r) <= TOPE_GUARDADA).then(|| {
+        let mut copia = r.clone();
+        copia.extra.retain(|(n, _)| !n.eq_ignore_ascii_case("set-cookie"));
+        copia
+    });
+    if copia.is_none() {
+        log.escribir(Nivel::Aviso, "una respuesta de {} octetos a {} {} no se guarda: pasa de 64 KiB",
+                     &[&octetos(&r).to_string(), &p.metodo, p.camino()]);
+    }
+    anotar(log, "guardar", almacen.guardar(&llave, ficha, copia));
     r
+}
+
+fn anotar(log: &Log, que: &str, hecho: Result<(), String>) {
+    if let Err(e) = hecho {
+        log.escribir(Nivel::Error, "el almacén de idempotencia no pudo {}: {}", &[que, &e]);
+    }
 }
 
 fn lleno() -> Respuesta {
     Respuesta::texto("sin lugar para más operaciones").estado(503).cabecera("Retry-After", "60")
 }
 
-fn latir(pendiente: &Pendiente, cada: Duration, correr: impl FnOnce() -> (Respuesta, bool)) -> (Respuesta, bool) {
+fn latir(cada: Duration, renovar: impl Fn() + Send, correr: impl FnOnce() -> Respuesta) -> Respuesta {
     let (fin, espera) = mpsc::channel::<()>();
     thread::scope(|s| {
         s.spawn(move || {
             while espera.recv_timeout(cada) == Err(RecvTimeoutError::Timeout) {
-                if let Err(e) = pendiente.almacen.renovar(pendiente.llave, pendiente.ficha) {
-                    pendiente.log.escribir(Nivel::Error, "el almacén de idempotencia no pudo renovar: {}", &[&e]);
-                }
+                renovar();
             }
         });
         let _fin = fin;
