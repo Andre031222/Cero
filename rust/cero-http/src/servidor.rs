@@ -431,12 +431,7 @@ impl Servidor {
         let ctx = Contexto::nuevo(p, variables, sesion, abrir, &self.registro);
 
         let destino = Destino { resolucion, patron };
-        let mut r = catch_unwind(AssertUnwindSafe(|| self.cadena(0, &ctx, &destino)))
-            .unwrap_or_else(|panico| {
-                let fallo = Fallo::nuevo(500, &motivo(&*panico));
-                catch_unwind(AssertUnwindSafe(|| self.del_fallo(&ctx, patron, &fallo)))
-                    .unwrap_or_else(|_| Respuesta::texto("error interno").estado(500))
-            });
+        let mut r = self.a_salvo(&ctx, patron, || self.cadena(0, &ctx, &destino));
         r.extra.extend(de_cors);
         (r, ctx.sesion_final())
     }
@@ -497,21 +492,17 @@ impl Servidor {
             let fallo = Fallo::nuevo(500, &format!("la ruta {nombre} no tiene acción registrada"));
             return self.del_fallo(ctx, ruta, &fallo);
         };
-        let correr = || {
-            let (r, sin_forma) = match f(ctx) {
-                Ok(r) => (r, false),
-                Err(fallo) => (self.del_fallo(ctx, ruta, &fallo), fallo.sin_forma()),
-            };
-            if (100..600).contains(&r.estado) {
-                return (r, sin_forma);
-            }
-            let fallo = Fallo::nuevo(500, &format!("la acción respondió el estado {}", r.estado));
-            (self.del_fallo(ctx, ruta, &fallo), true)
-        };
+        let correr = || self.a_salvo(ctx, ruta, || f(ctx).unwrap_or_else(|fallo| self.del_fallo(ctx, ruta, &fallo)));
         match &self.idempotencia {
             Some(almacen) if !self.es_aviso(nombre) => pagos::idempotente(&**almacen, ctx.peticion, &self.log, correr),
-            _ => correr().0,
+            _ => correr(),
         }
+    }
+
+    fn a_salvo(&self, ctx: &Contexto, ruta: &str, f: impl FnOnce() -> Respuesta) -> Respuesta {
+        intentar(f)
+            .or_else(|motivo| intentar(|| self.del_fallo(ctx, ruta, &Fallo::nuevo(500, &motivo))))
+            .unwrap_or_else(|_| Respuesta::texto("error interno").estado(500))
     }
 
     fn del_fallo(&self, ctx: &Contexto, ruta: &str, fallo: &Fallo) -> Respuesta {
@@ -562,6 +553,11 @@ impl Servidor {
 struct Destino<'p> {
     resolucion: Resolucion,
     patron: &'p str,
+}
+
+fn intentar(f: impl FnOnce() -> Respuesta) -> Result<Respuesta, String> {
+    let r = catch_unwind(AssertUnwindSafe(f)).map_err(|panico| motivo(&*panico))?;
+    r.con_forma().then_some(r).ok_or_else(|| "la respuesta tiene un estado o una cabecera imposibles".into())
 }
 
 fn motivo(panico: &(dyn Any + Send)) -> String {

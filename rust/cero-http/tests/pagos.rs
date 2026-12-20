@@ -9,7 +9,7 @@ use cero_http::http2::hpack::{Codificador, Decodificador};
 use cero_http::http2::trama::{FIN_CABECERAS, HEADERS, SETTINGS};
 use cero_http::http2::{Trama, PREAMBULO};
 use cero_http::cripto::{de_hex, hex, hmac_sha256, iguales, sha256};
-use cero_http::pagos::{Desenlace, Guardada, Reserva};
+use cero_http::pagos::{Reserva, TOPE_GUARDADA};
 use cero_http::{json, peticion, servidor, EnRespuesta, Fallo, Firma, Memoria, Operaciones, Peticion, Respuesta, Servidor};
 
 const SECRETO: &str = "un-secreto-de-prueba-largo";
@@ -66,6 +66,12 @@ fn prueba_con(firma: Firma, almacen: Option<Arc<dyn Operaciones>>) -> Prueba {
             if let Some(ms) = p.get("espera").and_then(|e| e.entero()) {
                 thread::sleep(Duration::from_millis(ms as u64));
             }
+            if p.get("panico").is_some() {
+                panic!("pánico pedido");
+            }
+            if p.get("cabecera").is_some() {
+                return Ok(Respuesta::redirigir("/x\r\nSet-Cookie: cero_sid=robada"));
+            }
             if p.get("falla").and_then(|f| f.bool()) == Some(true) {
                 return Err(Fallo::nuevo(500, "falla"));
             }
@@ -109,6 +115,14 @@ impl Prueba {
             h.push(("Idempotency-Key", k));
         }
         self.s.responder(&peticion("POST", "/cobro", &h, cuerpo.as_bytes()), "x")
+    }
+
+    fn repite(&self, clave: &str, cuerpo: &str, estado: u16) {
+        let antes = self.cobros();
+        let a = self.cobrar(Some(clave), cuerpo, "a");
+        let b = self.cobrar(Some(clave), cuerpo, "a");
+        assert_eq!((a.estado, b.estado, self.cobros()), (estado, estado, antes + 1), "PAG-024: {cuerpo}");
+        assert_eq!((&a.cuerpo, cabecera(&b, "Idempotent-Replayed")), (&b.cuerpo, Some("true")), "PAG-024: {cuerpo}");
     }
 
     fn avisos(&self) -> u32 {
@@ -420,11 +434,13 @@ fn pag_023_la_clave_vale_dentro_de_la_identidad() {
 }
 
 #[test]
-fn pag_024_un_5xx_libera_la_clave_lo_demas_de_la_accion_se_guarda_y_un_rechazo_previo_no_la_gasta() {
+fn pag_024_lo_que_responde_la_accion_se_guarda_y_un_rechazo_previo_no_gasta_la_clave() {
     let p = prueba();
-    assert_eq!(p.cobrar(Some("k-24"), r#"{"falla":true}"#, "a").estado, 500, "PAG-024");
-    assert_eq!(p.cobrar(Some("k-24"), r#"{"falla":true}"#, "a").estado, 500, "PAG-024");
-    assert_eq!(p.cobros(), 2, "PAG-024");
+    for (clave, cuerpo, estado) in
+        [("k-24", r#"{"falla":true}"#, 500), ("k-24d", r#"{"estado":503}"#, 503), ("k-24e", r#"{"panico":true}"#, 500)]
+    {
+        p.repite(clave, cuerpo, estado);
+    }
     assert_eq!(p.cobrar(Some("k-24b"), "{roto", "a").estado, 400, "PAG-024");
     let otra_vez = p.cobrar(Some("k-24b"), "{roto", "a");
     assert_eq!((otra_vez.estado, cabecera(&otra_vez, "Idempotent-Replayed")), (400, Some("true")),
@@ -443,10 +459,10 @@ fn pag_024_un_5xx_libera_la_clave_lo_demas_de_la_accion_se_guarda_y_un_rechazo_p
 #[test]
 fn pag_025_lo_guardado_dura_lo_que_dice_la_retencion() {
     let m = Memoria::nueva(10, 1 << 20, Duration::from_millis(100));
-    let g = Guardada { estado: 200, tipo: "text/plain".into(), cuerpo: b"uno".to_vec(), extra: Vec::new() };
+    let g = Respuesta::texto("uno");
     assert_eq!(m.reservar("k", "h"), Ok(Reserva::Nueva(1)), "PAG-025");
-    m.terminar("k", 1, Desenlace::Guardada(g.clone())).unwrap();
-    assert_eq!(m.reservar("k", "h"), Ok(Reserva::Hecha(g)), "PAG-025");
+    m.guardar("k", 1, Some(g.clone())).unwrap();
+    assert_eq!(m.reservar("k", "h"), Ok(Reserva::Hecha(Some(g))), "PAG-025");
     thread::sleep(Duration::from_millis(150));
     assert_eq!(m.reservar("k", "h"), Ok(Reserva::Nueva(2)), "PAG-025: vencida, la clave es nueva");
 }
@@ -469,9 +485,9 @@ impl Operaciones for Compartido {
         self.dentro.reservar(llave, huella)
     }
 
-    fn terminar(&self, llave: &str, ficha: u64, desenlace: Desenlace) -> Result<(), String> {
-        self.llamadas.lock().unwrap().push("terminar");
-        self.dentro.terminar(llave, ficha, desenlace)
+    fn guardar(&self, llave: &str, ficha: u64, respuesta: Option<Respuesta>) -> Result<(), String> {
+        self.llamadas.lock().unwrap().push("guardar");
+        self.dentro.guardar(llave, ficha, respuesta)
     }
 
     fn arriendo(&self) -> Option<Duration> {
@@ -491,7 +507,7 @@ fn pag_026_el_almacen_se_puede_cambiar() {
     p.cobrar(Some("k-26"), "{}", "a");
     let r = p.cobrar(Some("k-26"), "{}", "a");
     assert_eq!(cabecera(&r, "Idempotent-Replayed"), Some("true"), "PAG-026");
-    assert_eq!(*almacen.llamadas.lock().unwrap(), ["reservar", "terminar", "reservar"], "PAG-026");
+    assert_eq!(*almacen.llamadas.lock().unwrap(), ["reservar", "guardar", "reservar"], "PAG-026");
 }
 
 #[test]
@@ -502,9 +518,9 @@ fn pag_027_lleno_es_503_con_retry_after_y_no_olvida_claves_vivas() {
     assert_eq!((lleno.estado, cabecera(&lleno, "Retry-After").is_some()), (503, true), "PAG-027");
     let vieja = p.cobrar(Some("k-27"), "{}", "a");
     assert_eq!(cabecera(&vieja, "Idempotent-Replayed"), Some("true"), "PAG-027: la clave viva sigue");
-    let m = Memoria::nueva(10, (1 << 20) + 4, Duration::from_secs(60));
+    let m = Memoria::nueva(10, TOPE_GUARDADA + 4, Duration::from_secs(60));
     m.reservar("a", "h").unwrap();
-    m.terminar("a", 1, Desenlace::Guardada(Guardada { estado: 200, tipo: "t".into(), cuerpo: b"cinco".to_vec(), extra: Vec::new() })).unwrap();
+    m.guardar("a", 1, Some(Respuesta::texto("cinco"))).unwrap();
     assert_eq!(m.reservar("b", "h"), Ok(Reserva::Lleno), "PAG-027: tope de octetos");
 }
 
@@ -537,11 +553,13 @@ fn pag_029_el_secreto_no_aparece_en_ninguna_respuesta_ni_en_el_log() {
 #[test]
 fn pag_030_una_respuesta_que_no_cabe_se_entrega_y_la_clave_queda_usada() {
     let p = prueba();
-    let grande = format!(r#"{{"grande":{}}}"#, (1 << 20) + 1);
+    let justo = TOPE_GUARDADA - "text/plain; charset=utf-8".len();
+    p.repite("k-30a", &format!(r#"{{"grande":{justo}}}"#), 200);
+    let grande = format!(r#"{{"grande":{}}}"#, justo + 1);
     let a = p.cobrar(Some("k-30"), &grande, "a");
-    assert_eq!((a.estado, a.cuerpo.len()), (200, (1 << 20) + 1), "PAG-030: se entrega igual");
+    assert_eq!((a.estado, a.cuerpo.len()), (200, justo + 1), "PAG-030: se entrega igual");
     let b = p.cobrar(Some("k-30"), &grande, "a");
-    assert_eq!((b.estado, p.cobros()), (409, 1), "PAG-030: no se ejecuta otra vez");
+    assert_eq!((b.estado, p.cobros()), (409, 2), "PAG-030: no se ejecuta otra vez");
     assert!(b.cuerpo.len() < 200, "PAG-030: cuerpo breve");
     let log = p.s.log().lineas().join("\n");
     assert!(log.contains("no se guarda") && !log.contains("k-30"), "PAG-030: aviso en el log, sin la clave");
@@ -582,9 +600,9 @@ fn pag_009_el_mismo_aviso_mientras_el_primero_corre_es_409() {
 #[test]
 fn pag_027_lleno_purga_lo_vencido_como_mucho_una_vez_por_segundo() {
     let m = Memoria::nueva(1, 1 << 20, Duration::from_millis(50));
-    let g = Guardada { estado: 200, tipo: "t".into(), cuerpo: Vec::new(), extra: Vec::new() };
+    let g = Respuesta::nada();
     m.reservar("a", "h").unwrap();
-    m.terminar("a", 1, Desenlace::Guardada(g)).unwrap();
+    m.guardar("a", 1, Some(g)).unwrap();
     thread::sleep(Duration::from_millis(100));
     assert_eq!(m.reservar("b", "h"), Ok(Reserva::Lleno), "PAG-027: no recorre el almacén en cada petición");
     thread::sleep(Duration::from_millis(1000));
@@ -654,11 +672,9 @@ fn pag_011_en_http2_el_tope_del_aviso_vale_para_el_content_length_anunciado() {
 }
 
 #[test]
-fn pag_031_si_cero_no_puede_formar_la_respuesta_es_500_y_la_clave_queda_usada() {
+fn pag_031_si_cero_no_puede_formar_la_respuesta_es_500_y_se_repite() {
     let p = prueba();
-    let a = p.cobrar(Some("k-31"), r#"{"irrepresentable":true}"#, "a");
-    let b = p.cobrar(Some("k-31"), r#"{"irrepresentable":true}"#, "a");
-    assert_eq!((a.estado, b.estado, p.cobros()), (500, 409, 1), "PAG-031");
+    p.repite("k-31", r#"{"irrepresentable":true}"#, 500);
     let sin_clave = p.cobrar(None, r#"{"irrepresentable":true}"#, "a");
     assert_eq!(sin_clave.estado, 500, "PAG-031: un número que JSON no representa es 500, no null");
 }
@@ -694,16 +710,15 @@ fn pag_026_la_marca_en_curso_no_caduca_mientras_la_accion_corre() {
 #[test]
 fn pag_026_quien_termina_tarde_no_toca_la_reserva_de_otro() {
     let m = Memoria::nueva(10, 4 << 20, Duration::from_millis(50));
-    let g = Guardada { estado: 200, tipo: "t".into(), cuerpo: b"uno".to_vec(), extra: Vec::new() };
+    let g = Respuesta::texto("uno");
     assert_eq!(m.reservar("k", "h"), Ok(Reserva::Nueva(1)), "PAG-026");
-    m.terminar("k", 1, Desenlace::Guardada(g)).unwrap();
+    m.guardar("k", 1, Some(g)).unwrap();
     thread::sleep(Duration::from_millis(100));
     assert_eq!(m.reservar("k", "h"), Ok(Reserva::Nueva(2)), "PAG-026");
-    m.terminar("k", 1, Desenlace::Libre).unwrap();
-    m.terminar("k", 1, Desenlace::NoCabe).unwrap();
+    m.guardar("k", 1, None).unwrap();
     assert_eq!(m.reservar("k", "h"), Ok(Reserva::EnCurso), "PAG-026: la reserva nueva sigue");
-    m.terminar("k", 2, Desenlace::Libre).unwrap();
-    assert_eq!(m.reservar("k", "h"), Ok(Reserva::Nueva(3)), "PAG-026: la propia sí se libera");
+    m.guardar("k", 2, None).unwrap();
+    assert_eq!(m.reservar("k", "h"), Ok(Reserva::Hecha(None)), "PAG-026: la propia sí se guarda");
 }
 
 #[test]
@@ -714,7 +729,7 @@ fn pag_026_un_almacen_compartido_renueva_la_marca_mientras_la_accion_corre() {
     let llamadas = almacen.llamadas.lock().unwrap().clone();
     let renovadas = llamadas.iter().filter(|l| **l == "renovar").count();
     assert!(renovadas >= 4, "PAG-026: renueva a la mitad del arriendo: {llamadas:?}");
-    assert_eq!(llamadas.last(), Some(&"terminar"), "PAG-026: no renueva después de terminar");
+    assert_eq!(llamadas.last(), Some(&"guardar"), "PAG-026: no renueva después de guardar");
 }
 
 #[test]
@@ -746,14 +761,45 @@ fn pag_032_un_patch_en_el_camino_del_aviso_pasa_por_idempotente() {
 }
 
 #[test]
-fn pag_031_un_estado_fuera_de_100_a_599_es_un_fallo_de_forma() {
-    for estado in [42, 700] {
-        let p = prueba();
-        let cuerpo = format!(r#"{{"estado":{estado}}}"#);
-        let clave = format!("k-31-{estado}");
-        assert_eq!(p.cobrar(Some(&clave), &cuerpo, "a").estado, 500, "PAG-031: {estado}");
-        assert_eq!(p.cobrar(Some(&clave), &cuerpo, "a").estado, 409, "PAG-031: {estado}");
-        assert_eq!(p.cobros(), 1, "PAG-031: {estado}");
+fn pag_031_un_estado_o_una_cabecera_imposibles_son_un_500_que_se_repite() {
+    let p = prueba();
+    for (clave, cuerpo) in [("k-31a", r#"{"estado":42}"#), ("k-31b", r#"{"estado":700}"#), ("k-31c", r#"{"cabecera":1}"#)] {
+        p.repite(clave, cuerpo, 500);
+    }
+}
+
+#[test]
+fn pag_024_un_panico_o_un_estado_imposible_de_al_fallar_tambien_gasta_la_clave() {
+    let al_fallar: [fn() -> Respuesta; 2] = [|| panic!("pánico pedido"), || Respuesta::texto("").estado(700)];
+    for (i, manejar) in al_fallar.into_iter().enumerate() {
+        let mut p = prueba();
+        p.s = p.s.al_fallar(move |_, _| manejar());
+        p.repite(&format!("k-24-{i}"), r#"{"falla":true}"#, 500);
+    }
+}
+
+#[test]
+fn pag_013_un_aviso_cuya_respuesta_no_puede_salir_no_queda_visto() {
+    let corridas = Arc::new(AtomicU32::new(0));
+    let n = Arc::clone(&corridas);
+    let s = servidor().aviso("/aviso", SECRETO, move |_| match n.fetch_add(1, Ordering::SeqCst) {
+        0 => Respuesta::texto("ok").cabecera("X-Nota", "a\r\nb"),
+        1 => Respuesta::texto("ok").estado(700),
+        _ => Respuesta::texto("ok"),
+    });
+    let cuerpo = br#"{"id":"evt_13f"}"#;
+    let firma = firmar(ahora(), cuerpo);
+    let estados = [(); 4].map(|_| s.responder(&peticion("POST", "/aviso", &[("Firma", &firma)], cuerpo), "x").estado);
+    assert_eq!((estados, corridas.load(Ordering::SeqCst)), ([500, 500, 200, 204], 3), "PAG-013");
+}
+
+#[test]
+fn pag_024_una_redireccion_se_repite_como_redireccion() {
+    let s = servidor().post("/cobro", |_| Respuesta::redirigir("/recibo")).idempotente();
+    for repetida in [None, Some("true")] {
+        let r = s.responder(&peticion("POST", "/cobro", &[("Idempotency-Key", "k-24r")], b"{}"), "x");
+        assert_eq!((r.estado, cabecera(&r, "Location")), (302, Some("/recibo")), "PAG-024");
+        assert_eq!(cabecera(&r, "Idempotent-Replayed"), repetida, "PAG-024");
     }
 }
 
@@ -766,7 +812,7 @@ impl Operaciones for Roto {
         if self.al_reservar { Err("sin conexión".into()) } else { Ok(Reserva::Nueva(1)) }
     }
 
-    fn terminar(&self, _: &str, _: u64, _: Desenlace) -> Result<(), String> {
+    fn guardar(&self, _: &str, _: u64, _: Option<Respuesta>) -> Result<(), String> {
         Err("sin conexión".into())
     }
 }
@@ -784,15 +830,14 @@ fn pag_026_si_el_almacen_falla_despues_de_la_accion_la_respuesta_sale() {
 }
 
 #[test]
-fn pag_027_una_reserva_en_curso_aparta_1_mib_y_las_cabeceras_cuentan() {
+fn pag_027_una_reserva_en_curso_aparta_64_kib_y_las_cabeceras_cuentan() {
     let m = Memoria::default();
-    for i in 0..256 {
+    for i in 0..4096 {
         assert!(matches!(m.reservar(&i.to_string(), "h"), Ok(Reserva::Nueva(_))), "PAG-027");
     }
-    assert_eq!(m.reservar("otra", "h"), Ok(Reserva::Lleno), "PAG-027: 256 MiB apartados");
-    let m = Memoria::nueva(10, (1 << 20) + 50, Duration::from_secs(60));
+    assert_eq!(m.reservar("otra", "h"), Ok(Reserva::Lleno), "PAG-027: 4096 cobros a la vez apartan los 256 MiB");
+    let m = Memoria::nueva(10, TOPE_GUARDADA + 50, Duration::from_secs(60));
     m.reservar("a", "h").unwrap();
-    let extra = vec![("X-Larga".to_string(), "v".repeat(100))];
-    m.terminar("a", 1, Desenlace::Guardada(Guardada { estado: 200, tipo: "t".into(), cuerpo: Vec::new(), extra })).unwrap();
+    m.guardar("a", 1, Some(Respuesta::nada().cabecera("X-Larga", &"v".repeat(100)))).unwrap();
     assert_eq!(m.reservar("b", "h"), Ok(Reserva::Lleno), "PAG-027: las cabeceras ocupan octetos");
 }

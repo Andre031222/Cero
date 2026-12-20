@@ -1,6 +1,6 @@
 use crate::fallo::Fallo;
 use crate::json::{self, Json};
-use crate::peticion::Peticion;
+use crate::peticion::{es_token, Peticion};
 use crate::registro::Registro;
 use crate::seguridad::{sanear_nombre, CLAVE_CSRF};
 use crate::sesion::{identificador, Sesion};
@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::str::{self, FromStr};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Respuesta {
     pub estado: u16,
     pub tipo: String,
@@ -65,6 +66,13 @@ impl Respuesta {
     pub fn cabecera(mut self, nombre: &str, valor: &str) -> Respuesta {
         self.extra.push((nombre.into(), valor.into()));
         self
+    }
+
+    pub(crate) fn con_forma(&self) -> bool {
+        let valor = |v: &str| !v.bytes().any(|b| b != b'\t' && b.is_ascii_control());
+        (100..600).contains(&self.estado)
+            && valor(&self.tipo)
+            && self.extra.iter().all(|(n, v)| !n.is_empty() && n.bytes().all(es_token) && valor(v))
     }
 }
 
